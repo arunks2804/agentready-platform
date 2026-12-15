@@ -10,6 +10,8 @@ COPY services/agent-runtime/README.md ./
 RUN uv sync --frozen --no-dev
 
 FROM python:3.12-slim
+# Install Debian security updates; the Trivy gate in CI fails on fixable HIGH/CRITICAL issues.
+RUN apt-get update && apt-get upgrade -y --no-install-recommends && rm -rf /var/lib/apt/lists/*
 RUN useradd --uid 10001 --create-home app
 WORKDIR /app
 COPY --from=build --chown=app /app /app
