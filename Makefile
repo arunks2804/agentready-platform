@@ -1,5 +1,7 @@
 # AgentReady Platform — run `make help`
 SHELL := /bin/bash
+# Prefer Homebrew Node 24 when present (Vite needs Node 20.19+).
+export PATH := $(if $(wildcard /opt/homebrew/opt/node@24/bin),/opt/homebrew/opt/node@24/bin:,)$(PATH)
 CLUSTER ?= agentready
 GO_SERVICES := platform-api pipeline-worker
 PY_SERVICES := agent-runtime model-gateway
@@ -53,7 +55,7 @@ lint-charts:
 	@for c in deploy/helm/*/; do helm lint $$c --quiet || exit 1; done
 
 test-go:
-	@for s in $(GO_SERVICES); do (cd services/$$s && go test ./...) || exit 1; done
+	@for s in $(GO_SERVICES); do (cd services/$$s && go test $(if $(SHORT),-short,) ./...) || exit 1; done
 
 test-py:
 	@for s in $(PY_SERVICES); do (cd services/$$s && uv run pytest -q) || exit 1; done

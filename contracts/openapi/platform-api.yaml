@@ -121,7 +121,7 @@ components:
         agent: { type: string }
         model: { type: string }
         version: { type: string }
-        output: { type: object, description: The agent's validated output }
+        output: { type: object, additionalProperties: true, description: "The agent's validated output" }
         error: { type: string }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }

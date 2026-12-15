@@ -3,7 +3,7 @@
 ## Prerequisites (macOS)
 
 - Docker Desktop with **10 GB** memory (Settings → Resources)
-- `brew install go helm k3d uv` and Node.js 20+
+- `brew install go helm k3d uv node@24` (Node 20.19+ is needed by Vite)
 - Provider keys in the macOS Keychain (at least one):
 
 ```bash
