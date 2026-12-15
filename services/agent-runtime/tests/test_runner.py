@@ -1,0 +1,73 @@
+import json
+
+import pytest
+from pydantic import BaseModel
+
+from agent_runtime.gateway import ChatResult
+from agent_runtime.runner import AgentOutputError, extract_json, run_json_agent
+from agent_runtime.specs import Spec
+
+SPEC = Spec(name="t", stage=1, description="", prompt="p", spec_hash="h1", json_output=True)
+
+
+class Out(BaseModel):
+    ok: bool
+
+
+class FakeGateway:
+    def __init__(self, replies):
+        self.replies = list(replies)
+        self.messages = []
+        self.feedback_calls = []
+
+    async def chat(self, **kw):
+        self.messages.append(kw["messages"])
+        n = len(self.messages)
+        return ChatResult(f"c{n}", "m", "v", "p", self.replies.pop(0), 0.001, 100)
+
+    async def feedback(self, call_id, success, f1=None):
+        self.feedback_calls.append((call_id, success))
+
+
+@pytest.mark.parametrize("text", ['{"ok": true}', 'Sure:\n```json\n{"ok": true}\n```', 'x {"ok": true} y'])
+def test_extract_json(text):
+    assert extract_json(text) == {"ok": True}
+
+
+@pytest.mark.parametrize("text", ["no json", "[1, 2]", "{broken"])
+def test_extract_json_rejects(text):
+    with pytest.raises(ValueError):
+        extract_json(text)
+
+
+async def test_valid_first_time():
+    gw = FakeGateway(['{"ok": true}'])
+    r = await run_json_agent(SPEC, Out, "in", gateway=gw)
+    assert r.output == {"ok": True} and r.attempts == 1
+    assert gw.feedback_calls == [("c1", True)]
+
+
+async def test_retries_once_with_error_then_succeeds():
+    gw = FakeGateway(['{"ok": "maybe"}', '{"ok": false}'])
+    r = await run_json_agent(SPEC, Out, "in", gateway=gw)
+    assert r.output == {"ok": False} and r.attempts == 2
+    assert gw.feedback_calls == [("c1", False), ("c2", True)]
+    assert "invalid" in gw.messages[1][-1]["content"]
+    assert r.cost_usd == pytest.approx(0.002) and r.call_ids == ["c1", "c2"]
+
+
+async def test_fails_after_two_bad_outputs():
+    gw = FakeGateway(["nope", "still nope"])
+    with pytest.raises(AgentOutputError):
+        await run_json_agent(SPEC, Out, "in", gateway=gw)
+    assert gw.feedback_calls == [("c1", False), ("c2", False)]
+
+
+def test_prd_review_schema_example_in_spec_is_valid():
+    """The JSON example inside the spec must itself pass the schema."""
+    from pathlib import Path
+
+    from agent_runtime.schemas import PRDReview
+
+    text = (Path(__file__).resolve().parents[3] / "agents" / "prd-reviewer.md").read_text()
+    PRDReview.model_validate(json.loads(text.split("```json")[1].split("```")[0]))
