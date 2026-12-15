@@ -1,0 +1,65 @@
+# AgentReady Platform — run `make help`
+SHELL := /bin/bash
+CLUSTER ?= agentready
+GO_SERVICES := platform-api pipeline-worker
+PY_SERVICES := agent-runtime model-gateway
+
+.PHONY: help
+help: ## List targets
+	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n",$$1,$$2}'
+
+## ---------- local platform ----------
+.PHONY: up down secrets deploy status
+up: cluster secrets infra deploy ## Create cluster, load secrets, install infra and platform
+	@$(MAKE) --no-print-directory status
+
+cluster: ## Create the k3d cluster (idempotent)
+	@k3d cluster list $(CLUSTER) >/dev/null 2>&1 || k3d cluster create --config deploy/k3d/cluster.yaml
+
+down: ## Delete the k3d cluster
+	k3d cluster delete $(CLUSTER)
+
+secrets: ## Load provider keys from the macOS Keychain into a Kubernetes secret
+	@deploy/k3d/load-secrets.sh
+
+infra: ## Install shared infrastructure (PostgreSQL, NATS, Temporal, Keycloak, monitoring)
+	@deploy/k3d/install-infra.sh
+
+deploy: ## Install or upgrade the platform (LOCAL=1 builds images locally)
+	@deploy/k3d/deploy.sh $(if $(LOCAL),--local,)
+
+status: ## Show pods and URLs
+	@kubectl get pods -A -o wide | grep -Ev 'kube-system' ; echo; echo "Web:      http://localhost:8080"; echo "Temporal: http://localhost:8080/temporal"; echo "Grafana:  http://localhost:8080/grafana"
+
+## ---------- quality ----------
+.PHONY: lint test lint-go lint-py lint-web lint-contracts lint-charts test-go test-py test-web e2e
+lint: lint-go lint-py lint-web lint-contracts lint-charts ## Lint everything
+
+test: test-go test-py test-web ## Unit tests for every language
+
+lint-go:
+	@for s in $(GO_SERVICES); do (cd services/$$s && go vet ./...) || exit 1; done
+
+lint-py:
+	@for s in $(PY_SERVICES); do (cd services/$$s && uv run ruff check . && uv run ruff format --check .) || exit 1; done
+
+lint-web:
+	@cd apps/web && npm run lint && npm run typecheck
+
+lint-contracts:
+	@npx --yes @redocly/cli@2 lint contracts/openapi/*.yaml
+
+lint-charts:
+	@for c in deploy/helm/*/; do helm lint $$c --quiet || exit 1; done
+
+test-go:
+	@for s in $(GO_SERVICES); do (cd services/$$s && go test ./...) || exit 1; done
+
+test-py:
+	@for s in $(PY_SERVICES); do (cd services/$$s && uv run pytest -q) || exit 1; done
+
+test-web:
+	@cd apps/web && npm test -- --run
+
+e2e: ## Playwright end-to-end tests against the local cluster
+	@cd e2e && npx playwright test

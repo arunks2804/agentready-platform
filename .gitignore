@@ -1,0 +1,28 @@
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+# Node
+node_modules/
+dist/
+coverage/
+playwright-report/
+test-results/
+# Go
+/bin/
+*.test
+coverage.out
+# Secrets: never commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+# Local Kubernetes state
+deploy/k3d/.kubeconfig
