@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.2: decisions recorded |
+| **Status** | Draft v0.3: decisions recorded, no open questions |
 | **Owner** | Arun Srinivas |
 | **Builds on** | [AgentReady prototype](https://github.com/arunks2804/agentready) (readiness checks, Gap Agent, Fix Agent, model registry) |
 | **Deployment target** | Local Kubernetes (k3d on Docker Desktop, 16 GB machine) first; cloud later |
@@ -305,13 +305,26 @@ Each phase ends with something running in the local cluster that can be clicked 
 |---|---|---|---|
 | 1 | Orchestrator | **Temporal** for the 13 stages; **LangGraph** inside each agent | Temporal runs durable, multi-day workflows: it waits for human approvals, survives restarts, retries failed stages and supports send-back without losing or repeating work. LangGraph handles an agent's own steps, as the prototype's 21-check Gap Agent already does. Cost: about 1 GB of memory locally. |
 | 2 | Models and coding engine | **The platform's own agents, on NVIDIA NIM and Groq** (free tiers). Thompson-sampling routing across their models per agent. Claude, OpenAI and other providers are supported by the gateway and switch on when a key is added | No paid provider budget for now. Free tiers have daily and credit limits, so the gateway falls back across providers. Coding (stage 7) is the riskiest stage on free open models: mitigated by small stories, readiness first, and a pluggable engine. |
-| 3 | Issue tracker and code hosting | **Jira** for epics and stories; **GitHub** for repositories, pull requests and Actions | Matches the prototype's integrations. |
-| 4 | Pilot services | **Expanded Nova services**: the prototype's Python services made larger, plus a React merchant dashboard, a React checkout UI, and a Go ledger service | Pilots need front ends and more than one language to exercise the UX, QA and language-plugin stages. Only the services a story touches run at once, to fit 16 GB. |
+| 3 | Issue tracker and code hosting | **Jira** for epics and stories, using the same Jira site and project (`AG`) as the prototype; **GitHub** for repositories, pull requests and Actions | Matches the prototype's integrations. |
+| 4 | Pilot services | **An end-to-end Nova payments journey that works from a browser** (see below) | People judge whether software works from the UI. Pilots need front ends and more than one language to exercise the UX, QA and language-plugin stages. Only the services a story touches run at once, to fit 16 GB. |
 | 5 | Repository visibility | **Public** on GitHub | Decided; repository created. |
 
-**API keys.** Provider keys are never written in code, configuration files, logs or chat. Locally, the setup command reads them from the macOS Keychain (the entries already used by the prototype, such as `agentready-nvidia` and `agentready-groq`) into a Kubernetes secret.
+**API keys.** Provider keys are never written in code, configuration files, logs or chat. Locally, the setup command reads them from the macOS Keychain (the entries already used by the prototype, such as `agentready-nvidia` and `agentready-groq`) into a Kubernetes secret. To add Claude or OpenAI later, store their keys in the Keychain the same way (for example `agentready-anthropic`, `agentready-openai`) and rerun setup; the router then includes those models.
+
+**Nova pilot journey.** One flow a person can try in the browser:
+
+| Part | Type | Role in the journey |
+|---|---|---|
+| Checkout UI | React | A customer pays for an order |
+| Merchant dashboard | React | A merchant sees payments, issues refunds and checks balances |
+| identity-service | Python | Login for customers and merchants |
+| payments-service | Python | Creates payments and refunds |
+| fraud-service | Python | Scores each payment; holds risky ones for review |
+| ledger-service | Go | Records every money movement and balance |
+| notifications-service | Python | Sends receipts and refund confirmations |
+
+Pilot stories are tested end to end through these UIs, so a story is visibly working, not just passing unit tests.
 
 ## 14. Open questions
 
-1. Which Jira site and project to use for the platform's own backlog and for the pilots.
-2. Exact scope of the expanded Nova services and their UIs (to be defined in the design stage).
+None at present. The detailed scope of each Nova service and screen is defined in stage 2 (design) for the pilot PRD.
