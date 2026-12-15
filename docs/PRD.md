@@ -2,14 +2,14 @@
 
 | | |
 |---|---|
-| **Status** | Draft v0.1, for review |
+| **Status** | Draft v0.2: decisions recorded |
 | **Owner** | Arun Srinivas |
 | **Builds on** | [AgentReady prototype](https://github.com/arunks2804/agentready) (readiness checks, Gap Agent, Fix Agent, model registry) |
 | **Deployment target** | Local Kubernetes (k3d on Docker Desktop, 16 GB machine) first; cloud later |
 
 > **One line:** Give AgentReady a PRD, and a team of specialised AI agents turns it into tested, reviewed, deployed software, after first making sure the services it touches are ready for agents to work on.
 
-**Contents:** [1 Problem](#1-problem) · [2 Vision](#2-vision-and-positioning) · [3 Goals](#3-goals-and-non-goals) · [4 Users](#4-users) · [5 The 13-stage pipeline](#5-the-13-stage-pipeline) · [6 Stage requirements](#6-stage-requirements) · [7 Platform capabilities](#7-shared-platform-capabilities) · [8 Architecture](#8-architecture-and-technology) · [9 Building the platform](#9-how-the-platform-itself-is-built-tested-and-shipped) · [10 Metrics](#10-success-metrics) · [11 Phases](#11-release-phases) · [12 Risks](#12-risks-and-mitigations) · [13 Open questions](#13-open-questions)
+**Contents:** [1 Problem](#1-problem) · [2 Vision](#2-vision-and-positioning) · [3 Goals](#3-goals-and-non-goals) · [4 Users](#4-users) · [5 The 13-stage pipeline](#5-the-13-stage-pipeline) · [6 Stage requirements](#6-stage-requirements) · [7 Platform capabilities](#7-shared-platform-capabilities) · [8 Architecture](#8-architecture-and-technology) · [9 Building the platform](#9-how-the-platform-itself-is-built-tested-and-shipped) · [10 Metrics](#10-success-metrics) · [11 Phases](#11-release-phases) · [12 Risks](#12-risks-and-mitigations) · [13 Decisions](#13-decisions) · [14 Open questions](#14-open-questions)
 
 ---
 
@@ -210,7 +210,7 @@ PRD ─▶ 1 PRD review ─✋─▶ 2 Design ─✋─▶ 3 Breakdown ─✋─
 | Sandbox runner / Kubernetes controller | Go | Creates and cleans up sandbox jobs and preview namespaces |
 | Agent services | Python | The agents (LangGraph), evaluation service |
 | Model gateway and router | Python | Provider adapters, routing, registry updates |
-| Orchestrator | Temporal (proposed) | Durable 13-stage workflows with human waits |
+| Orchestrator | Temporal | Durable 13-stage workflows with human waits; agents use LangGraph internally |
 | Messaging | NATS | Events between services |
 | Database | PostgreSQL | All platform data |
 | Identity | Keycloak | SSO and roles locally |
@@ -290,19 +290,28 @@ Each phase ends with something running in the local cluster that can be clicked 
 
 | Risk | Mitigation |
 |---|---|
-| **Coding Agent unreliable** (the prototype's is not reliable yet) | Pluggable engine, so stronger external agents can be used; small stories; readiness first; measure and route |
+| **Coding Agent unreliable** (the prototype's is not reliable yet, and free-tier open models are weaker at coding) | Pluggable engine, so stronger external agents can be used; small stories; readiness first; measure and route |
 | **Errors compound across 13 stages** | Contracts and quality gates per stage; send-back; human checkpoints after PRD, design and backlog |
 | **Design stage quality** | Always human-approved; design reuses catalog capabilities |
 | **Cost of many agents per PRD** | Budgets per run and stage; router weighs cost; cheaper models for simpler stages |
 | **16 GB machine limits** | Lean component choices; one or two sandboxes at a time; optional components off by default |
-| **Provider outages and rate limits** | Gateway fallback across providers |
+| **Provider outages, rate limits and free-tier quotas** | Gateway fallback across providers; budgets per run; cheaper models for simpler stages |
 | **Security of agent-written code** | Sandboxes, no network by default, scanning, review, human merge, human production promotion |
 | **Prompt injection through repository content** | Treat repository and issue text as data; tool allowlists per agent; output validation |
 
-## 13. Open questions
+## 13. Decisions
 
-1. **Orchestrator:** Temporal (durable, built for long human waits, about 1 GB locally) or LangGraph with a PostgreSQL checkpointer (lighter, less robust)? This PRD proposes Temporal.
-2. **First coding engine:** the platform's own Coding Agent, or Claude Code / Codex as the engine from the start?
-3. **Issue tracker:** Jira first (as in the prototype) or GitHub Issues first (simpler locally)?
-4. **First pilot services:** reuse the seven Nova sample services from the prototype?
-5. **Repository visibility on GitHub:** private or public?
+| # | Question | Decision | Why |
+|---|---|---|---|
+| 1 | Orchestrator | **Temporal** for the 13 stages; **LangGraph** inside each agent | Temporal runs durable, multi-day workflows: it waits for human approvals, survives restarts, retries failed stages and supports send-back without losing or repeating work. LangGraph handles an agent's own steps, as the prototype's 21-check Gap Agent already does. Cost: about 1 GB of memory locally. |
+| 2 | Models and coding engine | **The platform's own agents, on NVIDIA NIM and Groq** (free tiers). Thompson-sampling routing across their models per agent. Claude, OpenAI and other providers are supported by the gateway and switch on when a key is added | No paid provider budget for now. Free tiers have daily and credit limits, so the gateway falls back across providers. Coding (stage 7) is the riskiest stage on free open models: mitigated by small stories, readiness first, and a pluggable engine. |
+| 3 | Issue tracker and code hosting | **Jira** for epics and stories; **GitHub** for repositories, pull requests and Actions | Matches the prototype's integrations. |
+| 4 | Pilot services | **Expanded Nova services**: the prototype's Python services made larger, plus a React merchant dashboard, a React checkout UI, and a Go ledger service | Pilots need front ends and more than one language to exercise the UX, QA and language-plugin stages. Only the services a story touches run at once, to fit 16 GB. |
+| 5 | Repository visibility | **Public** on GitHub | Decided; repository created. |
+
+**API keys.** Provider keys are never written in code, configuration files, logs or chat. Locally, the setup command reads them from the macOS Keychain (the entries already used by the prototype, such as `agentready-nvidia` and `agentready-groq`) into a Kubernetes secret.
+
+## 14. Open questions
+
+1. Which Jira site and project to use for the platform's own backlog and for the pilots.
+2. Exact scope of the expanded Nova services and their UIs (to be defined in the design stage).
