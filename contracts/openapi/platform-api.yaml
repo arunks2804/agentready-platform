@@ -1,0 +1,162 @@
+openapi: 3.1.0
+info:
+  title: AgentReady platform API
+  version: 0.1.0
+  description: Runs, stages, the approval inbox and decisions. Phase 0 covers stage 1 (PRD review) end to end.
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+servers:
+  - url: http://localhost:8080/api
+security:
+  - oidc: []
+tags:
+  - { name: health, description: Liveness }
+  - { name: runs, description: Pipeline runs and their stages }
+  - { name: inbox, description: Human checkpoints }
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: health
+      summary: Liveness and readiness
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+  /v1/runs:
+    get:
+      tags: [runs]
+      operationId: listRuns
+      summary: List runs, newest first
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Run" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [runs]
+      operationId: createRun
+      summary: Start a run from a PRD
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/CreateRun" } } }
+      responses:
+        "201": { description: Started, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}:
+    get:
+      tags: [runs]
+      operationId: getRun
+      summary: A run with its stages
+      parameters: [ { $ref: "#/components/parameters/RunId" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunDetail" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/inbox:
+    get:
+      tags: [inbox]
+      operationId: listInbox
+      summary: Approvals waiting on a decision
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Approval" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/approvals/{approvalId}:
+    post:
+      tags: [inbox]
+      operationId: decide
+      summary: Approve or reject a checkpoint
+      parameters:
+        - { name: approvalId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Decision" } } }
+      responses:
+        "200": { description: Recorded, content: { application/json: { schema: { $ref: "#/components/schemas/Approval" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    oidc:
+      type: openIdConnect
+      openIdConnectUrl: http://localhost:8080/auth/realms/agentready/.well-known/openid-configuration
+  parameters:
+    RunId: { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+  responses:
+    Problem:
+      description: Error
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties: { status: { type: string, enum: [ok] } }
+    CreateRun:
+      type: object
+      required: [title, prd]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 200 }
+        prd: { type: string, minLength: 1, maxLength: 200000, description: PRD in Markdown }
+    RunStatus:
+      type: string
+      enum: [running, waiting, completed, rejected, failed]
+    Run:
+      type: object
+      required: [id, title, status, current_stage, created_by, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        status: { $ref: "#/components/schemas/RunStatus" }
+        current_stage: { type: integer, minimum: 1, maximum: 13 }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+        cost_usd: { type: number }
+    Stage:
+      type: object
+      required: [number, name, status]
+      properties:
+        number: { type: integer, minimum: 1, maximum: 13 }
+        name: { type: string }
+        status: { type: string, enum: [pending, running, waiting, done, rejected, failed] }
+        agent: { type: string }
+        model: { type: string }
+        version: { type: string }
+        output: { type: object, description: The agent's validated output }
+        error: { type: string }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    RunDetail:
+      allOf:
+        - $ref: "#/components/schemas/Run"
+        - type: object
+          required: [prd, stages]
+          properties:
+            prd: { type: string }
+            stages: { type: array, items: { $ref: "#/components/schemas/Stage" } }
+    Approval:
+      type: object
+      required: [id, run_id, run_title, stage, status, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        run_id: { type: string, format: uuid }
+        run_title: { type: string }
+        stage: { type: integer }
+        status: { type: string, enum: [waiting, approved, rejected] }
+        summary: { type: string }
+        decided_by: { type: string }
+        reason: { type: string }
+        created_at: { type: string, format: date-time }
+        decided_at: { type: string, format: date-time }
+    Decision:
+      type: object
+      required: [decision]
+      properties:
+        decision: { type: string, enum: [approve, reject] }
+        reason: { type: string, maxLength: 2000, description: Required when rejecting }
+    Problem:
+      type: object
+      required: [title, status]
+      properties:
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }

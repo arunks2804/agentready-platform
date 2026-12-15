@@ -1,0 +1,196 @@
+"""model-gateway HTTP API. See contracts/openapi/model-gateway.yaml."""
+
+from __future__ import annotations
+
+import logging
+import os
+import time
+from typing import Literal
+
+from fastapi import FastAPI, HTTPException, Response
+from pydantic import BaseModel, Field
+
+from . import router as routing
+from .catalog import Catalog, estimate_cost, load_catalog
+from .providers import ChatBackend, Cooldowns, LiteLLMBackend, ProviderError, RateLimited, strip_thinking
+from .registry import Registry
+from .versioning import version_hash
+
+log = logging.getLogger("model_gateway")
+
+
+class Message(BaseModel):
+    role: Literal["system", "user", "assistant"]
+    content: str
+
+
+class ChatRequest(BaseModel):
+    agent: str = Field(min_length=1, max_length=100)
+    spec_hash: str = Field(min_length=1, max_length=64)
+    messages: list[Message] = Field(min_length=1)
+    model: str | None = None
+    temperature: float = Field(0.1, ge=0, le=2)
+    max_tokens: int = Field(2048, ge=1, le=32768)
+    json_output: bool = False
+    run_id: str | None = None
+
+
+class Usage(BaseModel):
+    prompt_tokens: int
+    completion_tokens: int
+
+
+class ChatResponse(BaseModel):
+    call_id: str
+    model: str
+    version: str
+    provider: str
+    content: str
+    usage: Usage
+    cost_usd: float
+    latency_ms: int
+    routed: bool
+
+
+class Feedback(BaseModel):
+    call_id: str
+    success: bool
+    f1: float | None = Field(None, ge=0, le=1)
+
+
+def create_app(
+    catalog: Catalog | None = None,
+    registry: Registry | None = None,
+    backend: ChatBackend | None = None,
+    cooldowns: Cooldowns | None = None,
+) -> FastAPI:
+    catalog = catalog or load_catalog()
+    registry = registry or Registry.from_url(os.environ.get("DATABASE_URL", "sqlite:///./model_gateway.db"))
+    backend = backend or LiteLLMBackend()
+    cooldowns = cooldowns or Cooldowns()
+    app = FastAPI(title="AgentReady model gateway", version="0.1.0")
+
+    @app.get("/healthz")
+    def health():
+        return {"status": "ok"}
+
+    @app.get("/v1/providers")
+    def providers():
+        return [
+            {"name": p.name, "label": p.label, "enabled": p.enabled, "models": [m.name for m in p.models]}
+            for p in catalog.providers.values()
+        ]
+
+    @app.get("/v1/registry")
+    def registry_list(agent: str | None = None):
+        return [s.__dict__ for s in registry.stats(agent)]
+
+    @app.post("/v1/feedback", status_code=204)
+    def feedback(body: Feedback):
+        if not registry.feedback(body.call_id, body.success, body.f1):
+            raise HTTPException(404, "unknown call_id")
+        return Response(status_code=204)
+
+    @app.post("/v1/chat", response_model=ChatResponse)
+    async def chat(req: ChatRequest):
+        if req.model:
+            m = catalog.model(req.model)
+            if not m:
+                raise HTTPException(400, f"unknown model {req.model}")
+            if not catalog.provider_of(m).enabled:
+                raise HTTPException(503, f"no key for provider {m.provider}")
+            pool = [m]
+        else:
+            pool = catalog.enabled_models()
+        if not pool:
+            raise HTTPException(503, "no provider has a key")
+
+        stats = {(s.model, s.version): s for s in registry.stats(req.agent)}
+
+        def candidates():
+            out = []
+            for m in pool:
+                if cooldowns.blocked(m.provider):
+                    continue
+                v = version_hash(
+                    spec_hash=req.spec_hash,
+                    model=m.name,
+                    temperature=req.temperature,
+                    max_tokens=req.max_tokens,
+                    json_output=req.json_output,
+                )
+                out.append(routing.Candidate(m, v, stats.get((m.name, v))))
+            return out
+
+        tried: set[str] = set()
+        last_error = "no provider available"
+        rate_limited_only = True
+        # Try the routed choice, then fall back once per remaining model on rate limits or errors.
+        for _ in range(len(pool)):
+            cands = [c for c in candidates() if c.model.name not in tried]
+            if not cands:
+                break
+            c = routing.pick(cands)
+            tried.add(c.model.name)
+            provider = catalog.provider_of(c.model)
+            started = time.monotonic()
+            try:
+                out = await backend.complete(
+                    c.model,
+                    provider.api_key() or "",
+                    [msg.model_dump() for msg in req.messages],
+                    req.temperature,
+                    req.max_tokens,
+                    req.json_output,
+                )
+            except (RateLimited, ProviderError) as e:
+                latency = int((time.monotonic() - started) * 1000)
+                if isinstance(e, RateLimited):
+                    cooldowns.block(c.model.provider)
+                else:
+                    rate_limited_only = False
+                last_error = str(e)
+                registry.record_call(
+                    agent=req.agent,
+                    model=c.model.name,
+                    version=c.version,
+                    provider=c.model.provider,
+                    run_id=req.run_id,
+                    latency_ms=latency,
+                    error=last_error,
+                )
+                log.warning("provider call failed", extra={"model": c.model.name, "error": last_error})
+                continue
+            latency = int((time.monotonic() - started) * 1000)
+            cost = estimate_cost(c.model, out.prompt_tokens, out.completion_tokens)
+            call_id = registry.record_call(
+                agent=req.agent,
+                model=c.model.name,
+                version=c.version,
+                provider=c.model.provider,
+                run_id=req.run_id,
+                prompt_tokens=out.prompt_tokens,
+                completion_tokens=out.completion_tokens,
+                cost_usd=cost,
+                latency_ms=latency,
+            )
+            return ChatResponse(
+                call_id=call_id,
+                model=c.model.name,
+                version=c.version,
+                provider=c.model.provider,
+                content=strip_thinking(out.content),
+                usage=Usage(prompt_tokens=out.prompt_tokens, completion_tokens=out.completion_tokens),
+                cost_usd=cost,
+                latency_ms=latency,
+                routed=req.model is None,
+            )
+        if tried and rate_limited_only:
+            raise HTTPException(429, f"all providers rate limited: {last_error}")
+        raise HTTPException(502, f"all providers failed: {last_error}")
+
+    return app
+
+
+def app_factory() -> FastAPI:
+    return create_app()

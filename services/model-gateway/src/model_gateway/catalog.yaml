@@ -1,0 +1,28 @@
+# Providers and models the gateway can route to.
+# A provider is enabled only when its key env var is set (from the Kubernetes secret).
+# price: USD per 1M tokens at published paid-tier rates, used to estimate cost even on free tiers.
+# prior: 1-3 quality prior used only before any version has a track record.
+providers:
+  nvidia:
+    label: NVIDIA NIM (free tier)
+    key_env: NVIDIA_NIM_API_KEY
+    models:
+      - { name: nemotron-super-120b, litellm: nvidia_nim/nvidia/nemotron-3.5-super-vl-120b-a12b, price: { input: 1.00, output: 1.00 }, prior: 3, tps: 25 }
+      - { name: nemotron-lightning-30b, litellm: nvidia_nim/nvidia/nemotron-3.5-lightning-30b-a3b, price: { input: 0.20, output: 0.20 }, prior: 2, tps: 75 }
+  groq:
+    label: Groq (free tier)
+    key_env: GROQ_API_KEY
+    models:
+      - { name: gpt-oss-120b, litellm: groq/openai/gpt-oss-120b, price: { input: 0.90, output: 1.80 }, prior: 2, tps: 50, json_mode: true }
+      - { name: gpt-oss-20b, litellm: groq/openai/gpt-oss-20b, price: { input: 0.20, output: 0.40 }, prior: 1, tps: 75, json_mode: true }
+  anthropic:
+    label: Anthropic Claude
+    key_env: ANTHROPIC_API_KEY
+    models:
+      - { name: claude-sonnet-5-5, litellm: anthropic/claude-sonnet-5-5, price: { input: 3.00, output: 15.00 }, prior: 3, tps: 60 }
+      - { name: claude-haiku-5-5, litellm: anthropic/claude-haiku-5-5, price: { input: 1.00, output: 5.00 }, prior: 2, tps: 90 }
+  openai:
+    label: OpenAI
+    key_env: OPENAI_API_KEY
+    # Add models here when an OpenAI key is created.
+    models: []

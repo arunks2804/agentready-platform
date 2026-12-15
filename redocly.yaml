@@ -1,0 +1,7 @@
+extends:
+  - recommended
+rules:
+  # Health and read-only listing endpoints have no client errors to report.
+  operation-4xx-response: off
+  # Local development servers are intended in phase 0.
+  no-server-example.com: off

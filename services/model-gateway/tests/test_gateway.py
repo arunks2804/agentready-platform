@@ -1,0 +1,118 @@
+from conftest import CHAT
+
+from model_gateway.versioning import version_hash
+
+
+def test_health(client):
+    assert client.get("/healthz").json() == {"status": "ok"}
+
+
+def test_providers_show_enabled_without_keys(client):
+    body = client.get("/v1/providers").json()
+    by = {p["name"]: p for p in body}
+    assert by["nvidia"]["enabled"] and by["groq"]["enabled"]
+    assert not by["anthropic"]["enabled"] and not by["openai"]["enabled"]
+    assert "test-nvidia" not in str(body) and "test-groq" not in str(body)
+
+
+def test_chat_routes_records_and_strips_thinking(client, backend):
+    r = client.post("/v1/chat", json=CHAT)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["routed"] is True
+    assert body["provider"] in ("nvidia", "groq")
+    assert "<think>" not in body["content"]
+    assert body["usage"] == {"prompt_tokens": 100, "completion_tokens": 50}
+    assert body["cost_usd"] > 0
+    reg = client.get("/v1/registry", params={"agent": "prd-reviewer"}).json()
+    assert len(reg) == 1 and reg[0]["runs"] == 1 and reg[0]["version"] == body["version"]
+
+
+def test_only_keyed_providers_are_used(client, backend):
+    for _ in range(20):
+        assert client.post("/v1/chat", json=CHAT).status_code == 200
+    assert {m for m, _ in backend.calls} <= {
+        "nemotron-super-120b",
+        "nemotron-lightning-30b",
+        "gpt-oss-120b",
+        "gpt-oss-20b",
+    }
+
+
+def test_first_call_uses_prior_then_version_hash_matches(client):
+    body = client.post("/v1/chat", json=CHAT).json()
+    assert body["model"] == "nemotron-super-120b"  # highest prior before any track record
+    assert body["version"] == version_hash(
+        spec_hash="abc123", model="nemotron-super-120b", temperature=0.1, max_tokens=2048, json_output=False
+    )
+
+
+def test_spec_change_creates_new_version(client):
+    a = client.post("/v1/chat", json=CHAT).json()["version"]
+    b = client.post("/v1/chat", json={**CHAT, "spec_hash": "def456"}).json()["version"]
+    assert a != b
+
+
+def test_pinned_model(client, backend):
+    body = client.post("/v1/chat", json={**CHAT, "model": "gpt-oss-20b"}).json()
+    assert body["model"] == "gpt-oss-20b" and body["routed"] is False
+    assert backend.calls[-1] == ("gpt-oss-20b", "test-groq")
+
+
+def test_pinned_model_without_key_is_503(client):
+    assert client.post("/v1/chat", json={**CHAT, "model": "claude-sonnet-5-5"}).status_code == 503
+
+
+def test_unknown_model_is_400(client):
+    assert client.post("/v1/chat", json={**CHAT, "model": "nope"}).status_code == 400
+
+
+def test_rate_limit_falls_back_to_other_provider(client, backend):
+    backend.behaviour = {"nemotron-super-120b": "rate", "nemotron-lightning-30b": "rate"}
+    body = client.post("/v1/chat", json=CHAT).json()
+    assert body["provider"] == "groq"
+    # NVIDIA is now cooling down: the next call doesn't try it.
+    backend.calls.clear()
+    client.post("/v1/chat", json=CHAT)
+    assert all(m.startswith("gpt-oss") for m, _ in backend.calls)
+
+
+def test_all_rate_limited_is_429(client, backend):
+    backend.behaviour = {
+        m: "rate" for m in ("nemotron-super-120b", "nemotron-lightning-30b", "gpt-oss-120b", "gpt-oss-20b")
+    }
+    assert client.post("/v1/chat", json=CHAT).status_code == 429
+
+
+def test_all_failing_is_502_and_failures_recorded(client, backend):
+    backend.behaviour = {
+        m: "error" for m in ("nemotron-super-120b", "nemotron-lightning-30b", "gpt-oss-120b", "gpt-oss-20b")
+    }
+    assert client.post("/v1/chat", json=CHAT).status_code == 502
+    reg = client.get("/v1/registry").json()
+    assert sum(r["failures"] for r in reg) == 4
+
+
+def test_no_keys_is_503(registry, backend, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from model_gateway.catalog import load_catalog
+    from model_gateway.main import create_app
+
+    for v in ("NVIDIA_NIM_API_KEY", "GROQ_API_KEY", "ANTHROPIC_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(v, raising=False)
+    c = TestClient(create_app(catalog=load_catalog(), registry=registry, backend=backend))
+    assert c.post("/v1/chat", json=CHAT).status_code == 503
+
+
+def test_feedback(client):
+    call_id = client.post("/v1/chat", json=CHAT).json()["call_id"]
+    assert client.post("/v1/feedback", json={"call_id": call_id, "success": True, "f1": 0.8}).status_code == 204
+    reg = client.get("/v1/registry").json()[0]
+    assert reg["successes"] == 1 and reg["avg_f1"] == 0.8
+    assert client.post("/v1/feedback", json={"call_id": "missing", "success": True}).status_code == 404
+
+
+def test_invalid_request_is_422(client):
+    assert client.post("/v1/chat", json={**CHAT, "messages": []}).status_code == 422
+    assert client.post("/v1/chat", json={**CHAT, "temperature": 5}).status_code == 422
