@@ -1,0 +1,11 @@
+# Prometheus server only; extras off to fit the local memory budget.
+alertmanager: { enabled: false }
+prometheus-node-exporter: { enabled: false }
+prometheus-pushgateway: { enabled: false }
+kube-state-metrics: { enabled: false }
+server:
+  retention: 3d
+  persistentVolume: { size: 2Gi }
+  resources:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { memory: 384Mi }

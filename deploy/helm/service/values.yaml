@@ -1,0 +1,19 @@
+image:
+  repository: agentready/service
+  tag: dev
+  pullPolicy: IfNotPresent
+args: []
+port: 8080
+# Set probePath to "" for workers without HTTP.
+probePath: /healthz
+env: {}
+# Names of Secrets whose keys become environment variables.
+envFromSecrets: []
+resources:
+  requests: { cpu: 50m, memory: 64Mi }
+  limits: { memory: 256Mi }
+ingress:
+  enabled: false
+  host: localhost
+  path: /
+  middlewares: ""

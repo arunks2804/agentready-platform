@@ -1,0 +1,122 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    permissions: { contents: read, pull-requests: read }
+    outputs:
+      go: ${{ steps.f.outputs.go }}
+      python: ${{ steps.f.outputs.python }}
+      web: ${{ steps.f.outputs.web }}
+      contracts: ${{ steps.f.outputs.contracts }}
+      charts: ${{ steps.f.outputs.charts }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dorny/paths-filter@v3
+        id: f
+        with:
+          filters: |
+            go: ['services/platform-api/**', 'services/pipeline-worker/**', '.github/workflows/ci.yml']
+            python: ['services/agent-runtime/**', 'services/model-gateway/**', 'agents/**', 'skills/**', '.github/workflows/ci.yml']
+            web: ['apps/web/**', 'contracts/openapi/platform-api.yaml', '.github/workflows/ci.yml']
+            contracts: ['contracts/**', 'redocly.yaml', '.github/workflows/ci.yml']
+            charts: ['deploy/**', '.github/workflows/ci.yml']
+
+  go:
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { service: [platform-api, pipeline-worker] }
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: services/${{ matrix.service }}/go.mod
+          cache-dependency-path: services/${{ matrix.service }}/go.sum
+      - run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - run: go vet ./...
+      - uses: golangci/golangci-lint-action@v8
+        with:
+          working-directory: services/${{ matrix.service }}
+      # Includes integration tests against PostgreSQL in Docker (Testcontainers).
+      - run: go test -race ./...
+      - run: go run golang.org/x/vuln/cmd/govulncheck@latest ./...
+
+  python:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix: { service: [agent-runtime, model-gateway] }
+    defaults:
+      run:
+        working-directory: services/${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: astral-sh/setup-uv@v7
+        with: { enable-cache: true }
+      - run: uv sync --frozen
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run pytest -q
+      - run: uv run pip-audit --skip-editable
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: apps/web } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version-file: apps/web/.nvmrc, cache: npm, cache-dependency-path: apps/web/package-lock.json }
+      - run: npm ci
+      - name: API types match the contract
+        run: npm run gen:api && git diff --exit-code src/api/schema.ts
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test -- --run
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  contracts:
+    needs: changes
+    if: needs.changes.outputs.contracts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: npx --yes @redocly/cli@2 lint contracts/openapi/*.yaml
+
+  charts:
+    needs: changes
+    if: needs.changes.outputs.charts == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: azure/setup-helm@v4
+      - run: helm dependency build deploy/helm/agentready
+      - run: for c in deploy/helm/*/; do helm lint "$c" --strict; done
+      - run: for s in deploy/k3d/*.sh; do bash -n "$s"; done
+
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

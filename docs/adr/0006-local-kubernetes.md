@@ -10,6 +10,7 @@ The platform must run fully on a 16 GB laptop with Docker Desktop, and move to t
 - **Helm** chart per service plus an umbrella chart; `make up` creates the cluster, loads secrets from the Keychain, installs everything and prints URLs.
 - **CD:** on merge to `main`, CI builds images and upgrades the Helm release in the local cluster. **Argo CD** is optional and off by default.
 - No local LLMs by default.
+- **Temporal runs locally as the single-process dev server** (Temporal CLI, SQLite on a volume, web UI included), about 150 MB instead of about 1 GB for the four-service server. The workflows and SDKs are identical; the cloud uses the full Temporal chart with PostgreSQL.
 
 ## Consequences
 - Everything fits the memory budget in PRD §8.2, with one or two sandboxes or previews at a time.

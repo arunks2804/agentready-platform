@@ -1,0 +1,6 @@
+apiVersion: v2
+name: keycloak
+description: Keycloak for local login, with the agentready realm (roles and test users; passwords set at install).
+type: application
+version: 0.1.0
+appVersion: "26.5"

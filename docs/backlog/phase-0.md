@@ -35,7 +35,7 @@
 
 | ID | Story | Acceptance criteria |
 |---|---|---|
-| S0.9 | **k3d cluster and shared infrastructure** | `make up` creates a k3d cluster and installs PostgreSQL, NATS, Temporal, Keycloak (with a dev realm and test user), Prometheus and Grafana, within the memory budget. `make down` removes everything. |
+| S0.9 | **k3d cluster and shared infrastructure** | `make up` creates a k3d cluster and installs PostgreSQL, Temporal, Keycloak (with a dev realm and one test user per role), Prometheus and Grafana, within the memory budget. `make down` removes everything. NATS is deferred to phase 1, when the UI first streams events (until then the UI polls). |
 | S0.10 | **Secrets from the Keychain** | `make secrets` reads `agentready-nvidia` and `agentready-groq` (and `agentready-anthropic`, `agentready-openai` if present) from the macOS Keychain into a Kubernetes secret mounted only into model-gateway. Keys never appear in files, logs or output. |
 | S0.11 | **Helm charts for platform services** | A chart per service (web, platform-api, pipeline-worker, agent-runtime, model-gateway) plus an umbrella chart. Resource requests and limits set. `helm lint` passes. |
 

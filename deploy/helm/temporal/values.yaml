@@ -1,0 +1,6 @@
+image: temporalio/temporal:1.10.2
+storage: 1Gi
+uiHost: temporal.localhost
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 512Mi }

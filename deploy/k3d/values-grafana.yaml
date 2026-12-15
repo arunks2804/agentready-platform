@@ -1,0 +1,15 @@
+admin:
+  existingSecret: grafana-admin
+  userKey: admin-user
+  passwordKey: admin-password
+ingress:
+  enabled: true
+  hosts: [grafana.localhost]
+datasources:
+  datasources.yaml:
+    apiVersion: 1
+    datasources:
+      - { name: Prometheus, type: prometheus, url: http://prometheus-server.observability.svc, isDefault: true }
+resources:
+  requests: { cpu: 20m, memory: 96Mi }
+  limits: { memory: 192Mi }

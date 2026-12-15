@@ -1,0 +1,36 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: keycloak-realm
+data:
+  agentready-realm.json: |
+    {
+      "realm": "agentready",
+      "enabled": true,
+      "sslRequired": "none",
+      "registrationAllowed": false,
+      "bruteForceProtected": true,
+      "accessTokenLifespan": 900,
+      "roles": { "realm": [
+        {"name": "pm"}, {"name": "tech-lead"}, {"name": "service-owner"},
+        {"name": "sre"}, {"name": "platform-admin"}, {"name": "viewer"}
+      ]},
+      "clients": [{
+        "clientId": "agentready-web",
+        "name": "AgentReady web app",
+        "publicClient": true,
+        "standardFlowEnabled": true,
+        "directAccessGrantsEnabled": false,
+        "implicitFlowEnabled": false,
+        "redirectUris": {{ toJson .Values.redirectUris }},
+        "webOrigins": {{ toJson .Values.webOrigins }},
+        "attributes": { "pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "http://localhost:8080/*##http://localhost:5173/*" }
+      }],
+      "users": [
+        {{- range $i, $u := .Values.users }}{{ if $i }},{{ end }}
+        { "username": {{ $u.username | quote }}, "firstName": {{ $u.firstName | quote }}, "lastName": "Test",
+          "email": "{{ $u.username }}@agentready.test", "emailVerified": true, "enabled": true,
+          "realmRoles": {{ toJson $u.roles }} }
+        {{- end }}
+      ]
+    }

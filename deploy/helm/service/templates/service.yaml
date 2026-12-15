@@ -1,0 +1,11 @@
+{{- if .Values.probePath }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "svc.name" . }}
+  labels: {{- include "svc.labels" . | nindent 4 }}
+spec:
+  selector: { app.kubernetes.io/name: {{ include "svc.name" . }} }
+  ports:
+    - { name: http, port: {{ .Values.port }}, targetPort: http }
+{{- end }}

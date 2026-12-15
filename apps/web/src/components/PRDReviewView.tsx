@@ -1,5 +1,7 @@
 import type { PRDReview } from "../api/client";
 
+const n = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
 export function PRDReviewView({ review }: { review: PRDReview }) {
   const blocking = review.questions.filter((q) => q.blocking).length;
   return (
@@ -9,7 +11,7 @@ export function PRDReviewView({ review }: { review: PRDReview }) {
         <span className={`tag ${review.ready_for_design ? "tag-green" : "tag-amber"}`}>
           {review.ready_for_design ? "Ready for design" : "Not ready for design"}
         </span>{" "}
-        {review.questions.length} questions ({blocking} blocking) · {review.suggested_edits.length} suggested edits
+        {n(review.questions.length, "question")} ({blocking} blocking) · {n(review.suggested_edits.length, "suggested edit")}
       </p>
       {review.missing_sections.length > 0 && (
         <p>

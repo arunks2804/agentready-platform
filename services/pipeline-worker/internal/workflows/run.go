@@ -162,9 +162,16 @@ func Summary(output json.RawMessage) string {
 			blocking++
 		}
 	}
-	s := fmt.Sprintf("%d questions (%d blocking), %d suggested edits", len(o.Questions), blocking, len(o.SuggestedEdits))
+	s := fmt.Sprintf("%s (%d blocking), %s", plural(len(o.Questions), "question"), blocking, plural(len(o.SuggestedEdits), "suggested edit"))
 	if n := len(o.MissingSections); n > 0 {
-		s += fmt.Sprintf(", %d missing sections", n)
+		s += ", " + plural(n, "missing section")
 	}
 	return s
+}
+
+func plural(n int, word string) string {
+	if n == 1 {
+		return fmt.Sprintf("1 %s", word)
+	}
+	return fmt.Sprintf("%d %ss", n, word)
 }

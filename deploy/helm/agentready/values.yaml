@@ -1,0 +1,49 @@
+# Image registry and tag for all services. deploy.sh --local sets tag=dev and pullPolicy=Never.
+global: {}
+
+web:
+  nameOverride: web
+  image: { repository: ghcr.io/arunks2804/agentready-platform/web }
+  port: 8080
+  resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+  ingress: { enabled: true, host: localhost, path: / }
+
+platform-api:
+  nameOverride: platform-api
+  image: { repository: ghcr.io/arunks2804/agentready-platform/platform-api }
+  port: 8080
+  env:
+    TEMPORAL_ADDRESS: temporal.temporal.svc:7233
+    OIDC_ISSUER: http://localhost:8080/auth/realms/agentready
+    OIDC_JWKS_URL: http://keycloak.identity.svc:8080/auth/realms/agentready/protocol/openid-connect/certs
+    OIDC_CLIENT_ID: agentready-web
+  envFromSecrets: [platform-db]
+  resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
+  ingress: { enabled: true, host: localhost, path: /api, middlewares: platform-strip-api@kubernetescrd }
+
+pipeline-worker:
+  nameOverride: pipeline-worker
+  image: { repository: ghcr.io/arunks2804/agentready-platform/pipeline-worker }
+  probePath: ""
+  env:
+    TEMPORAL_ADDRESS: temporal.temporal.svc:7233
+  envFromSecrets: [platform-db]
+  resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
+
+agent-runtime:
+  nameOverride: agent-runtime
+  image: { repository: ghcr.io/arunks2804/agentready-platform/agent-runtime }
+  probePath: ""
+  env:
+    TEMPORAL_ADDRESS: temporal.temporal.svc:7233
+    MODEL_GATEWAY_URL: http://model-gateway:8000
+    MAX_CONCURRENT_AGENTS: "2"
+  resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 256Mi } }
+
+model-gateway:
+  nameOverride: model-gateway
+  image: { repository: ghcr.io/arunks2804/agentready-platform/model-gateway }
+  port: 8000
+  # Provider keys are mounted only into the gateway.
+  envFromSecrets: [registry-db, provider-keys]
+  resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 512Mi } }

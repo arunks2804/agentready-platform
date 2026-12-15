@@ -1,0 +1,7 @@
+image: postgres:17-alpine
+storage: 2Gi
+# Secret with POSTGRES_PASSWORD, PLATFORM_DB_PASSWORD, REGISTRY_DB_PASSWORD, KEYCLOAK_DB_PASSWORD (created by load-secrets.sh).
+secretName: postgres-users
+resources:
+  requests: { cpu: 50m, memory: 128Mi }
+  limits: { memory: 512Mi }

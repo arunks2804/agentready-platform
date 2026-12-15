@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Creates the cluster's secrets. Never prints a secret value.
+#  - Provider keys: read from the macOS Keychain on every run (agentready-nvidia, agentready-groq, agentready-anthropic, agentready-openai).
+#  - Database, Keycloak admin and Grafana passwords: generated once per cluster.
+#  - Test-user login password: generated once and stored in the Keychain as agentready-dev-login.
+set -euo pipefail
+# Always act on the AgentReady cluster, whatever the current kubectl context is.
+CTX=${KUBE_CONTEXT:-k3d-agentready}
+
+for n in data identity temporal platform observability; do
+  kubectl --context "$CTX" get ns "$n" >/dev/null 2>&1 || kubectl --context "$CTX" create ns "$n" >/dev/null
+done
+
+# apply_secret NAMESPACE NAME < KEY=VALUE lines on stdin
+apply_secret() {
+  kubectl --context "$CTX" create secret generic "$2" -n "$1" --from-env-file=/dev/stdin --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+}
+rand() { openssl rand -hex 24; }
+
+if ! kubectl --context "$CTX" -n data get secret postgres-users >/dev/null 2>&1; then
+  pg=$(rand); pl=$(rand); rg=$(rand); kc=$(rand); ka=$(rand); ga=$(rand)
+  printf 'POSTGRES_PASSWORD=%s\nPLATFORM_DB_PASSWORD=%s\nREGISTRY_DB_PASSWORD=%s\nKEYCLOAK_DB_PASSWORD=%s\n' "$pg" "$pl" "$rg" "$kc" | apply_secret data postgres-users
+  printf 'DATABASE_URL=postgres://platform:%s@postgres.data.svc:5432/platform?sslmode=disable\n' "$pl" | apply_secret platform platform-db
+  printf 'DATABASE_URL=postgresql+psycopg://registry:%s@postgres.data.svc:5432/registry\n' "$rg" | apply_secret platform registry-db
+  printf 'KC_DB_PASSWORD=%s\n' "$kc" | apply_secret identity keycloak-db
+  printf 'KC_BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$ka" | apply_secret identity keycloak-admin
+  printf 'admin-user=admin\nadmin-password=%s\n' "$ga" | apply_secret observability grafana-admin
+  echo "Generated database, Keycloak and Grafana passwords (stored only in cluster secrets)."
+fi
+
+keys=""
+for pair in "nvidia NVIDIA_NIM_API_KEY" "groq GROQ_API_KEY" "anthropic ANTHROPIC_API_KEY" "openai OPENAI_API_KEY"; do
+  set -- $pair
+  if v=$(security find-generic-password -s "agentready-$1" -w 2>/dev/null) && [ -n "$v" ]; then
+    keys+="$2=$v"$'\n'
+    echo "Provider $1: key found in Keychain"
+  else
+    echo "Provider $1: no key (agentready-$1 not in Keychain)"
+  fi
+done
+if [ -z "$keys" ]; then
+  echo "WARNING: no provider keys; agents cannot call models." >&2
+  kubectl --context "$CTX" create secret generic provider-keys -n platform --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+else
+  printf '%s' "$keys" | apply_secret platform provider-keys
+fi
+unset keys v
+# Pick up changed keys if the gateway is already running.
+kubectl --context "$CTX" -n platform get deploy model-gateway >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/model-gateway >/dev/null || true
+
+if ! security find-generic-password -s agentready-dev-login -w >/dev/null 2>&1; then
+  security add-generic-password -a agentready -s agentready-dev-login -w "$(openssl rand -base64 18 | tr -d '/+=')" -U
+  echo "Generated the test-user password; read it with: security find-generic-password -s agentready-dev-login -w"
+fi

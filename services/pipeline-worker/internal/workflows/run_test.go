@@ -75,7 +75,7 @@ func TestApproveCompletesRun(t *testing.T) {
 	h.signalLater(time.Hour, "approve", "")
 	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", PRD: "# PRD"})
 	require.Equal(t, "completed", h.result(t))
-	require.Equal(t, "2 questions (1 blocking), 1 suggested edits, 1 missing sections", h.approval.Summary)
+	require.Equal(t, "2 questions (1 blocking), 1 suggested edit, 1 missing section", h.approval.Summary)
 	require.Equal(t, []activities.FinishRunInput{{RunID: "r1", Stage: 1, RunStatus: "completed", StageStatus: "done"}}, h.finished)
 }
 

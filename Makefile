@@ -3,6 +3,10 @@ SHELL := /bin/bash
 # Prefer Homebrew Node 24 when present (Vite needs Node 20.19+).
 export PATH := $(if $(wildcard /opt/homebrew/opt/node@24/bin),/opt/homebrew/opt/node@24/bin:,)$(PATH)
 CLUSTER ?= agentready
+KUBE_CONTEXT ?= k3d-$(CLUSTER)
+export KUBE_CONTEXT
+# make up/deploy build images locally until CI publishes them; LOCAL= uses registry images.
+LOCAL ?= 1
 GO_SERVICES := platform-api pipeline-worker
 PY_SERVICES := agent-runtime model-gateway
 
@@ -31,7 +35,11 @@ deploy: ## Install or upgrade the platform (LOCAL=1 builds images locally)
 	@deploy/k3d/deploy.sh $(if $(LOCAL),--local,)
 
 status: ## Show pods and URLs
-	@kubectl get pods -A -o wide | grep -Ev 'kube-system' ; echo; echo "Web:      http://localhost:8080"; echo "Temporal: http://localhost:8080/temporal"; echo "Grafana:  http://localhost:8080/grafana"
+	@kubectl --context $(KUBE_CONTEXT) get pods -A | grep -Ev 'kube-system'; echo
+	@echo "Web:      http://localhost:8080   (test users: priya=pm, tom=tech-lead, olga=service-owner, sara=sre, ada=platform-admin, val=viewer)"
+	@echo "Password: security find-generic-password -s agentready-dev-login -w"
+	@echo "Temporal: http://temporal.localhost:8080"
+	@echo "Grafana:  http://grafana.localhost:8080  (admin password: kubectl --context $(KUBE_CONTEXT) -n observability get secret grafana-admin -o jsonpath='{.data.admin-password}' | base64 -d)"
 
 ## ---------- quality ----------
 .PHONY: lint test lint-go lint-py lint-web lint-contracts lint-charts test-go test-py test-web e2e
@@ -52,6 +60,7 @@ lint-contracts:
 	@npx --yes @redocly/cli@2 lint contracts/openapi/*.yaml
 
 lint-charts:
+	@helm dependency build deploy/helm/agentready >/dev/null
 	@for c in deploy/helm/*/; do helm lint $$c --quiet || exit 1; done
 
 test-go:
@@ -63,5 +72,6 @@ test-py:
 test-web:
 	@cd apps/web && npm test -- --run
 
-e2e: ## Playwright end-to-end tests against the local cluster
-	@cd e2e && npx playwright test
+e2e: ## Playwright end-to-end tests against the local cluster (test-user password from the Keychain)
+	@cd e2e && npm ci --silent && npx playwright install chromium >/dev/null
+	@cd e2e && E2E_PASSWORD="$$(security find-generic-password -s agentready-dev-login -w)" npx playwright test

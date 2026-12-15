@@ -26,3 +26,4 @@ coverage.out
 *.key
 # Local Kubernetes state
 deploy/k3d/.kubeconfig
+deploy/helm/agentready/charts/

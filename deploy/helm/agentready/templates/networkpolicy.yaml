@@ -1,0 +1,15 @@
+# Only agent-runtime may call model-gateway, which holds the provider keys.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: model-gateway-ingress
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: model-gateway }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: agent-runtime }
+      ports:
+        - { port: 8000 }
