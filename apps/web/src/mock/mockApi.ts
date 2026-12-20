@@ -1,6 +1,7 @@
 // An in-memory platform for designing and demoing the UI without the cluster (npm run dev:mock).
 // Agents are simulated: each stage checks readiness, "works" for a few seconds, then pauses or moves on
-// according to the run mode, just like RunWorkflow. Nothing here ships in the production bundle.
+// according to the run mode and the stage's gate, like RunWorkflow. Stages 5 to 13 run once per story,
+// one story at a time (one sandbox). Nothing here ships in the production bundle.
 import type {
   Api,
   Approval,
@@ -15,156 +16,103 @@ import type {
   StageEventIn,
   Version,
 } from "../api/client";
+import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
 import { STAGES } from "../stages";
+import * as C from "./content";
 
-type Sim = { stage: number; step: "check" | "run"; until: number; reason?: string };
+type Sim = { key: string; step: "check" | "run"; until: number; reason?: string };
+type Block = { id: string; evidence: string; question: string };
 interface MockRun {
   run: RunDetail;
-  stages: StageDetail[];
-  outputs: Record<number, Version[]>;
+  order: string[];
+  stages: Map<string, StageDetail>;
+  outputs: Map<string, Version[]>;
+  stories: Story[];
   sim: Sim | null;
+  blocks: Map<string, Block[]>;
 }
 
-const LIVE_STAGES = 2; // stages 0 and 1 run today; later stages show what comes next.
+const ROLE_USER: Record<string, string> = { pm: "priya", "tech-lead": "tom", "service-owner": "olga", sre: "sara", "platform-admin": "ada" };
+const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], ada: ["pm", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
+const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
+const COST = [0.0121, 0.0043, 0.031, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
+const RUN_MS = [6500, 4500, 5500, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const latency = () => sleep(120 + Math.random() * 180);
-const iso = (minsAgo = 0) => new Date(Date.now() - minsAgo * 60_000).toISOString();
+let skew = 0; // minutes; seeding moves the clock back so seeded history looks real
+const iso = (minsAgo = 0) => new Date(Date.now() - (skew + minsAgo) * 60_000).toISOString();
 let seq = 1;
 const uid = () => `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
 const clone = <T,>(v: T): T => structuredClone(v);
+const K = (n: number, story = "") => `${n}:${story}`;
+const parse = (key: string) => {
+  const [n, story] = key.split(":");
+  return { n: Number(n), story };
+};
+const fail = (status: number, msg: string) => Object.assign(new Error(msg), { status });
 
 export function createMockApi(currentUser: () => string): Api {
   const runs: MockRun[] = [];
   const approvals: Approval[] = [];
-
-  // ---------- output generators ----------
-  function mrdFor(title: string, brief: string) {
-    const topic = title.toLowerCase();
-    return {
-      mrd: {
-        summary: `${brief.split(".")[0]}. Merchants expect ${topic} to work out of the box; today the gap costs support time and customer trust.`,
-        problem: [
-          { text: "Support teams spend hours a week re-sending payment documents by hand.", sources: ["S1"] },
-          { text: "Customers who don't get a receipt contact the merchant, not the payment provider.", sources: ["S2", "S3"] },
-        ],
-        customers: [
-          { text: "Online merchants with 50–5,000 card payments a month, mostly in retail and services.", sources: ["S3"] },
-          { text: "Finance staff who reconcile payments at month end.", sources: [] },
-        ],
-        market: [{ text: "Digital receipts are now the default in most EU card markets; paper is the exception.", sources: ["S4"] }],
-        competitors: [
-          { name: "Stripe", offering: "Automatic email receipts with branding", gap: "No ledger link for reconciliation", sources: ["S5"] },
-          { name: "Adyen", offering: "Receipts through the merchant's own systems", gap: "Needs integration work", sources: ["S6"] },
-          { name: "Mollie", offering: "Simple receipts for small merchants", gap: "Limited languages", sources: [] },
-        ],
-        differentiation: [{ text: "Receipts tied to the ledger entry, so finance can reconcile from the receipt itself.", sources: [] }],
-        risks: [{ text: "Email deliverability; receipts landing in spam erodes trust.", sources: ["S2"] }],
-        open_questions: ["Should receipts be sent automatically, or on request?", "Which languages are required at launch?"],
-      },
-      sources: [
-        { id: "S1", title: "The hidden cost of manual receipts", url: "https://example.org/manual-receipts", excerpt: "Support teams report that receipt requests are among the most common tickets…" },
-        { id: "S2", title: "Email deliverability for transactional mail", url: "https://example.org/deliverability", excerpt: "Transactional emails such as receipts have different deliverability needs…" },
-        { id: "S3", title: "Small merchant payments survey 2026", url: "https://example.org/survey-2026", excerpt: "Of 1,200 merchants surveyed, most process between 50 and 5,000 payments…" },
-        { id: "S4", title: "Digital receipts in Europe", url: "https://example.org/eu-receipts", excerpt: "Across the EU, digital receipts are increasingly the default…" },
-        { id: "S5", title: "Stripe: email receipts", url: "https://docs.stripe.com/receipts", excerpt: "Stripe can automatically send email receipts to your customers…" },
-        { id: "S6", title: "Adyen: receipts", url: "https://docs.adyen.com/receipts", excerpt: "Generate receipts from your own system using payment data…" },
-      ],
-      queries: [`${topic} merchants problem`, `${topic} software competitors`, `digital ${topic} market Europe`],
-      prd_draft: prdText(title, 1),
-      prd_title: title,
-      assumptions: ["Receipts are email only at launch", "English, German and French at launch"],
-      web_research: true,
-    };
-  }
-
-  function prdText(title: string, v: number) {
-    return `# PRD: ${title}
-
-## Problem
-Merchants on Nova can't send customers a document for a payment, so support re-sends them by hand: about 40 tickets a week.
-
-## Users
-- Online merchants, in the Nova dashboard.
-- Merchant finance staff, who reconcile payments.
-
-## Goals
-| Goal | Metric | Baseline | Target | By |
-|---|---|---|---|---|
-| Fewer manual re-sends | Tickets tagged "receipt" per week | 40 | 5 | 60 days after launch |
-| Merchants turn it on | Merchants with receipts enabled | 0% | 60% | 90 days after launch |
-
-## Non-goals
-- Paper receipts and printing.
-- SMS delivery.
-
-## Requirements
-1. A receipt is emailed to the customer when a card payment succeeds.
-   - Acceptance: Given a successful payment with a customer email, when it settles, then the customer gets a receipt within 1 minute.
-2. Merchants can turn receipts on or off and add their logo.
-   - Acceptance: Given receipts are off, when a payment succeeds, then no email is sent.
-3. Receipts link to the ledger entry.${v > 1 ? "\n4. Receipts are available in English, German and French.\n   - Acceptance: Given a customer locale of de, when a receipt is sent, then it is in German." : ""}
-
-## Constraints
-- Card numbers are never shown beyond the last 4 digits.
-- GDPR: customer emails are kept only as long as the payment record.
-
-## Open questions
-- ${v > 1 ? "None blocking." : "Which languages are required at launch?"}`;
-  }
-
-  function prdOutput(title: string, v: number, answered: { question: string; answer: string; user?: string }[]) {
-    const questions =
-      v > 1
-        ? [{ section: "Requirements", question: "Should merchants be able to resend a receipt from the dashboard?", blocking: false, why: "Support may still need it for lost emails." }]
-        : [
-            { section: "Requirements", question: "Which languages are required at launch?", blocking: true, why: "Templates and translation work depend on it." },
-            { section: "Requirements", question: "Is requirement 3 (ledger link) a link the customer sees, or only finance?", blocking: true, why: "It changes what data leaves the platform." },
-            { section: "Goals", question: "Is 60% adoption in 90 days realistic for small merchants?", blocking: false, why: "Opt-in features usually adopt slower." },
-          ];
-    return {
-      prd: prdText(title, v),
-      review: {
-        summary: v > 1 ? "Clear, short and testable. One optional question left; ready for design." : "A clear problem with measurable goals, but two decisions block design.",
-        ready_for_design: v > 1,
-        missing_sections: [],
-        questions,
-        suggested_edits:
-          v > 1
-            ? []
-            : [{ section: "Requirements", current: "Receipts link to the ledger entry.", suggested: "Finance staff can open the ledger entry from a receipt in the dashboard.", reason: "Says who and where; testable." }],
-      },
-      answered,
-      words: v > 1 ? 236 : 214,
-    };
-  }
+  const defaults = C.settings().defaults;
 
   // ---------- helpers ----------
-  const find = (id: string) => {
-    const r = runs.find((x) => x.run.id === id);
-    if (!r) throw Object.assign(new Error("Not found: the run doesn't exist."), { status: 404 });
-    return r;
+  const find = (id: string) => runs.find((x) => x.run.id === id) ?? (() => { throw fail(404, "Not found: the run doesn't exist."); })();
+  const st = (m: MockRun, key: string) => m.stages.get(key) ?? (() => { throw fail(404, "Not found: that stage doesn't exist."); })();
+  const storyRef = (m: MockRun, id: string): StoryRef => {
+    const s = m.stories.find((x) => x.id === id);
+    return { id, title: s?.title ?? id, service: C.STORY_SERVICE[id] ?? "payments-service" };
   };
-  const stageOf = (m: MockRun, n: number) => m.stages[n];
+  const latest = (m: MockRun, key: string) => m.outputs.get(key)?.at(-1);
+  const setOutput = (m: MockRun, key: string, output: object) => {
+    const s = st(m, key);
+    s.output = output as Record<string, unknown>;
+    const v = latest(m, key);
+    if (v) v.output = s.output;
+  };
+
+  function newStage(n: number, story = "", status: StageDetail["status"] = "pending"): StageDetail {
+    return { number: n, story_id: story, name: STAGES[n].name, status, current_version: 0, approved_version: 0, cost_usd: 0, versions: [], readiness: [], events: [], approvals: [] };
+  }
+
+  /** Stages 0–4 once per run; 5–13 once per story (placeholders until the stories exist). */
+  function rebuildOrder(m: MockRun) {
+    const old = m.stages;
+    const keys = [0, 1, 2, 3, 4].map((n) => K(n));
+    if (m.stories.length) for (const s of m.stories) for (let n = 5; n <= 13; n++) keys.push(K(n, s.id));
+    else for (let n = 5; n <= 13; n++) keys.push(K(n));
+    m.stages = new Map(keys.map((k) => [k, old.get(k) ?? newStage(parse(k).n, parse(k).story)]));
+    m.order = keys;
+  }
+
   const syncRun = (m: MockRun) => {
-    m.run.stages = m.stages.map(({ versions: _v, readiness: _r, events: _e, approvals: _a, ...s }) => s);
-    m.run.cost_usd = Number(m.stages.reduce((t, s) => t + s.cost_usd, 0).toFixed(4));
+    m.run.stages = m.order.map((k) => {
+      const { versions: _v, readiness: _r, events: _e, approvals: _a, ...s } = st(m, k);
+      return s;
+    });
+    m.run.cost_usd = Number([...m.stages.values()].reduce((t, s) => t + s.cost_usd, 0).toFixed(4));
   };
+
   const addEvent = (s: StageDetail, kind: StageEvent["kind"], text?: string, payload?: Record<string, unknown>, actor = currentUser()): StageEvent => {
     const e: StageEvent = { id: seq++, kind, text, payload, actor, created_at: iso() };
     s.events.push(e);
     return e;
   };
-  const openApproval = (m: MockRun, n: number, kind: Approval["kind"], summary: string) => {
-    const s = stageOf(m, n);
+
+  const openApproval = (m: MockRun, key: string, kind: Approval["kind"], summary: string, role?: string) => {
+    const s = st(m, key);
+    const { n, story } = parse(key);
     const a: Approval = {
-      id: uid(), run_id: m.run.id, run_title: m.run.title, story_id: "", stage: n, kind, role: STAGES[n].role,
+      id: uid(), run_id: m.run.id, run_title: m.run.title, story_id: story, stage: n, kind, role: role ?? STAGES[n].role,
       version: s.current_version, status: "waiting", summary, created_at: iso(),
     };
     approvals.unshift(a);
     s.approvals.unshift(a);
   };
-  const closeApprovals = (m: MockRun, n: number, status: Approval["status"], by?: string, reason?: string) => {
-    for (const a of approvals.filter((x) => x.run_id === m.run.id && x.stage === n && x.status === "waiting")) {
+  const closeApprovals = (m: MockRun, key: string, status: Approval["status"], by?: string, reason?: string) => {
+    const { n, story } = parse(key);
+    for (const a of approvals.filter((x) => x.run_id === m.run.id && x.stage === n && x.story_id === story && x.status === "waiting")) {
       a.status = status;
       a.decided_by = by;
       a.reason = reason;
@@ -172,208 +120,327 @@ Merchants on Nova can't send customers a document for a payment, so support re-s
     }
   };
 
-  function startStage(m: MockRun, n: number, reason?: string) {
-    const s = stageOf(m, n);
+  function startStage(m: MockRun, key: string, reason?: string) {
+    const s = st(m, key);
     s.status = "checking";
     s.error = undefined;
-    m.run.current_stage = n;
+    m.run.current_stage = s.number;
     m.run.status = "running";
-    m.sim = { stage: n, step: "check", until: Date.now() + 1600, reason };
+    m.sim = { key, step: "check", until: Date.now() + 1300, reason };
     syncRun(m);
   }
 
-  function readinessFor(m: MockRun, n: number): Readiness {
-    const s = stageOf(m, n);
+  function readinessFor(m: MockRun, key: string): Readiness {
+    const s = st(m, key);
+    const { n, story } = parse(key);
+    const items: ReadinessItem[] = C.preflightItems(n, { brief: m.run.brief, story: story ? storyRef(m, story) : undefined });
+    for (const b of m.blocks.get(key) ?? []) {
+      const i = items.find((x) => x.id === b.id);
+      if (i) Object.assign(i, { status: "fail", evidence: b.evidence, question: b.question, resolutions: ["answer", "accept_risk"] });
+    }
     const resolved = s.events.filter((e) => e.kind === "resolve");
-    const answeredIds = new Set(resolved.flatMap((e) => ((e.payload?.answers as { item_id: string }[]) ?? []).map((a) => a.item_id)));
+    const answers = resolved.flatMap((e) => (e.payload?.answers as { item_id: string; answer: string }[]) ?? []);
     const accepted = new Set(resolved.flatMap((e) => ((e.payload?.accepted_risks as { item_id: string }[]) ?? []).map((a) => a.item_id)));
-    const items: ReadinessItem[] =
-      n === 0
-        ? [
-            { id: "brief.present", kind: "content", title: "A brief describing the idea", status: "pass", blocking: true, owner_role: "pm", evidence: `Brief is ${m.run.brief.length} characters.` },
-            { id: "gateway.models", kind: "access", title: "A model provider is available", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "3 providers healthy." },
-            { id: "web.search", kind: "access", title: "Web research is available", status: "pass", blocking: false, owner_role: "platform-admin", evidence: "Search answered in 0.8 s." },
-            m.run.brief.length < 60
-              ? { id: "brief.specific", kind: "semantic", title: "The brief says who has the problem and what it is", status: "fail", blocking: true, owner_role: "pm", evidence: "The brief names a feature but not who needs it or why.", question: "Who has this problem, and what does it cost them today?", resolutions: ["answer"] }
-              : { id: "brief.specific", kind: "semantic", title: "The brief says who has the problem and what it is", status: "pass", blocking: true, owner_role: "pm", evidence: "Names merchants and the manual work it causes." },
-          ]
-        : [
-            { id: "prd.present", kind: "artifact", title: "A PRD to review", status: "pass", blocking: true, owner_role: "pm", evidence: "PRD has 214 words." },
-            { id: "gateway.models", kind: "access", title: "A model provider is available", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "3 providers healthy." },
-            { id: "prd.length", kind: "content", title: "Short enough for agents (under 2,000 words)", status: "pass", blocking: false, owner_role: "pm", evidence: "214 words." },
-          ];
     for (const i of items) {
       if (i.status !== "fail") continue;
-      if (answeredIds.has(i.id)) {
-        i.status = "resolved";
-        i.answer = ((resolved.at(-1)?.payload?.answers as { item_id: string; answer: string }[]) ?? []).find((a) => a.item_id === i.id)?.answer;
-      } else if (accepted.has(i.id)) i.status = "accepted";
+      const a = answers.findLast((x) => x.item_id === i.id);
+      if (a) Object.assign(i, { status: "resolved", answer: a.answer });
+      else if (accepted.has(i.id)) i.status = "accepted";
     }
-    return { id: uid(), agent: STAGES[n].number === 0 ? "research-agent" : "prd-reviewer", ready: !items.some((i) => i.blocking && i.status === "fail"), items, cost_usd: n === 0 ? 0.0002 : 0, created_at: iso() };
+    return { id: uid(), agent: STAGES[n].agent, ready: !items.some((i) => i.blocking && i.status === "fail"), items, cost_usd: items.some((i) => i.kind === "semantic") ? 0.0002 : 0, created_at: iso() };
+  }
+
+  function produce(m: MockRun, key: string, v: number): { output: object; summary: string } {
+    const { n, story } = parse(key);
+    const s = st(m, key);
+    const ref = story ? storyRef(m, story) : undefined;
+    switch (n) {
+      case 0:
+        return { output: C.mrdFor(m.run.title, m.run.brief), summary: "MRD from 6 web sources, 3 competitors, 5 cited claims; PRD drafted" };
+      case 1: {
+        const prev = ((latest(m, key)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
+        const fresh = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
+        const answered = [...prev.filter((p) => !fresh.some((a) => a.question === p.question)), ...fresh];
+        return { output: C.prdOutput(m.run.title, v, answered), summary: v > 1 ? "1 question (0 blocking), 0 suggested edits" : "3 questions (2 blocking), 1 suggested edit" };
+      }
+      case 2:
+        return { output: C.designFor(m.run.title, v), summary: "6 parts, 3 decisions, 4 API changes, 3 screens" };
+      case 3: {
+        const o = C.breakdownFor(m.run.title);
+        return { output: o, summary: `${o.stories.length} stories, each one pull request` };
+      }
+      case 4: {
+        const stories = (latest(m, K(3))?.output as unknown as BreakdownOutput)?.stories ?? [];
+        const o = C.discoveryFor(stories);
+        return { output: o, summary: `${stories.length} stories mapped to ${o.services.length} services; ${o.issues.length} issues opened` };
+      }
+      case 5: {
+        const o = C.repoReadinessFor(ref!);
+        const gaps = o.checks.filter((c) => c.status === "fail");
+        return { output: o, summary: `${o.repo} scores ${o.score}/100: ${gaps.length} gaps, ${gaps.filter((c) => c.fixable).length} fixable` };
+      }
+      case 6: {
+        const o = C.fixFor(ref!);
+        return { output: o, summary: o.prs.length ? `${o.prs.length} fix pull requests; readiness ${o.before} \u2192 ${o.after}` : "Nothing to fix" };
+      }
+      case 7: {
+        const o = C.buildFor(ref!);
+        return { output: o, summary: `PR #${o.pr.number}: ${o.files.length} files, +${o.files.reduce((t, f) => t + f.additions, 0)} \u2212${o.files.reduce((t, f) => t + f.deletions, 0)}` };
+      }
+      case 8:
+        return { output: C.testsFor(ref!), summary: "6 tests added; 91% of changed lines covered" };
+      case 9: {
+        const acc = m.stories.find((x) => x.id === story)?.acceptance ?? [];
+        return { output: C.qaFor(ref!, acc), summary: `${acc.length} of ${acc.length} acceptance criteria pass on the preview` };
+      }
+      case 10:
+        return { output: C.securityFor(ref!), summary: "No high-severity findings; the review approves" };
+      case 11:
+        return { output: C.ciFor(ref!), summary: "4 checks passed; ready to merge" };
+      case 12:
+        return { output: C.deployFor(ref!), summary: "Staging deployed; production awaits promotion" };
+      default:
+        return { output: C.verifyFor(ref!), summary: "Healthy for 2 minutes; smoke tests pass" };
+    }
   }
 
   function tick() {
     const now = Date.now();
     for (const m of runs) {
       if (!m.sim || m.run.paused || now < m.sim.until) continue;
-      const { stage: n, step, reason } = m.sim;
-      const s = stageOf(m, n);
+      const { key, step, reason } = m.sim;
+      const s = st(m, key);
+      const { n } = parse(key);
       if (step === "check") {
-        const rep = readinessFor(m, n);
+        const rep = readinessFor(m, key);
         s.readiness.unshift(rep);
         if (!rep.ready) {
+          const missing = rep.items.filter((i) => i.blocking && i.status === "fail");
           s.status = "needs_input";
           m.run.status = "needs_input";
           m.sim = null;
-          openApproval(m, n, "needs_input", `${rep.items.filter((i) => i.blocking && i.status === "fail").length} thing missing before the agent can start`);
+          openApproval(m, key, "needs_input", missing.length === 1 ? missing[0].title : `${missing.length} things missing before the agent can start`, missing[0].owner_role);
         } else {
           s.status = "running";
           s.agent = rep.agent;
           s.started_at = iso();
-          m.sim = { stage: n, step: "run", until: now + (n === 0 ? 7000 : 5000), reason };
+          m.sim = { key, step: "run", until: now + RUN_MS[n], reason };
         }
       } else {
         const v = s.current_version + 1;
-        const prevAnswered = ((m.outputs[1]?.at(-1)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
-        const newAnswers = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
-        const output = n === 0 ? mrdFor(m.run.title, m.run.brief) : prdOutput(m.run.title, v, n === 1 ? [...prevAnswered.filter((p) => !newAnswers.some((a) => a.question === p.question)), ...newAnswers] : []);
-        const summary = n === 0 ? "MRD from 6 web sources, 3 competitors, 5 cited claims; PRD drafted" : v > 1 ? "1 question (0 blocking), 0 suggested edits" : "3 questions (2 blocking), 1 suggested edit";
-        const cost = n === 0 ? 0.0121 : 0.0043;
-        const model = n === 0 ? "gpt-oss-120b" : "nemotron-super-120b";
-        const ver: Version = { version: v, source: "agent", summary, agent: s.agent, model, cost_usd: cost, latency_ms: 5200, reason, created_by: s.agent ?? "agent", created_at: iso(), output: output as unknown as Record<string, unknown>, input_versions: {} };
-        (m.outputs[n] ??= []).push(ver);
+        const { output, summary } = produce(m, key, v);
+        const ver: Version = { version: v, source: "agent", summary, agent: s.agent, model: MODEL[n], cost_usd: COST[n], latency_ms: RUN_MS[n], reason, created_by: s.agent ?? "agent", created_at: iso(), output: output as Record<string, unknown>, input_versions: {} };
+        if (!m.outputs.has(key)) m.outputs.set(key, []);
+        m.outputs.get(key)!.push(ver);
         const { output: _o, input_versions: _i, ...meta } = ver;
         s.versions.push(meta);
         s.current_version = v;
         s.output = ver.output;
         s.summary = summary;
-        s.model = model;
-        s.cost_usd = Number((s.cost_usd + cost).toFixed(4));
+        s.model = MODEL[n];
+        s.cost_usd = Number((s.cost_usd + COST[n]).toFixed(4));
         s.finished_at = iso();
         m.sim = null;
-        checkpoint(m, n);
+        checkpoint(m, key);
       }
       syncRun(m);
     }
   }
   setInterval(tick, 400);
 
-  function checkpoint(m: MockRun, n: number) {
-    const s = stageOf(m, n);
-    const pause = m.run.mode === "review" || (m.run.mode === "custom" && m.run.pause_after.includes(n));
-    if (pause) {
-      s.status = "waiting";
-      m.run.status = "waiting";
-      openApproval(m, n, "approval", s.summary ?? "");
-    } else approveStage(m, n, "autopilot");
+  function checkpoint(m: MockRun, key: string) {
+    const s = st(m, key);
+    const { n } = parse(key);
+    const gate = STAGES[n].gate;
+    let pause: boolean;
+    if (m.run.mode === "review") pause = gate !== "auto";
+    else if (m.run.mode === "custom") pause = m.run.pause_after.includes(n) || (gate === "promote" && !defaults.autopilot_promotes);
+    else pause = (gate === "promote" && !defaults.autopilot_promotes) || (gate === "merge" && !defaults.autopilot_merges);
+    if (n === 6 && !(s.output as unknown as FixOutput)?.prs?.length) pause = false;
+    if (!pause) return approveStage(m, key, "autopilot");
+    s.status = "waiting";
+    m.run.status = "waiting";
+    const kind = gate === "merge" ? "merge" : gate === "promote" ? "promote" : "approval";
+    const summary =
+      n === 6
+        ? `Merge ${(s.output as unknown as FixOutput).prs.length} fix pull requests`
+        : n === 11
+          ? `Merge #${(s.output as unknown as CIOutput).pr.number} into main`
+          : n === 12
+            ? `Promote ${(s.output as unknown as DeployOutput).release.version} to production`
+            : (s.summary ?? "");
+    openApproval(m, key, kind, summary);
   }
 
-  function approveStage(m: MockRun, n: number, by: string) {
-    const s = stageOf(m, n);
+  function nextKey(m: MockRun, key: string) {
+    const i = m.order.indexOf(key);
+    return m.order.slice(i + 1).find((k) => !["done", "skipped"].includes(st(m, k).status));
+  }
+
+  function approveStage(m: MockRun, key: string, by: string) {
+    const s = st(m, key);
+    const { n, story } = parse(key);
+    // What approving does, beyond "approved": merges, promotions, and the stories themselves.
+    if (n === 3) {
+      m.stories = clone((s.output as unknown as BreakdownOutput).stories);
+      rebuildOrder(m);
+    } else if (n === 6) {
+      const o = s.output as unknown as FixOutput;
+      setOutput(m, key, { ...o, prs: o.prs.map((p) => ({ ...p, status: "merged" })) });
+    } else if (n === 11) {
+      setOutput(m, key, C.ciFor(storyRef(m, story), true, by === "autopilot" ? "devops-agent" : by));
+    } else if (n === 12) {
+      setOutput(m, key, C.deployFor(storyRef(m, story), true));
+    }
     s.status = "done";
     s.approved_version = s.current_version;
-    closeApprovals(m, n, "approved", by);
+    closeApprovals(m, key, "approved", by);
     if (by !== "autopilot") addEvent(s, "approve", undefined, { version: s.current_version }, by);
-    if (n + 1 >= LIVE_STAGES) {
+    const next = nextKey(m, key);
+    if (next) startStage(m, next);
+    else {
       m.run.status = "completed";
-      m.run.current_stage = n;
-    } else startStage(m, n + 1);
+      m.run.current_stage = 13;
+      m.sim = null;
+    }
     syncRun(m);
   }
 
-  // ---------- seed ----------
+  // ---------- seeding ----------
   function newRun(input: CreateRun & { created_by?: string; minsAgo?: number }): MockRun {
-    const id = uid();
     const idea = input.start_from === "idea";
     const run: RunDetail = {
-      id, title: input.title, status: "running", current_stage: idea ? 0 : 1, start_from: idea ? "idea" : "prd",
+      id: uid(), title: input.title, status: "running", current_stage: idea ? 0 : 1, start_from: idea ? "idea" : "prd",
       mode: input.mode ?? "review", pause_after: input.pause_after ?? [], paused: false, created_by: input.created_by ?? currentUser(),
       created_at: iso(input.minsAgo ?? 0), cost_usd: 0, prd: input.prd ?? "", brief: input.brief ?? "", stages: [],
     };
-    const stages: StageDetail[] = STAGES.map((d) => ({
-      number: d.number, story_id: "", name: d.name, status: d.number === 0 && !idea ? "skipped" : "pending",
-      current_version: 0, approved_version: 0, cost_usd: 0, versions: [], readiness: [], events: [], approvals: [],
-    }));
-    const m: MockRun = { run, stages, outputs: {}, sim: null };
+    const m: MockRun = { run, order: [], stages: new Map(), outputs: new Map(), stories: [], sim: null, blocks: new Map() };
+    rebuildOrder(m);
+    if (!idea) st(m, K(0)).status = "skipped";
     runs.unshift(m);
     syncRun(m);
     return m;
   }
-  function fastForward(m: MockRun, until: (m: MockRun) => boolean) {
-    for (let i = 0; i < 40 && !until(m); i++) {
-      if (m.sim) m.sim.until = 0;
-      tick();
+
+  /** Runs a seeded run forward instantly, approving as each gate's owner, until `until` holds. */
+  function drive(m: MockRun, until: (m: MockRun) => boolean, minsAgo: number) {
+    skew = minsAgo;
+    const step = Math.max(1, Math.floor(minsAgo / 60));
+    for (let i = 0; i < 600 && !until(m); i++) {
+      if (m.sim) {
+        m.sim.until = 0;
+        tick();
+        skew = Math.max(0, skew - step);
+        continue;
+      }
+      const open = approvals.find((a) => a.run_id === m.run.id && a.status === "waiting");
+      if (!open || open.kind === "needs_input") break;
+      approveStage(m, K(open.stage, open.story_id), ROLE_USER[open.role] ?? "priya");
+      skew = Math.max(0, skew - step * 3);
     }
+    skew = 0;
   }
+  const waitingAt = (n: number, kind?: Approval["kind"]) => (m: MockRun) => approvals.some((a) => a.run_id === m.run.id && a.status === "waiting" && a.stage === n && (!kind || a.kind === kind));
+  const start = (m: MockRun) => startStage(m, m.run.start_from === "idea" ? K(0) : K(1));
 
   const brief = "Online merchants on Nova can't send customers a receipt for a card payment, so support staff re-send receipts by hand.";
-  const done = newRun({ title: "Partial refunds", start_from: "idea", brief, created_by: "priya", minsAgo: 60 * 26 });
-  startStage(done, 0);
-  fastForward(done, (m) => m.run.status === "waiting");
-  approveStage(done, 0, "priya");
-  fastForward(done, (m) => m.run.status === "waiting");
-  approveStage(done, 1, "priya");
+  const prdRun = (title: string, by: string, minsAgo: number, mode: CreateRun["mode"] = "review") => {
+    const m = newRun({ title, start_from: "prd", prd: C.prdText(title, 1), created_by: by, minsAgo, mode });
+    start(m);
+    return m;
+  };
 
-  const rej = newRun({ title: "Dispute evidence upload", start_from: "prd", prd: prdText("Dispute evidence upload", 1), created_by: "priya", minsAgo: 60 * 50 });
-  startStage(rej, 1);
-  fastForward(rej, (m) => m.run.status === "waiting");
-  closeApprovals(rej, 1, "rejected", "priya", "Legal hasn't approved storing evidence files yet.");
-  rej.stages[1].status = "rejected";
+  const done = newRun({ title: "Partial refunds", start_from: "idea", brief, created_by: "priya", minsAgo: 60 * 50 });
+  start(done);
+  drive(done, (m) => m.run.status === "completed", 60 * 50);
+
+  const rej = prdRun("Dispute evidence upload", "priya", 60 * 30);
+  drive(rej, waitingAt(1), 60 * 30);
+  closeApprovals(rej, K(1), "rejected", "priya", "Legal hasn't approved storing evidence files yet.");
+  st(rej, K(1)).status = "rejected";
   rej.run.status = "rejected";
-  addEvent(rej.stages[1], "reject", "Legal hasn't approved storing evidence files yet.", undefined, "priya");
+  addEvent(st(rej, K(1)), "reject", "Legal hasn't approved storing evidence files yet.", undefined, "priya");
   syncRun(rej);
 
-  const busy = newRun({ title: "Refund webhooks", start_from: "prd", prd: prdText("Refund webhooks", 1), mode: "autopilot", created_by: "tom", minsAgo: 3 });
-  startStage(busy, 1);
-  busy.sim = { stage: 1, step: "run", until: Date.now() + 60_000 * 60 };
-  busy.stages[1].status = "running";
-  busy.stages[1].agent = "prd-reviewer";
-  busy.stages[1].readiness.unshift(readinessFor(busy, 1));
-  syncRun(busy);
+  const promote = prdRun("Multi-currency refunds", "priya", 60 * 9);
+  drive(promote, waitingAt(12, "promote"), 60 * 9);
+
+  const blockedCode = prdRun("Refund webhooks", "tom", 60 * 6, "autopilot");
+  blockedCode.blocks.set(K(7, "S2"), [{ id: "repo.test_command", evidence: "No test command in README, AGENTS.md, Makefile or pyproject.toml of nova-payments-service.", question: "What command runs the tests for nova-payments-service, and does it need any services running?" }]);
+  drive(blockedCode, (m) => m.run.status === "needs_input", 60 * 6);
+
+  const merge = prdRun("Payment links expiry", "priya", 60 * 5);
+  drive(merge, waitingAt(6, "merge"), 60 * 5);
+
+  const design = prdRun("Saved cards for repeat buyers", "priya", 60 * 3);
+  drive(design, waitingAt(2), 60 * 3);
+
+  const busy = prdRun("Settlement CSV export", "tom", 50, "autopilot");
+  drive(busy, (m) => m.stages.get(K(7, "S1"))?.status === "running", 50);
+  if (busy.sim) busy.sim.until = Date.now() + 60 * 60_000;
 
   const blocked = newRun({ title: "Payout schedule", start_from: "idea", brief: "Better payout schedules.", created_by: "priya", minsAgo: 12 });
-  startStage(blocked, 0);
-  fastForward(blocked, (m) => m.run.status === "needs_input");
+  start(blocked);
+  drive(blocked, (m) => m.run.status === "needs_input", 12);
 
   const waiting = newRun({ title: "Receipts for payments", start_from: "idea", brief, created_by: "priya", minsAgo: 34 });
-  startStage(waiting, 0);
-  fastForward(waiting, (m) => m.run.status === "waiting");
-  approveStage(waiting, 0, "priya");
-  fastForward(waiting, (m) => m.run.status === "waiting");
+  start(waiting);
+  drive(waiting, waitingAt(1), 34);
 
   // ---------- the API ----------
   const ok = async <T,>(v: T) => {
     await latency();
     return clone(v);
   };
+  const keyFor = (n: number, story?: string) => K(n, STAGES[n]?.perStory ? (story ?? "") : "");
+
+  function stories(): StoryItem[] {
+    return runs.flatMap((m) =>
+      m.stories.map((s) => {
+        const keys = Array.from({ length: 9 }, (_, i) => K(5 + i, s.id));
+        const cur = keys.find((k) => st(m, k).status !== "done") ?? keys.at(-1)!;
+        const stage = st(m, cur);
+        const build = latest(m, K(7, s.id))?.output as { pr?: { number: number; url: string } } | undefined;
+        const delivered = keys.every((k) => st(m, k).status === "done");
+        return {
+          id: s.id, run_id: m.run.id, run_title: m.run.title, title: s.title, service: C.STORY_SERVICE[s.id] ?? "payments-service", size: s.size,
+          stage: stage.number, status: delivered ? "done" : m.run.status === "rejected" ? "rejected" : stage.status,
+          pr: build?.pr ? { number: build.pr.number, url: build.pr.url } : undefined, updated_at: stage.finished_at ?? stage.started_at ?? m.run.created_at,
+        };
+      }),
+    );
+  }
 
   return {
     listRuns: () => ok(runs.map(({ run: { stages: _s, prd: _p, brief: _b, ...r } }) => r)),
     getRun: async (id) => ok(find(id).run),
     createRun: async (body) => {
-      if (!body.title?.trim()) throw new Error("A title is required.");
+      if (!body.title?.trim()) throw fail(400, "A title is required.");
       const m = newRun(body);
-      startStage(m, body.start_from === "idea" ? 0 : 1);
+      start(m);
       return ok(m.run);
     },
     inbox: () => ok(approvals.filter((a) => a.status === "waiting")),
     decide: async (id, d: Decision) => {
       const a = approvals.find((x) => x.id === id);
-      if (!a || a.status !== "waiting") throw new Error("This item was already decided.");
+      if (!a || a.status !== "waiting") throw fail(409, "This item was already decided.");
       const m = find(a.run_id);
-      if (d.decision === "approve") approveStage(m, a.stage, currentUser());
+      const key = K(a.stage, a.story_id);
+      if (d.decision === "approve") approveStage(m, key, currentUser());
       else {
-        closeApprovals(m, a.stage, "rejected", currentUser(), d.reason);
-        m.stages[a.stage].status = "rejected";
+        closeApprovals(m, key, "rejected", currentUser(), d.reason);
+        st(m, key).status = "rejected";
         m.run.status = "rejected";
-        addEvent(m.stages[a.stage], "reject", d.reason);
+        m.sim = null;
+        addEvent(st(m, key), "reject", d.reason);
         syncRun(m);
       }
       return ok(a);
     },
     control: async (id, c: Control) => {
       const m = find(id);
-      const s = m.stages[m.run.current_stage];
+      const key = m.sim?.key ?? m.order.find((k) => !["done", "skipped"].includes(st(m, k).status)) ?? m.order.at(-1)!;
+      const s = st(m, key);
       let e: StageEvent;
       if (c.action === "pause") {
         m.run.paused = true;
@@ -386,51 +453,59 @@ Merchants on Nova can't send customers a document for a payment, so support re-s
         if (c.pause_after) m.run.pause_after = c.pause_after;
         e = addEvent(s, "mode", undefined, { mode: m.run.mode });
         const open = approvals.find((a) => a.run_id === id && a.status === "waiting" && a.kind === "approval");
-        if (m.run.mode === "autopilot" && open) approveStage(m, open.stage, "autopilot");
+        if (m.run.mode === "autopilot" && open) approveStage(m, K(open.stage, open.story_id), "autopilot");
       }
       syncRun(m);
       return ok(e);
     },
-    getStage: async (id, n) => ok(find(id).stages[n]),
-    getVersion: async (id, n, v) => {
-      const ver = find(id).outputs[n]?.find((x) => x.version === v);
-      if (!ver) throw new Error("That version doesn't exist.");
+    getStage: async (id, n, story) => ok(st(find(id), keyFor(n, story))),
+    getVersion: async (id, n, v, story) => {
+      const ver = find(id).outputs.get(keyFor(n, story))?.find((x) => x.version === v);
+      if (!ver) throw fail(404, "That version doesn't exist.");
       return ok(ver);
     },
     stageEvent: async (id, n, body: StageEventIn) => {
       const m = find(id);
-      const s = m.stages[n];
-      if (["completed", "rejected", "failed"].includes(m.run.status)) throw new Error(`This run is ${m.run.status}; start a new run to change it.`);
+      const key = keyFor(n, body.story_id);
+      const s = st(m, key);
+      if (["completed", "rejected", "failed"].includes(m.run.status)) throw fail(409, `This run is ${m.run.status}; start a new run to change it.`);
       const e = addEvent(s, body.kind, body.text, { answers: body.answers, accepted_risks: body.accepted_risks });
+      if (body.kind === "resolve") m.blocks.delete(key);
       if (body.kind === "edit" && body.output) {
         const v = s.current_version + 1;
         const ver: Version = { version: v, source: "human", summary: body.text || "Edited by hand", cost_usd: 0, latency_ms: 0, created_by: currentUser(), created_at: iso(), output: body.output, input_versions: {}, reason: body.text };
-        (m.outputs[n] ??= []).push(ver);
+        if (!m.outputs.has(key)) m.outputs.set(key, []);
+        m.outputs.get(key)!.push(ver);
         const { output: _o, input_versions: _i, ...meta } = ver;
         s.versions.push(meta);
         s.current_version = v;
         s.output = body.output;
-        closeApprovals(m, n, "superseded");
-        checkpoint(m, n);
+        closeApprovals(m, key, "superseded");
+        checkpoint(m, key);
       } else {
-        closeApprovals(m, n, body.kind === "resolve" ? "resolved" : "superseded");
-        for (const later of m.stages.slice(n + 1)) if (later.status === "done") later.status = "stale";
-        startStage(m, n, body.kind === "change" ? body.text : body.kind === "answer" ? "Answers from the PM" : undefined);
+        closeApprovals(m, key, body.kind === "resolve" ? "resolved" : "superseded");
+        const { story } = parse(key);
+        const later = m.order.slice(m.order.indexOf(key) + 1).filter((k) => !story || parse(k).story === story);
+        for (const k of later) if (st(m, k).status === "done") st(m, k).status = "stale";
+        startStage(m, key, body.kind === "change" ? body.text : body.kind === "answer" ? "Answers from the PM" : undefined);
       }
       syncRun(m);
       return ok(e);
     },
-    ask: async (id, n, question) => {
-      const s = find(id).stages[n];
+    ask: async (id, n, question, story) => {
+      const s = st(find(id), keyFor(n, story));
       await sleep(1400);
-      const e = addEvent(s, "ask", question, {
-        answer:
-          n === 1
-            ? "Languages block design because the receipt templates, the translation workflow and the locale field on the payment all depend on it. If you answer “English only for now”, design can start today."
-            : "The competitor list comes from sources S5 and S6. Mollie has no source, so treat its gap as unverified.",
-        model: "gpt-oss-120b",
-      });
-      return ok(e);
+      return ok(addEvent(s, "ask", question, { answer: C.askAnswer(n), model: "gpt-oss-120b" }));
+    },
+    listStories: () => ok(stories()),
+    listServices: () => ok(C.servicesInfo()),
+    listAgents: () => ok(C.agentsInfo()),
+    insights: () => ok(C.insights()),
+    getSettings: () => ok({ ...C.settings(), defaults }),
+    updateSettings: async (patch) => {
+      if (!USER_ROLES[currentUser()]?.includes("platform-admin")) throw fail(403, "Forbidden: changing settings needs the platform-admin role.");
+      Object.assign(defaults, patch);
+      return ok({ ...C.settings(), defaults });
     },
   };
 }

@@ -1,5 +1,6 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
+import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -30,6 +31,8 @@ export class ApiError extends Error {
 }
 
 export type TokenSource = () => Promise<string>;
+
+const q = (story: string) => (story ? `?story_id=${encodeURIComponent(story)}` : "");
 
 export function createApi(getToken: TokenSource, base = "/api") {
   async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -62,10 +65,19 @@ export function createApi(getToken: TokenSource, base = "/api") {
     inbox: () => call<Approval[]>("GET", "/v1/inbox"),
     decide: (id: string, body: Decision) => call<Approval>("POST", `/v1/approvals/${encodeURIComponent(id)}`, body),
     control: (id: string, body: Control) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/control`, body),
-    getStage: (id: string, n: number) => call<StageDetail>("GET", `/v1/runs/${encodeURIComponent(id)}/stages/${n}`),
-    getVersion: (id: string, n: number, v: number) => call<Version>("GET", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/versions/${v}`),
+    getStage: (id: string, n: number, story = "") => call<StageDetail>("GET", `/v1/runs/${encodeURIComponent(id)}/stages/${n}${q(story)}`),
+    getVersion: (id: string, n: number, v: number, story = "") =>
+      call<Version>("GET", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/versions/${v}${q(story)}`),
     stageEvent: (id: string, n: number, body: StageEventIn) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/events`, body),
-    ask: (id: string, n: number, question: string) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/ask`, { question }),
+    ask: (id: string, n: number, question: string, story = "") =>
+      call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/ask`, story ? { question, story_id: story } : { question }),
+    // Platform pages (contract to follow, from apps/web/src/api/outputs.ts).
+    listStories: () => call<StoryItem[]>("GET", "/v1/stories"),
+    listServices: () => call<ServiceInfo[]>("GET", "/v1/services"),
+    listAgents: () => call<AgentInfo[]>("GET", "/v1/agents"),
+    insights: () => call<Insights>("GET", "/v1/insights"),
+    getSettings: () => call<Settings>("GET", "/v1/settings"),
+    updateSettings: (body: Partial<Settings["defaults"]>) => call<Settings>("PATCH", "/v1/settings", body),
   };
 }
 

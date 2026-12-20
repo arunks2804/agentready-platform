@@ -2,10 +2,12 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, FileText, Lightbulb, Pause, Play, SlidersHorizontal, Zap } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import type { Control, Mode, RunDetail } from "../api/client";
+import type { BreakdownOutput, Story } from "../api/outputs";
 import { Markdown } from "../components/Markdown";
 import { StagePanel } from "../components/StagePanel";
-import { ErrorBox, Loading, Rail, StatusPill } from "../components/ui";
-import { ago, money } from "../format";
+import { ErrorBox, Loading, Rail, StatusDot, StatusPill } from "../components/ui";
+import { ago, money, plural } from "../format";
+import { isPerStory, STAGES } from "../stages";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -16,6 +18,18 @@ const MODES: { key: Mode; label: string; hint: string; Icon: typeof Eye }[] = [
   { key: "custom", label: "Custom", hint: "Pause only after the stages chosen for this run", Icon: SlidersHorizontal },
 ];
 
+const ACTIVE = ["needs_input", "waiting", "failed", "running", "checking"];
+
+/** Where to land: the stage that needs someone, else the one working, else the latest. */
+function focusOf(run: RunDetail): { n: number; story: string } {
+  for (const status of ACTIVE) {
+    const s = run.stages.find((x) => x.status === status);
+    if (s) return { n: s.number, story: s.story_id };
+  }
+  const last = [...run.stages].reverse().find((x) => x.status === "done");
+  return last ? { n: last.number, story: last.story_id } : { n: run.current_stage, story: "" };
+}
+
 export function RunDetailPage() {
   const { runId = "" } = useParams();
   const [params, setParams] = useSearchParams();
@@ -25,6 +39,12 @@ export function RunDetailPage() {
     queryFn: () => api.getRun(runId),
     refetchInterval: (query) => (FINISHED.includes(query.state.data?.status ?? "") ? false : 2500),
   });
+  const hasStories = !!q.data?.stages.some((s) => s.story_id);
+  const breakdown = useQuery({
+    queryKey: ["stage", runId, 3, ""],
+    queryFn: () => api.getStage(runId, 3),
+    enabled: hasStories,
+  });
   if (q.isPending)
     return (
       <div className="page">
@@ -33,8 +53,25 @@ export function RunDetailPage() {
     );
   if (q.isError) return <ErrorBox error={q.error} />;
   const run = q.data;
-  const stageNo = params.has("stage") ? Number(params.get("stage")) : run.current_stage;
+  const focus = focusOf(run);
+  const stageNo = params.has("stage") ? Number(params.get("stage")) : focus.n;
+  const stories = ((breakdown.data?.output as unknown as BreakdownOutput | undefined)?.stories ?? []).filter((st) => run.stages.some((x) => x.story_id === st.id));
+  const perStory = isPerStory(stageNo) && hasStories;
+  const pickStory = (n: number) => {
+    const list = run.stages.filter((x) => x.number === n && x.story_id);
+    const active = ACTIVE.map((a) => list.find((x) => x.status === a)).find(Boolean);
+    const inFocus = list.find((x) => x.story_id === focus.story);
+    const lastDone = [...list].reverse().find((x) => x.status === "done");
+    return (active ?? inFocus ?? lastDone ?? list[0])?.story_id ?? "";
+  };
+  const storyId = perStory ? (params.get("story") ?? pickStory(stageNo)) : "";
   const finished = FINISHED.includes(run.status);
+  const select = (n: number, story?: string) => {
+    params.set("stage", String(n));
+    if (story) params.set("story", story);
+    else params.delete("story");
+    setParams(params, { replace: true });
+  };
   return (
     <div className="page">
       <div className="crumbs">
@@ -49,29 +86,72 @@ export function RunDetailPage() {
             <span>
               {run.start_from === "idea" ? <Lightbulb aria-hidden /> : <FileText aria-hidden />} Started from {run.start_from === "idea" ? "an idea" : "a PRD"} by {run.created_by} · {ago(run.created_at)}
             </span>
+            {hasStories && <span>{plural(stories.length, "story", "stories")}</span>}
             <span className="num">{money(run.cost_usd)} so far</span>
           </div>
           {!finished && <RunControls run={run} />}
         </div>
       </header>
 
-      <div className="card" style={{ marginBottom: 18, padding: "14px 6px 4px" }}>
-        <Rail
-          stages={run.stages}
-          selected={stageNo}
-          onSelect={(n) => {
-            params.set("stage", String(n));
-            setParams(params, { replace: true });
-          }}
-        />
+      <div className="card rail-card">
+        <Rail stages={run.stages} selected={stageNo} onSelect={(n) => select(n, isPerStory(n) && hasStories ? pickStory(n) : undefined)} />
+        {hasStories && stories.length > 0 && <StoryBoard run={run} stories={stories} stage={stageNo} story={storyId} onSelect={select} />}
       </div>
 
-      <StagePanel key={stageNo} runId={run.id} number={stageNo} finished={finished} />
+      {perStory && stories.length > 0 && (
+        <div className="story-tabs" role="tablist" aria-label="Stories">
+          {stories.map((st) => {
+            const x = run.stages.find((y) => y.number === stageNo && y.story_id === st.id);
+            return (
+              <button key={st.id} role="tab" type="button" aria-selected={st.id === storyId} className="story-tab" onClick={() => select(stageNo, st.id)}>
+                <span className="story-id mono">{st.id}</span>
+                <span className="story-tab-title">{st.title}</span>
+                {x && <StatusDot status={x.status} />}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
 
       <details className="card card-pad" style={{ marginTop: 18 }}>
         <summary style={{ cursor: "pointer", fontWeight: 500 }}>{run.start_from === "idea" ? "The idea, as written" : "The PRD, as supplied"}</summary>
         <div style={{ marginTop: 14 }}>{run.start_from === "idea" ? <p className="lead">{run.brief}</p> : <Markdown text={run.prd} />}</div>
       </details>
+    </div>
+  );
+}
+
+/** Every story's progress through stages 5 to 13, one row each. */
+function StoryBoard({ run, stories, stage, story, onSelect }: { run: RunDetail; stories: Story[]; stage: number; story: string; onSelect: (n: number, story: string) => void }) {
+  const cols = STAGES.filter((d) => d.perStory);
+  return (
+    <div className="board" role="grid" aria-label="Stories by stage">
+      <div className="board-row board-head" role="row">
+        <span role="columnheader">Story</span>
+        {cols.map((c) => (
+          <span key={c.number} role="columnheader" className="board-col">
+            {c.short}
+          </span>
+        ))}
+      </div>
+      {stories.map((st) => (
+        <div key={st.id} className="board-row" role="row">
+          <span role="rowheader" className="board-story">
+            <span className="story-id mono">{st.id}</span> <span className="board-title">{st.title}</span>
+          </span>
+          {cols.map((c) => {
+            const x = run.stages.find((y) => y.number === c.number && y.story_id === st.id);
+            const sel = stage === c.number && story === st.id;
+            return (
+              <button key={c.number} role="gridcell" type="button" className={`board-cell${sel ? " sel" : ""}`} onClick={() => onSelect(c.number, st.id)} aria-label={`${st.id} ${c.name}: ${x?.status ?? "pending"}`} aria-current={sel || undefined}>
+                <StatusDot status={x?.status ?? "pending"} />
+              </button>
+            );
+          })}
+        </div>
+      ))}
     </div>
   );
 }

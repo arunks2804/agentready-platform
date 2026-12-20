@@ -11,4 +11,4 @@ export function ago(iso?: string) {
   return `${Math.floor(s / 86400)} days ago`;
 }
 
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+export const plural = (count: number, word: string, many = `${word}s`) => `${count} ${count === 1 ? word : many}`;

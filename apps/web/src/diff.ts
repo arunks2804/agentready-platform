@@ -30,6 +30,14 @@ export function mainText(stage: number, output: unknown): string {
   const o = (output ?? {}) as Record<string, unknown>;
   if (stage === 1 && typeof o.prd === "string") return o.prd;
   if (stage === 0 && o.mrd) return JSON.stringify(o.mrd, null, 2) + "\n\n" + String(o.prd_draft ?? "");
+  if (stage === 2 && typeof o.doc === "string") {
+    const { doc, ...rest } = o;
+    return doc + "\n\n" + JSON.stringify(rest, null, 2);
+  }
+  if (stage === 3 && Array.isArray(o.stories))
+    return (o.stories as { id: string; title: string; user_story: string; size: string; acceptance: string[] }[])
+      .map((s) => [`${s.id} ${s.title} (${s.size})`, s.user_story, ...s.acceptance.map((a) => `  - ${a}`)].join("\n"))
+      .join("\n\n");
   return JSON.stringify(output, null, 2);
 }
 

@@ -20,6 +20,12 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     getVersion: vi.fn(),
     stageEvent: vi.fn(),
     ask: vi.fn(),
+    listStories: vi.fn().mockResolvedValue([]),
+    listServices: vi.fn().mockResolvedValue([]),
+    listAgents: vi.fn().mockResolvedValue([]),
+    insights: vi.fn(),
+    getSettings: vi.fn(),
+    updateSettings: vi.fn(),
     ...over,
   };
 }

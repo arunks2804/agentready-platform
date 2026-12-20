@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Stage } from "../api/client";
+import { STAGES } from "../stages";
 
 type Tone = "sage" | "honey" | "rose" | "lav" | "stone" | "grad";
 const STATUS: Record<string, { label: string; tone: Tone; Icon: LucideIcon }> = {
@@ -23,7 +24,7 @@ const STATUS: Record<string, { label: string; tone: Tone; Icon: LucideIcon }> = 
   waiting: { label: "Awaiting approval", tone: "honey", Icon: Clock3 },
   needs_input: { label: "Needs input", tone: "rose", Icon: CircleHelp },
   completed: { label: "Completed", tone: "sage", Icon: Check },
-  done: { label: "Approved", tone: "sage", Icon: Check },
+  done: { label: "Done", tone: "sage", Icon: Check },
   approved: { label: "Approved", tone: "sage", Icon: Check },
   rejected: { label: "Rejected", tone: "rose", Icon: X },
   failed: { label: "Failed", tone: "rose", Icon: AlertCircle },
@@ -31,6 +32,7 @@ const STATUS: Record<string, { label: string; tone: Tone; Icon: LucideIcon }> = 
   stale: { label: "Out of date", tone: "honey", Icon: RotateCcw },
   skipped: { label: "Skipped", tone: "stone", Icon: CircleDashed },
   paused: { label: "Paused", tone: "stone", Icon: CirclePause },
+  partial: { label: "In progress", tone: "lav", Icon: CircleDot },
   resolved: { label: "Resolved", tone: "sage", Icon: Check },
   superseded: { label: "Superseded", tone: "stone", Icon: CircleDot },
   pass: { label: "Ready", tone: "sage", Icon: Check },
@@ -68,67 +70,97 @@ export const GROUPS = [
   { label: "Ship", from: 12, span: 2 },
 ];
 
-const SHORT: Record<number, string> = { 3: "Stories", 4: "Services", 10: "Security", 13: "Verify" };
 const RING_ICON: Record<string, LucideIcon> = { done: Check, rejected: X, failed: X, stale: RotateCcw, needs_input: CircleHelp };
+const PRIORITY = ["needs_input", "failed", "rejected", "waiting", "checking", "running", "stale"];
+
+export interface RailNode {
+  number: number;
+  name: string;
+  status: string;
+  done: number;
+  total: number;
+  version: number;
+}
+
+/** One node per stage: per-story stages combine their stories (the most urgent status wins). */
+export function railNodes(stages: Stage[]): RailNode[] {
+  return STAGES.map((d) => {
+    const all = stages.filter((s) => s.number === d.number);
+    const real = all.filter((s) => !d.perStory || s.story_id);
+    const list = real.length ? real : all;
+    const done = list.filter((s) => s.status === "done").length;
+    const urgent = PRIORITY.find((p) => list.some((s) => s.status === p));
+    const status = list.length && done === list.length ? "done" : urgent ?? (done > 0 ? "partial" : (list[0]?.status ?? "pending"));
+    return { number: d.number, name: d.short, status, done, total: real.length, version: Math.max(0, ...list.map((s) => s.current_version)) };
+  });
+}
 
 /** The pipeline as story rings: a gradient ring marks where the run is, and what needs you. */
 export function Rail({ stages, selected, onSelect }: { stages: Stage[]; selected?: number; onSelect?: (n: number) => void }) {
-  const reached = Math.max(...stages.filter((s) => s.status !== "pending").map((s) => s.number), 0);
+  const nodes = railNodes(stages);
+  const reached = Math.max(...nodes.filter((s) => s.status !== "pending").map((s) => s.number), 0);
   return (
     <nav aria-label="Pipeline stages" className="rail-wrap">
       <div>
-      <div className="rail-groups" aria-hidden>
-        {GROUPS.map((g) => (
-          <div key={g.label} className="rail-group" style={{ gridColumn: `${g.from + 1} / span ${g.span}` }}>
-            {g.label}
-          </div>
-        ))}
-      </div>
-      <ol className="rail" style={{ listStyle: "none", margin: 0 }}>
-        {stages.map((s) => {
-          const Icon = RING_ICON[s.status];
-          const live = ["running", "checking"].includes(s.status);
-          return (
-            <li key={`${s.story_id}-${s.number}`} style={{ display: "contents" }}>
-              <button
-                type="button"
-                className={`node n-${s.status}${selected === s.number ? " sel" : ""}${s.number <= reached ? " reached" : ""}${s.status === "pending" ? " future" : ""}`}
-                onClick={() => onSelect?.(s.number)}
-                aria-current={selected === s.number ? "step" : undefined}
-                aria-label={`Stage ${s.number}, ${s.name}: ${meta(s.status).label}`}
-              >
-                <span className="ring">
-                  <span className="ring-in">{live ? <Sparkles aria-hidden /> : Icon ? <Icon aria-hidden /> : s.number}</span>
-                </span>
-                <span className="node-name">{SHORT[s.number] ?? s.name}</span>
-                {s.current_version > 1 && <span className="node-ver">v{s.current_version}</span>}
-              </button>
-            </li>
-          );
-        })}
-      </ol>
+        <div className="rail-groups" aria-hidden>
+          {GROUPS.map((g) => (
+            <div key={g.label} className="rail-group" style={{ gridColumn: `${g.from + 1} / span ${g.span}` }}>
+              {g.label}
+            </div>
+          ))}
+        </div>
+        <ol className="rail" style={{ listStyle: "none", margin: 0 }}>
+          {nodes.map((s) => {
+            const Icon = RING_ICON[s.status];
+            const live = ["running", "checking"].includes(s.status);
+            const label = s.status === "partial" ? `${s.done} of ${s.total} stories done` : meta(s.status).label;
+            return (
+              <li key={s.number} style={{ display: "contents" }}>
+                <button
+                  type="button"
+                  className={`node n-${s.status}${selected === s.number ? " sel" : ""}${s.number <= reached ? " reached" : ""}${s.status === "pending" ? " future" : ""}`}
+                  onClick={() => onSelect?.(s.number)}
+                  aria-current={selected === s.number ? "step" : undefined}
+                  aria-label={`Stage ${s.number}, ${STAGES[s.number].name}: ${label}`}
+                >
+                  <span className="ring">
+                    <span className="ring-in">{live ? <Sparkles aria-hidden /> : Icon ? <Icon aria-hidden /> : s.number}</span>
+                  </span>
+                  <span className="node-name">{s.name}</span>
+                  {s.total > 1 ? (
+                    <span className="node-ver num">
+                      {s.done}/{s.total}
+                    </span>
+                  ) : (
+                    s.version > 1 && <span className="node-ver">v{s.version}</span>
+                  )}
+                </button>
+              </li>
+            );
+          })}
+        </ol>
       </div>
     </nav>
   );
 }
 
+/** A status as a small ring with its icon, for dense grids. The label is always available to assistive tech. */
+export function StatusDot({ status }: { status: string }) {
+  const m = meta(status);
+  return (
+    <span className={`sdot sd-${status}`} title={m.label}>
+      <m.Icon aria-hidden />
+      <span className="visually-hidden">{m.label}</span>
+    </span>
+  );
+}
+
 /** A compact progress strip for run cards and lists. */
-export function MiniRail({ stages, current, status }: { stages?: Stage[]; current: number; status: string }) {
-  const n = 14;
+export function MiniRail({ current, status }: { current: number; status: string }) {
   return (
     <div className="mini" aria-label={`Stage ${current} of 13`} role="img">
-      {Array.from({ length: n }, (_, i) => {
-        const s = stages?.[i]?.status;
-        const cls =
-          s === "skipped"
-            ? "skip"
-            : s === "done" || i < current || (i === current && status === "completed")
-              ? "done"
-              : i === current
-                ? status === "needs_input" || status === "rejected" || status === "failed"
-                  ? "block"
-                  : "now"
-                : "";
+      {Array.from({ length: 14 }, (_, i) => {
+        const cls = i < current || (i === current && status === "completed") ? "done" : i === current ? (["needs_input", "rejected", "failed"].includes(status) ? "block" : "now") : "";
         return <i key={i} className={cls} />;
       })}
     </div>

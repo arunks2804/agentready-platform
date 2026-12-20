@@ -1,3 +1,4 @@
+import { MessageSquarePlus } from "lucide-react";
 import { Fragment, type ReactNode } from "react";
 
 // A small, safe Markdown renderer for agent documents (PRDs, MRDs): headings, paragraphs, lists,
@@ -23,7 +24,8 @@ function inline(text: string): ReactNode[] {
 
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
-export function Markdown({ text }: { text: string }) {
+/** onComment: show a "Comment" button on section headings, so a change request can point at a section. */
+export function Markdown({ text, onComment }: { text: string; onComment?: (section: string) => void }) {
   const lines = text.replace(/\r/g, "").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -38,7 +40,28 @@ export function Markdown({ text }: { text: string }) {
     if (h) {
       const level = Math.min(h[1].length, 3);
       const Tag = (["h1", "h2", "h3"] as const)[level - 1];
-      blocks.push(<Tag key={k++}>{inline(h[2])}</Tag>);
+      const title = h[2].replace(/[*`]/g, "");
+      blocks.push(
+        <Tag key={k++} className={onComment && level > 1 ? "has-comment" : undefined}>
+          {inline(h[2])}
+          {onComment && level > 1 && (
+            <button type="button" className="h-comment" onClick={() => onComment(title)} aria-label={`Comment on ${title}`}>
+              <MessageSquarePlus size={14} aria-hidden /> Comment
+            </button>
+          )}
+        </Tag>,
+      );
+      i++;
+      continue;
+    }
+    if (/^>\s?/.test(line)) {
+      const q: string[] = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) q.push(lines[i++].replace(/^>\s?/, ""));
+      blocks.push(<blockquote key={k++}>{inline(q.join(" "))}</blockquote>);
+      continue;
+    }
+    if (/^\s*(-{3,}|\*{3,})\s*$/.test(line)) {
+      blocks.push(<hr key={k++} />);
       i++;
       continue;
     }
@@ -93,7 +116,7 @@ export function Markdown({ text }: { text: string }) {
       continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|\s*([-*]|\d+\.)\s|\s*\|)/.test(lines[i])) para.push(lines[i++]);
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|\s*([-*]|\d+\.)\s|\s*\||>)/.test(lines[i])) para.push(lines[i++]);
     blocks.push(
       <p key={k++}>
         {para.map((p, j) => (
@@ -105,5 +128,5 @@ export function Markdown({ text }: { text: string }) {
       </p>,
     );
   }
-  return <div className="doc">{blocks}</div>;
+  return <div className="doc doc-read">{blocks}</div>;
 }

@@ -7,19 +7,12 @@ import { Avatar } from "./components/ui";
 import { HomePage } from "./pages/HomePage";
 import { InboxPage } from "./pages/InboxPage";
 import { NewRunPage } from "./pages/NewRunPage";
+import { AgentsPage, BacklogPage, InsightsPage, ServicesPage, SettingsPage } from "./pages/PlatformPages";
 import { RunDetailPage } from "./pages/RunDetailPage";
 import { RunsPage } from "./pages/RunsPage";
 import { typing } from "./keys";
 import { useSession } from "./session";
 import { ToastProvider } from "./toast";
-
-const LATER = [
-  { label: "Backlog", Icon: Layers },
-  { label: "Services", Icon: Boxes },
-  { label: "Agents", Icon: Bot },
-  { label: "Insights", Icon: ChartNoAxesColumn },
-  { label: "Settings", Icon: Settings },
-];
 
 export function App() {
   const { api, user, roles, has, demo } = useSession();
@@ -39,7 +32,7 @@ export function App() {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (g) {
         g = false;
-        const to = { h: "/", i: "/inbox", r: "/runs" }[e.key];
+        const to = { h: "/", i: "/inbox", r: "/runs", b: "/backlog", s: "/services", a: "/agents", n: "/insights" }[e.key];
         if (to) nav(to);
         return;
       }
@@ -83,12 +76,22 @@ export function App() {
             <NavLink to="/runs" end>
               <Workflow size={17} aria-hidden /> Runs
             </NavLink>
-            <div className="nav-sec eyebrow">Coming next</div>
-            {LATER.map(({ label, Icon }) => (
-              <span key={label} className="off" title="Being built">
-                <Icon size={17} aria-hidden /> {label} <span className="soon">soon</span>
-              </span>
-            ))}
+            <NavLink to="/backlog">
+              <Layers size={17} aria-hidden /> Backlog
+            </NavLink>
+            <div className="nav-sec eyebrow">Platform</div>
+            <NavLink to="/services">
+              <Boxes size={17} aria-hidden /> Services
+            </NavLink>
+            <NavLink to="/agents">
+              <Bot size={17} aria-hidden /> Agents
+            </NavLink>
+            <NavLink to="/insights">
+              <ChartNoAxesColumn size={17} aria-hidden /> Insights
+            </NavLink>
+            <NavLink to="/settings">
+              <Settings size={17} aria-hidden /> Settings
+            </NavLink>
           </nav>
           <div className="side-foot">
             <div className="me">
@@ -117,6 +120,11 @@ export function App() {
             <Route path="/runs/new" element={<NewRunPage />} />
             <Route path="/runs/:runId" element={<RunDetailPage />} />
             <Route path="/inbox" element={<InboxPage />} />
+            <Route path="/backlog" element={<BacklogPage />} />
+            <Route path="/services" element={<ServicesPage />} />
+            <Route path="/agents" element={<AgentsPage />} />
+            <Route path="/insights" element={<InsightsPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

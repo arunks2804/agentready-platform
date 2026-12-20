@@ -15,7 +15,8 @@ export const KIND = {
   promote: { label: "Promote to production", Icon: Rocket, tone: "t-lav" },
 } as const;
 
-export const stageLink = (a: Approval) => `/runs/${a.run_id}?stage=${a.stage}`;
+export const stageLink = (a: Approval) => `/runs/${a.run_id}?stage=${a.stage}${a.story_id ? `&story=${a.story_id}` : ""}`;
+export const actLabel = (a: Approval) => (a.kind === "merge" ? "Merge" : a.kind === "promote" ? "Promote" : "Approve");
 export const decidable = (a: Approval) => a.kind === "approval" || a.kind === "merge" || a.kind === "promote";
 
 export function useApprove() {
@@ -25,7 +26,7 @@ export function useApprove() {
   return useMutation({
     mutationFn: (a: Approval) => api.decide(a.id, { decision: "approve" }),
     onSuccess: (_d, a) => {
-      toast(`Approved ${stageName(a.stage)}${a.version ? ` v${a.version}` : ""} · ${a.run_title}`);
+      toast(`${a.kind === "merge" ? "Merged" : a.kind === "promote" ? "Promoted" : "Approved"} ${stageName(a.stage)}${a.story_id ? ` · ${a.story_id}` : a.version ? ` v${a.version}` : ""} · ${a.run_title}`);
       qc.invalidateQueries({ queryKey: ["inbox"] });
       qc.invalidateQueries({ queryKey: ["runs"] });
       qc.invalidateQueries({ queryKey: ["run", a.run_id] });
@@ -49,7 +50,7 @@ export function InboxRow({ a, compact = false, selected, onSelect }: { a: Approv
         <div className="item-title">{a.run_title}</div>
         <div className="item-sub">
           {k.label} · {stageName(a.stage)}
-          {a.version ? ` v${a.version}` : ""} {a.summary && `· ${a.summary}`}
+          {a.story_id ? ` · ${a.story_id}` : a.version ? ` v${a.version}` : ""} {a.summary && `· ${a.summary}`}
         </div>
       </div>
       <span className="tiny muted num" style={{ whiteSpace: "nowrap" }}>
@@ -76,7 +77,7 @@ export function InboxRow({ a, compact = false, selected, onSelect }: { a: Approv
                 Review
               </Link>
               <button className="btn btn-sm btn-primary" type="button" onClick={() => approve.mutate(a)} disabled={approve.isPending}>
-                <Check size={14} aria-hidden /> Approve
+                <Check size={14} aria-hidden /> {actLabel(a)}
               </button>
             </>
           ) : (

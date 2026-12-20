@@ -1,5 +1,5 @@
-import { Globe, Lightbulb, MessageCircleQuestion, PenLine, Send, ShieldCheck } from "lucide-react";
-import { useState } from "react";
+import { Check, Globe, Lightbulb, MessageCircleQuestion, PenLine, ShieldCheck, Sparkles } from "lucide-react";
+import type { ReactNode } from "react";
 import type { Claim, MRDOutput, PRDOutput } from "../api/client";
 import { plural } from "../format";
 import { Markdown } from "./Markdown";
@@ -45,7 +45,7 @@ function Claims({ title, items, sources }: { title: string; items: Claim[]; sour
   );
 }
 
-export function MRDView({ out }: { out: MRDOutput }) {
+export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?: (s: string) => void; editor?: ReactNode }) {
   const m = out.mrd;
   const cited = [m.problem, m.customers, m.market, m.differentiation, m.risks].flat().filter((c) => c?.sources?.length).length;
   return (
@@ -86,7 +86,7 @@ export function MRDView({ out }: { out: MRDOutput }) {
             </ul>
           </>
         )}
-        <details style={{ marginTop: 28 }} open>
+        <details style={{ marginTop: 28 }} open={!!editor || undefined}>
           <summary className="h2" style={{ cursor: "pointer", fontFamily: "var(--sans)", fontSize: 15 }}>
             The drafted PRD{out.assumptions?.length ? ` · ${plural(out.assumptions.length, "assumption")}` : ""}
           </summary>
@@ -99,8 +99,8 @@ export function MRDView({ out }: { out: MRDOutput }) {
               ))}
             </div>
           )}
-          <div className="card card-pad" style={{ marginTop: 12 }}>
-            <Markdown text={out.prd_draft} />
+          <div className="doc-page" style={{ marginTop: 12 }}>
+            {editor ?? <Markdown text={out.prd_draft} onComment={onComment} />}
           </div>
         </details>
       </article>
@@ -150,122 +150,75 @@ export function MRDView({ out }: { out: MRDOutput }) {
   );
 }
 
-/** The PRD next to its review, like a document with comments. Questions are answered in place. */
-export function PRDView({
-  out,
-  canAnswer,
-  onAnswer,
-  busy,
-}: {
-  out: PRDOutput;
-  canAnswer: boolean;
-  onAnswer: (answers: { question: string; answer: string }[]) => void;
-  busy: boolean;
-}) {
+/** The PRD as a full-width document. The review sits above it; its questions are answered in the dock below. */
+export function PRDView({ out, onComment, editor, onApply, busy }: { out: PRDOutput; onComment?: (s: string) => void; editor?: ReactNode; onApply?: (current: string, suggested: string) => void; busy?: boolean }) {
   const r = out.review;
-  const [answers, setAnswers] = useState<Record<number, string>>({});
   const blocking = r.questions.filter((q) => q.blocking).length;
-  const filled = Object.entries(answers).filter(([, a]) => a.trim());
   return (
-    <div className="doc-split">
-      <article>
-        <Markdown text={out.prd} />
-        <p className="tiny muted" style={{ marginTop: 18 }}>
-          {out.words ? `${out.words} words` : ""}
-        </p>
-      </article>
-      <aside className="side-col side-first">
-        <div className="card card-pad">
-          <div className="row" style={{ justifyContent: "space-between" }}>
-            <div className="h2 row" style={{ gap: 7 }}>
-              <ShieldCheck size={16} aria-hidden /> Review
+    <div className="stack-lg doc-col">
+      {!editor && (
+        <div className={`review-banner ${r.ready_for_design ? "ok" : "warn"}`}>
+          <span className="item-icon t-lav">
+            <ShieldCheck aria-hidden />
+          </span>
+          <div className="grow">
+            <div className="row" style={{ gap: 10 }}>
+              <b>The reviewer's verdict</b>
+              <StatusPill status={r.ready_for_design ? "pass" : "needs_input"} label={r.ready_for_design ? "Ready for design" : "Not ready yet"} />
             </div>
-            <StatusPill status={r.ready_for_design ? "pass" : "needs_input"} label={r.ready_for_design ? "Ready for design" : "Not ready yet"} />
+            <p style={{ margin: "6px 0 0" }}>{r.summary}</p>
+            <div className="tiny muted" style={{ marginTop: 6 }}>
+              {plural(r.questions.length, "question")} ({blocking} blocking) · {plural(r.suggested_edits.length, "suggested edit")}
+              {out.words ? ` · ${out.words} words` : ""}
+              {r.missing_sections.length > 0 && ` · missing: ${r.missing_sections.join(", ")}`}
+            </div>
           </div>
-          <p style={{ margin: "10px 0 0" }}>{r.summary}</p>
-          <div className="row-wrap tiny muted" style={{ marginTop: 10 }}>
-            <span>{plural(r.questions.length, "question")}</span>·<span>{blocking} blocking</span>·<span>{plural(r.suggested_edits.length, "suggested edit")}</span>
-          </div>
-          {r.missing_sections.length > 0 && (
-            <p className="small" style={{ marginBottom: 0 }}>
-              <b>Missing:</b> {r.missing_sections.join(", ")}
-            </p>
-          )}
         </div>
+      )}
 
-        {r.questions.length > 0 && (
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault();
-              onAnswer(filled.map(([i, a]) => ({ question: r.questions[Number(i)].question, answer: a.trim() })));
-              setAnswers({});
-            }}
-          >
-            <div className="eyebrow row" style={{ gap: 6 }}>
-              <MessageCircleQuestion size={13} aria-hidden /> Questions
-            </div>
-            {r.questions.map((q, i) => (
-              <div key={i} className={`q${q.blocking ? " blocking" : ""}`}>
-                <div className="row tiny muted">
-                  {q.blocking && <StatusPill status="needs_input" label="Blocking" />}
-                  <span>{q.section}</span>
-                </div>
-                <div className="q-text">{q.question}</div>
-                {q.why && <div className="small muted">{q.why}</div>}
-                {canAnswer && (
-                  <textarea
-                    className="input"
-                    aria-label={`Answer: ${q.question}`}
-                    rows={2}
-                    value={answers[i] ?? ""}
-                    onChange={(e) => setAnswers({ ...answers, [i]: e.target.value })}
-                    placeholder="Your answer"
-                  />
+      <div className="doc-page">{editor ?? <Markdown text={out.prd} onComment={onComment} />}</div>
+
+      {!editor && r.suggested_edits.length > 0 && (
+        <section>
+          <div className="sec-title">
+            <PenLine size={15} aria-hidden /> <span className="grow">Suggested edits</span>
+          </div>
+          <div className="stack">
+            {r.suggested_edits.map((e, i) => (
+              <div key={i} className="suggest">
+                <div className="tiny muted">{e.section}</div>
+                {e.current && <div className="del">{e.current}</div>}
+                <div className="add">{e.suggested}</div>
+                {e.reason && <div className="tiny muted" style={{ marginTop: 4 }}>{e.reason}</div>}
+                {onApply && e.current && out.prd.includes(e.current) && (
+                  <button type="button" className="btn btn-sm" style={{ marginTop: 10 }} disabled={busy} onClick={() => onApply(e.current!, e.suggested)}>
+                    <Check size={14} aria-hidden /> Apply as a new version
+                  </button>
                 )}
               </div>
             ))}
-            {canAnswer && (
-              <button className="btn btn-primary" type="submit" disabled={busy || filled.length === 0} style={{ justifyContent: "center" }}>
-                <Send size={14} aria-hidden /> {busy ? "Sending…" : filled.length ? `Send ${plural(filled.length, "answer")}: update the PRD` : "Answer to update the PRD"}
-              </button>
-            )}
-          </form>
-        )}
+          </div>
+        </section>
+      )}
 
-        {r.suggested_edits.length > 0 && (
-          <div className="stack">
-            <div className="eyebrow row" style={{ gap: 6 }}>
-              <PenLine size={13} aria-hidden /> Suggested edits
-            </div>
-            {r.suggested_edits.map((e, i) => (
-              <div key={i} className="q small">
-                <div className="tiny muted">{e.section}</div>
-                <div className="edit-was" style={{ marginTop: 4 }}>
-                  {e.current || "(missing)"}
+      {!editor && out.answered?.length > 0 && (
+        <section>
+          <div className="sec-title">
+            <MessageCircleQuestion size={15} aria-hidden /> <span className="grow">Answered</span>
+          </div>
+          <div className="stack" style={{ gap: 8 }}>
+            {out.answered.map((a, i) => (
+              <div key={i} className="answered">
+                <div className="small" style={{ fontWeight: 500 }}>{a.question}</div>
+                <div className="small" style={{ color: "var(--ink-2)", marginTop: 2 }}>
+                  <Sparkles size={12} aria-hidden style={{ verticalAlign: -1 }} /> {a.answer}
+                  {a.user ? <span className="muted"> · {a.user}</span> : null}
                 </div>
-                <div className="edit-now">{e.suggested}</div>
-                {e.reason && <div className="tiny muted" style={{ marginTop: 4 }}>{e.reason}</div>}
               </div>
             ))}
           </div>
-        )}
-
-        {out.answered?.length > 0 && (
-          <details className="card card-pad">
-            <summary className="small" style={{ cursor: "pointer", fontWeight: 500 }}>
-              {plural(out.answered.length, "answered question")}
-            </summary>
-            <ul className="small" style={{ paddingLeft: 18, marginBottom: 0 }}>
-              {out.answered.map((a, i) => (
-                <li key={i} style={{ marginTop: 6 }}>
-                  <b>{a.question}</b> {a.answer} {a.user && <span className="muted">({a.user})</span>}
-                </li>
-              ))}
-            </ul>
-          </details>
-        )}
-      </aside>
+        </section>
+      )}
     </div>
   );
 }

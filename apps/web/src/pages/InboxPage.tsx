@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import type { Approval } from "../api/client";
 import { typing } from "../keys";
-import { InboxRow, KIND, decidable, stageLink, useApprove } from "../components/InboxItem";
+import { InboxRow, KIND, actLabel, decidable, stageLink, useApprove } from "../components/InboxItem";
 import { Empty, ErrorBox, Skeleton, StatusPill } from "../components/ui";
 import { ago } from "../format";
 import { useSession } from "../session";
@@ -88,7 +88,7 @@ function Preview({ a }: { a: Approval }) {
   const approve = useApprove();
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
-  const st = useQuery({ queryKey: ["stage", a.run_id, a.stage], queryFn: () => api.getStage(a.run_id, a.stage) });
+  const st = useQuery({ queryKey: ["stage", a.run_id, a.stage, a.story_id], queryFn: () => api.getStage(a.run_id, a.stage, a.story_id) });
   const reject = useMutation({
     mutationFn: () => api.decide(a.id, { decision: "reject", reason: reason.trim() }),
     onSuccess: () => {
@@ -115,7 +115,7 @@ function Preview({ a }: { a: Approval }) {
           {a.run_title}
         </h2>
         <div className="small muted" style={{ marginTop: 4 }}>
-          Stage {a.stage} · {stageName(a.stage)}
+          Stage {a.stage} · {stageName(a.stage)}{a.story_id ? ` · story ${a.story_id}` : ""}
           {a.version ? ` · version ${a.version}` : ""} · for the {a.role} role
         </div>
         {a.summary && <p style={{ marginTop: 14 }}>{a.summary}.</p>}
@@ -178,7 +178,7 @@ function Preview({ a }: { a: Approval }) {
               Open stage
             </Link>
             <button type="button" className="btn btn-primary" onClick={() => approve.mutate(a)} disabled={approve.isPending}>
-              <Check size={15} aria-hidden /> Approve <kbd>A</kbd>
+              <Check size={15} aria-hidden /> {actLabel(a)} <kbd>A</kbd>
             </button>
           </div>
         ) : (

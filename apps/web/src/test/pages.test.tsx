@@ -4,10 +4,16 @@ import { describe, expect, it, vi } from "vitest";
 import type { Approval, RunDetail, Stage, StageDetail } from "../api/client";
 import { InboxPage } from "../pages/InboxPage";
 import { NewRunPage } from "../pages/NewRunPage";
+import { BacklogPage, SettingsPage } from "../pages/PlatformPages";
 import { RunDetailPage } from "../pages/RunDetailPage";
 import { RunsPage } from "../pages/RunsPage";
 import { STAGES } from "../stages";
 import { fakeApi, renderWith } from "./render";
+
+// TipTap needs a real browser; in jsdom the editor is a plain Markdown textarea with the same contract.
+vi.mock("../components/DocEditor", () => ({
+  default: ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => <textarea aria-label={label} value={value} onChange={(e) => onChange(e.target.value)} />,
+}));
 
 const now = new Date().toISOString();
 
@@ -175,8 +181,8 @@ describe("Run detail and stage page", () => {
 
   it("edits the PRD as a new version", async () => {
     const api = renderRun(stageDetail());
-    await userEvent.click(await screen.findByRole("button", { name: "Edit by hand" }));
-    const box = screen.getByLabelText("The PRD");
+    await userEvent.click(await screen.findByRole("button", { name: "Edit" }));
+    const box = await screen.findByLabelText("PRD");
     await userEvent.clear(box);
     await userEvent.type(box, "# PRD v2");
     await userEvent.click(screen.getByRole("button", { name: "Save as v2" }));
@@ -200,26 +206,26 @@ describe("Run detail and stage page", () => {
     });
     const api = renderRun(d, runDetail({ start_from: "idea", current_stage: 0, status: "needs_input" }));
     expect(await screen.findByText(/needs information before it can start/)).toBeInTheDocument();
-    expect(screen.getByRole("tab", { name: /Readiness/ })).toHaveAttribute("aria-selected", "true");
-    await userEvent.type(screen.getByLabelText("Answer for The brief says who has the problem"), "Online merchants");
-    await userEvent.click(screen.getAllByLabelText(/Accept the risk instead/)[1]);
-    await userEvent.type(screen.getByLabelText("Why accept the risk for Another thing"), "Not needed for research");
-    await userEvent.click(screen.getByRole("button", { name: "Send and check again" }));
+    expect(screen.getByText(/needs 2 answers before it can start/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Answer: Who has the problem?"), "Online merchants");
+    await userEvent.click(screen.getByRole("button", { name: /^Next$/ }));
+    await userEvent.click(screen.getByRole("button", { name: /Accept the risk instead/ }));
+    await userEvent.type(screen.getByLabelText("Why it's fine to go on without: Another thing"), "Not needed for research");
+    await userEvent.click(screen.getByRole("button", { name: /Send 2 answers/ }));
     expect(api.stageEvent).toHaveBeenCalledWith("r1", 0, {
       kind: "resolve",
       answers: [{ item_id: "brief.specific", answer: "Online merchants" }],
       accepted_risks: [{ item_id: "x.other", reason: "Not needed for research" }],
-      text: undefined,
     });
     expect(screen.queryByRole("button", { name: /Approve/ })).not.toBeInTheDocument();
   });
 
   it("asks a question about the stage", async () => {
     const api = renderRun(stageDetail());
-    await userEvent.click(await screen.findByRole("tab", { name: /Discussion/ }));
+    await userEvent.click(await screen.findByRole("button", { name: "Ask" }));
     await userEvent.type(screen.getByLabelText(/Ask about this stage/), "Why is format blocking?");
-    await userEvent.click(screen.getByRole("button", { name: "Ask" }));
-    expect(api.ask).toHaveBeenCalledWith("r1", 1, "Why is format blocking?");
+    await userEvent.click(screen.getByRole("button", { name: "Send question" }));
+    expect(api.ask).toHaveBeenCalledWith("r1", 1, "Why is format blocking?", "");
   });
 
   it("retries a failed agent", async () => {
@@ -240,12 +246,13 @@ describe("Run detail and stage page", () => {
 
   it("a viewer sees the stage but can't change it", async () => {
     renderRun(stageDetail(), runDetail(), ["viewer"]);
-    expect(await screen.findByText("Which formats?")).toBeInTheDocument();
+    expect(await screen.findByText("Not ready yet")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Request change/ })).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/What should change/)).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Answer: Which formats?")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
-    expect(screen.getByText("Waiting on the pm role.")).toBeInTheDocument();
+    expect(screen.getByText("Waiting on the pm role")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
   });
 
   it("shows the MRD with citations", async () => {
@@ -304,5 +311,62 @@ describe("Inbox", () => {
   it("shows an empty inbox", async () => {
     renderWith(<InboxPage />);
     expect(await screen.findByText(/Nothing is waiting/)).toBeInTheDocument();
+  });
+});
+
+describe("Per-story stages", () => {
+  it("merges a story's pull request from the dock, as the service owner", async () => {
+    const ci = {
+      pr: { number: 41, title: "Send receipts", url: "https://github.com/x/nova-payments-service/pull/41", repo: "nova-payments-service", branch: "s1", status: "open", additions: 10, deletions: 2, files: 3 },
+      checks: [{ name: "test", status: "passed", seconds: 40 }],
+      workflow_added: false,
+      merge: { state: "ready" },
+    };
+    const d = stageDetail({
+      ...stage(11, { story_id: "S1", status: "waiting", agent: "devops-agent", current_version: 1 }),
+      output: ci,
+      approvals: [{ ...approval, id: "m1", stage: 11, story_id: "S1", kind: "merge", role: "service-owner" }],
+    });
+    const run = runDetail({ current_stage: 11, stages: [...runDetail().stages.filter((s) => s.number < 5), ...STAGES.filter((s) => s.perStory).map((s) => stage(s.number, { story_id: "S1", status: s.number < 11 ? "done" : s.number === 11 ? "waiting" : "pending" }))] });
+    const api = fakeApi({ getRun: vi.fn().mockResolvedValue(run), getStage: vi.fn().mockResolvedValue(d), decide: vi.fn().mockResolvedValue({}) });
+    renderWith(<RunDetailPage />, { api, roles: ["service-owner"], path: "/runs/r1?stage=11&story=S1", route: "/runs/:runId" });
+    expect(await screen.findByText(/Ready to merge/)).toBeInTheDocument();
+    expect(api.getStage).toHaveBeenCalledWith("r1", 11, "S1");
+    const rail = screen.getByRole("navigation", { name: "Pipeline stages" });
+    expect(within(rail).getByRole("button", { name: /^Stage 11, CI and merge: Awaiting approval/ })).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Merge #41/ }));
+    expect(api.decide).toHaveBeenCalledWith("m1", { decision: "approve" });
+  });
+});
+
+describe("Platform pages", () => {
+  const settings = {
+    providers: [{ name: "Groq", models: ["gpt-oss-120b"], status: "connected", secret: "agentready-groq", latency_ms: 400 }],
+    github: { connected: true, account: "someone", repos: ["someone/nova-payments-service"], scopes: ["contents: write"], secret: "agentready-github" },
+    defaults: { mode: "review", autopilot_promotes: false, autopilot_merges: true, budget_usd: 5, sandbox_minutes: 20 },
+    people: [{ name: "ada", email: "ada@nova.test", roles: ["platform-admin"] }],
+  };
+
+  it("settings name the Keychain secret and never ask for a key", async () => {
+    renderWith(<SettingsPage />, { api: fakeApi({ getSettings: vi.fn().mockResolvedValue(settings) }), roles: ["pm"] });
+    expect(await screen.findByText("agentready-groq")).toBeInTheDocument();
+    expect(screen.queryByLabelText(/key|token/i)).not.toBeInTheDocument();
+    expect(document.querySelector('input[type="password"]')).toBeNull();
+    expect(screen.getByRole("checkbox", { name: /Autopilot promotes/ })).toBeDisabled();
+  });
+
+  it("a platform admin changes run defaults", async () => {
+    const api = fakeApi({ getSettings: vi.fn().mockResolvedValue(settings), updateSettings: vi.fn().mockResolvedValue(settings) });
+    renderWith(<SettingsPage />, { api, roles: ["platform-admin"] });
+    await userEvent.click(await screen.findByRole("checkbox", { name: /Autopilot promotes/ }));
+    expect(api.updateSettings).toHaveBeenCalledWith({ autopilot_promotes: true });
+  });
+
+  it("the backlog puts each story in its column", async () => {
+    const item = (id: string, stage: number, status: string) => ({ id, run_id: "r1", run_title: "Receipts", title: `Story ${id}`, service: "payments-service", size: "S", stage, status, updated_at: now });
+    renderWith(<BacklogPage />, { api: fakeApi({ listStories: vi.fn().mockResolvedValue([item("S1", 5, "pending"), item("S2", 7, "running"), item("S3", 13, "done")]) }) });
+    expect(within(await screen.findByRole("region", { name: "Planned" })).getByText("Story S1")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Building" })).getByText("Story S2")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Delivered" })).getByText("Story S3")).toBeInTheDocument();
   });
 });
