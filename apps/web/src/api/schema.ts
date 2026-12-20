@@ -31,7 +31,7 @@ export interface paths {
         /** List runs, newest first */
         get: operations["listRuns"];
         put?: never;
-        /** Start a run from a PRD */
+        /** Start a run from an idea or a PRD */
         post: operations["createRun"];
         delete?: never;
         options?: never;
@@ -56,6 +56,91 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{runId}/control": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Pause, resume, or change how the run proceeds */
+        post: operations["controlRun"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/stages/{stage}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One stage with its versions, readiness reports, discussion and inbox items */
+        get: operations["getStage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/stages/{stage}/versions/{version}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One version of a stage's output */
+        get: operations["getVersion"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/stages/{stage}/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Request a change, answer questions, edit the output, resolve a readiness block, or retry */
+        post: operations["stageEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/stages/{stage}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Ask a question about a stage's output without changing it */
+        post: operations["askStage"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbox": {
         parameters: {
             query?: never;
@@ -63,7 +148,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Approvals waiting on a decision */
+        /** Inbox items waiting on a person */
         get: operations["listInbox"];
         put?: never;
         post?: never;
@@ -98,37 +183,69 @@ export interface components {
             /** @enum {string} */
             status: "ok";
         };
+        /**
+         * @description review pauses after every stage; autopilot never pauses except for missing information; custom pauses after the stages in pause_after
+         * @enum {string}
+         */
+        Mode: "review" | "autopilot" | "custom";
         CreateRun: {
             title: string;
-            /** @description PRD in Markdown */
-            prd: string;
+            /**
+             * @default prd
+             * @enum {string}
+             */
+            start_from: "idea" | "prd";
+            /** @description The idea, when start_from is idea */
+            brief?: string;
+            /** @description PRD in Markdown, when start_from is prd */
+            prd?: string;
+            mode?: components["schemas"]["Mode"];
+            pause_after?: number[];
+        };
+        Control: {
+            /** @enum {string} */
+            action: "pause" | "resume" | "mode";
+            mode?: components["schemas"]["Mode"];
+            pause_after?: number[];
         };
         /** @enum {string} */
-        RunStatus: "running" | "waiting" | "completed" | "rejected" | "failed";
+        RunStatus: "running" | "waiting" | "needs_input" | "completed" | "rejected" | "failed";
         Run: {
             /** Format: uuid */
             id: string;
             title: string;
             status: components["schemas"]["RunStatus"];
             current_stage: number;
+            /** @enum {string} */
+            start_from: "idea" | "prd";
+            mode: components["schemas"]["Mode"];
+            pause_after: number[];
+            paused: boolean;
             created_by: string;
             /** Format: date-time */
             created_at: string;
-            cost_usd?: number;
+            cost_usd: number;
         };
+        /** @enum {string} */
+        StageStatus: "pending" | "checking" | "needs_input" | "running" | "waiting" | "done" | "stale" | "rejected" | "failed" | "skipped";
         Stage: {
             number: number;
+            story_id: string;
             name: string;
-            /** @enum {string} */
-            status: "pending" | "running" | "waiting" | "done" | "rejected" | "failed";
+            status: components["schemas"]["StageStatus"];
             agent?: string;
             model?: string;
+            /** @description The model version that produced the current output */
             version?: string;
-            /** @description The agent's validated output */
+            current_version: number;
+            approved_version: number;
+            summary?: string;
+            /** @description The current version's output */
             output?: {
                 [key: string]: unknown;
             };
             error?: string;
+            cost_usd: number;
             /** Format: date-time */
             started_at?: string;
             /** Format: date-time */
@@ -136,7 +253,99 @@ export interface components {
         };
         RunDetail: components["schemas"]["Run"] & {
             prd: string;
+            brief: string;
             stages: components["schemas"]["Stage"][];
+        };
+        VersionMeta: {
+            version: number;
+            /** @enum {string} */
+            source: "agent" | "human";
+            summary?: string;
+            agent?: string;
+            model?: string;
+            cost_usd: number;
+            latency_ms: number;
+            /** @description The change request or edit note that produced this version */
+            reason?: string;
+            created_by: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        Version: components["schemas"]["VersionMeta"] & {
+            output: {
+                [key: string]: unknown;
+            };
+            input_versions?: {
+                [key: string]: number;
+            };
+        };
+        ReadinessItem: {
+            id: string;
+            /** @enum {string} */
+            kind: "artifact" | "content" | "repo" | "access" | "semantic";
+            title: string;
+            /** @enum {string} */
+            status: "pass" | "fail" | "warn" | "resolved" | "accepted";
+            blocking: boolean;
+            owner_role: string;
+            evidence?: string;
+            question?: string;
+            answer?: string;
+            resolutions?: string[];
+        };
+        Readiness: {
+            /** Format: uuid */
+            id: string;
+            agent: string;
+            ready: boolean;
+            items: components["schemas"]["ReadinessItem"][];
+            cost_usd: number;
+            /** Format: date-time */
+            created_at: string;
+        };
+        StageEvent: {
+            id: number;
+            /** @enum {string} */
+            kind: "ask" | "change" | "answer" | "edit" | "resolve" | "retry" | "approve" | "reject" | "pause" | "resume" | "mode";
+            text?: string;
+            payload?: {
+                [key: string]: unknown;
+            };
+            actor: string;
+            /** Format: date-time */
+            created_at: string;
+        };
+        StageDetail: components["schemas"]["Stage"] & {
+            versions: components["schemas"]["VersionMeta"][];
+            /** @description Newest first */
+            readiness: components["schemas"]["Readiness"][];
+            events: components["schemas"]["StageEvent"][];
+            /** @description Newest first */
+            approvals: components["schemas"]["Approval"][];
+        };
+        StageEventIn: {
+            story_id?: string;
+            /** @enum {string} */
+            kind: "change" | "answer" | "edit" | "resolve" | "retry";
+            text?: string;
+            answers?: {
+                /** @description A readiness item, when resolving */
+                item_id?: string;
+                question?: string;
+                answer?: string;
+            }[];
+            accepted_risks?: {
+                item_id: string;
+                reason: string;
+            }[];
+            /** @description The edited output, for kind edit */
+            output?: {
+                [key: string]: unknown;
+            };
+        };
+        AskIn: {
+            story_id?: string;
+            question: string;
         };
         Approval: {
             /** Format: uuid */
@@ -144,9 +353,15 @@ export interface components {
             /** Format: uuid */
             run_id: string;
             run_title: string;
+            story_id: string;
             stage: number;
             /** @enum {string} */
-            status: "waiting" | "approved" | "rejected";
+            kind: "approval" | "needs_input" | "failed" | "merge" | "promote";
+            /** @description The role that decides or resolves this item */
+            role: string;
+            version: number;
+            /** @enum {string} */
+            status: "waiting" | "approved" | "rejected" | "resolved" | "superseded";
             summary?: string;
             decided_by?: string;
             reason?: string;
@@ -180,6 +395,9 @@ export interface components {
     };
     parameters: {
         RunId: string;
+        Stage: number;
+        /** @description For stages 5 to 13 */
+        StoryId: string;
     };
     requestBodies: never;
     headers: never;
@@ -252,6 +470,7 @@ export interface operations {
             };
             400: components["responses"]["Problem"];
             401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
         };
     };
     getRun: {
@@ -276,6 +495,154 @@ export interface operations {
             };
             401: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
+        };
+    };
+    controlRun: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Control"];
+            };
+        };
+        responses: {
+            /** @description Sent */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageEvent"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    getStage: {
+        parameters: {
+            query?: {
+                /** @description For stages 5 to 13 */
+                story_id?: components["parameters"]["StoryId"];
+            };
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+                stage: components["parameters"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageDetail"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
+    getVersion: {
+        parameters: {
+            query?: {
+                /** @description For stages 5 to 13 */
+                story_id?: components["parameters"]["StoryId"];
+            };
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+                stage: components["parameters"]["Stage"];
+                version: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Version"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    stageEvent: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+                stage: components["parameters"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StageEventIn"];
+            };
+        };
+        responses: {
+            /** @description Sent to the pipeline */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageEvent"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    askStage: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+                stage: components["parameters"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskIn"];
+            };
+        };
+        responses: {
+            /** @description Answered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StageEvent"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
         };
     };
     listInbox: {

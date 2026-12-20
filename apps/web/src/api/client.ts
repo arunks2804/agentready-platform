@@ -7,6 +7,15 @@ export type Stage = components["schemas"]["Stage"];
 export type Approval = components["schemas"]["Approval"];
 export type CreateRun = components["schemas"]["CreateRun"];
 export type Decision = components["schemas"]["Decision"];
+export type Mode = components["schemas"]["Mode"];
+export type Control = components["schemas"]["Control"];
+export type StageDetail = components["schemas"]["StageDetail"];
+export type Version = components["schemas"]["Version"];
+export type VersionMeta = components["schemas"]["VersionMeta"];
+export type Readiness = components["schemas"]["Readiness"];
+export type ReadinessItem = components["schemas"]["ReadinessItem"];
+export type StageEvent = components["schemas"]["StageEvent"];
+export type StageEventIn = components["schemas"]["StageEventIn"];
 
 export class ApiError extends Error {
   status: number;
@@ -52,12 +61,46 @@ export function createApi(getToken: TokenSource, base = "/api") {
     createRun: (body: CreateRun) => call<Run>("POST", "/v1/runs", body),
     inbox: () => call<Approval[]>("GET", "/v1/inbox"),
     decide: (id: string, body: Decision) => call<Approval>("POST", `/v1/approvals/${encodeURIComponent(id)}`, body),
+    control: (id: string, body: Control) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/control`, body),
+    getStage: (id: string, n: number) => call<StageDetail>("GET", `/v1/runs/${encodeURIComponent(id)}/stages/${n}`),
+    getVersion: (id: string, n: number, v: number) => call<Version>("GET", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/versions/${v}`),
+    stageEvent: (id: string, n: number, body: StageEventIn) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/events`, body),
+    ask: (id: string, n: number, question: string) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/ask`, { question }),
   };
 }
 
 export type Api = ReturnType<typeof createApi>;
 
-// Shape of the PRD Reviewer's output (agents/prd-reviewer.md).
+// Agent output shapes (see agents/*.md and services/agent-runtime/src/agent_runtime/schemas.py).
+export interface Claim {
+  text: string;
+  sources: string[];
+}
+export interface MRDOutput {
+  mrd: {
+    summary: string;
+    problem: Claim[];
+    customers: Claim[];
+    market: Claim[];
+    competitors: { name: string; offering: string; gap: string; sources: string[] }[];
+    differentiation: Claim[];
+    risks: Claim[];
+    open_questions: string[];
+  };
+  sources: { id: string; title: string; url: string; excerpt: string }[];
+  queries: string[];
+  prd_draft: string;
+  prd_title?: string;
+  assumptions: string[];
+  web_research: boolean;
+}
+export interface PRDOutput {
+  prd: string;
+  review: PRDReview;
+  answered: { question: string; answer: string; user?: string }[];
+  words?: number;
+}
+
 export interface PRDReview {
   summary: string;
   ready_for_design: boolean;

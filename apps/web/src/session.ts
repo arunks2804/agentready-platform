@@ -7,6 +7,8 @@ export interface Session {
   has: (role: string) => boolean;
   api: Api;
   logout: () => void;
+  /** Demo mode only: switch between the test users to see each role's view. */
+  demo?: { users: { name: string; role: string }[]; switchUser: (name: string) => void };
 }
 
 export const SessionContext = createContext<Session | null>(null);
@@ -17,6 +19,6 @@ export function useSession(): Session {
   return s;
 }
 
-export function makeSession(user: string, roles: string[], api: Api, logout: () => void): Session {
-  return { user, roles, api, logout, has: (r) => roles.includes(r) || roles.includes("platform-admin") };
+export function makeSession(user: string, roles: string[], api: Api, logout: () => void, demo?: Session["demo"]): Session {
+  return { user, roles, api, logout, demo, has: (r) => roles.includes(r) || roles.includes("platform-admin") };
 }

@@ -6,6 +6,7 @@ import { vi } from "vitest";
 import type { Api } from "../api/client";
 import { SessionProvider } from "../auth";
 import { makeSession } from "../session";
+import { ToastProvider } from "../toast";
 
 export function fakeApi(over: Partial<Api> = {}): Api {
   return {
@@ -14,6 +15,11 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     createRun: vi.fn(),
     inbox: vi.fn().mockResolvedValue([]),
     decide: vi.fn(),
+    control: vi.fn(),
+    getStage: vi.fn(),
+    getVersion: vi.fn(),
+    stageEvent: vi.fn(),
+    ask: vi.fn(),
     ...over,
   };
 }
@@ -23,12 +29,14 @@ export function renderWith(ui: ReactElement, { api = fakeApi(), roles = ["pm"], 
   render(
     <SessionProvider value={makeSession("priya", roles, api, () => {})}>
       <QueryClientProvider client={qc}>
+        <ToastProvider>
         <MemoryRouter initialEntries={[path]}>
           <Routes>
             <Route path={route} element={ui} />
             <Route path="*" element={<p>navigated</p>} />
           </Routes>
         </MemoryRouter>
+        </ToastProvider>
       </QueryClientProvider>
     </SessionProvider>,
   );
