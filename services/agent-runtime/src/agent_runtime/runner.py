@@ -92,3 +92,33 @@ async def run_json_agent(
             call_ids,
         )
     raise AgentOutputError(f"{spec.name}: invalid output after 2 attempts: {last_error}")
+
+
+async def run_text_agent(
+    spec: Spec, user_content: str, *, gateway: GatewayClient, run_id: str | None = None
+) -> AgentResult:
+    """A single call that returns plain text, e.g. answering a question about a stage."""
+    messages = [{"role": "system", "content": spec.prompt}, {"role": "user", "content": user_content}]
+    res = await gateway.chat(
+        agent=spec.name,
+        spec_hash=spec.spec_hash,
+        messages=messages,
+        temperature=spec.temperature,
+        max_tokens=spec.max_tokens,
+        json_output=False,
+        run_id=run_id,
+        timeout=spec.timeout_s,
+    )
+    text = res.content.strip()
+    await gateway.feedback(res.call_id, success=bool(text))
+    return AgentResult(
+        {"text": text},
+        res.model,
+        res.version,
+        res.provider,
+        spec.spec_hash,
+        res.cost_usd,
+        res.latency_ms,
+        1,
+        [res.call_id],
+    )

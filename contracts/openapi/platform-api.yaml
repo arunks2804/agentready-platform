@@ -1,8 +1,10 @@
 openapi: 3.1.0
 info:
   title: AgentReady platform API
-  version: 0.1.0
-  description: Runs, stages, the approval inbox and decisions. Phase 0 covers stage 1 (PRD review) end to end.
+  version: 0.2.0
+  description: >-
+    Runs, stages, versions, readiness reports, change requests and the inbox. Every stage runs a readiness check
+    before its agent; people can ask about, change, edit and approve any stage.
   license: { name: Apache-2.0, identifier: Apache-2.0 }
 servers:
   - url: http://localhost:8080/api
@@ -10,7 +12,8 @@ security:
   - oidc: []
 tags:
   - { name: health, description: Liveness }
-  - { name: runs, description: Pipeline runs and their stages }
+  - { name: runs, description: Pipeline runs and how they proceed }
+  - { name: stages, description: "Stage outputs, versions, readiness and discussion" }
   - { name: inbox, description: Human checkpoints }
 paths:
   /healthz:
@@ -32,7 +35,7 @@ paths:
     post:
       tags: [runs]
       operationId: createRun
-      summary: Start a run from a PRD
+      summary: Start a run from an idea or a PRD
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/CreateRun" } } }
@@ -40,6 +43,7 @@ paths:
         "201": { description: Started, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
   /v1/runs/{runId}:
     get:
       tags: [runs]
@@ -50,11 +54,79 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunDetail" } } } }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/control:
+    post:
+      tags: [runs]
+      operationId: controlRun
+      summary: Pause, resume, or change how the run proceeds
+      parameters: [ { $ref: "#/components/parameters/RunId" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Control" } } }
+      responses:
+        "202": { description: Sent, content: { application/json: { schema: { $ref: "#/components/schemas/StageEvent" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}:
+    get:
+      tags: [stages]
+      operationId: getStage
+      summary: One stage with its versions, readiness reports, discussion and inbox items
+      parameters: [ { $ref: "#/components/parameters/RunId" }, { $ref: "#/components/parameters/Stage" }, { $ref: "#/components/parameters/StoryId" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/StageDetail" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}/versions/{version}:
+    get:
+      tags: [stages]
+      operationId: getVersion
+      summary: One version of a stage's output
+      parameters:
+        - { $ref: "#/components/parameters/RunId" }
+        - { $ref: "#/components/parameters/Stage" }
+        - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { $ref: "#/components/parameters/StoryId" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Version" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}/events:
+    post:
+      tags: [stages]
+      operationId: stageEvent
+      summary: Request a change, answer questions, edit the output, resolve a readiness block, or retry
+      parameters: [ { $ref: "#/components/parameters/RunId" }, { $ref: "#/components/parameters/Stage" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/StageEventIn" } } }
+      responses:
+        "202": { description: Sent to the pipeline, content: { application/json: { schema: { $ref: "#/components/schemas/StageEvent" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}/ask:
+    post:
+      tags: [stages]
+      operationId: askStage
+      summary: Ask a question about a stage's output without changing it
+      parameters: [ { $ref: "#/components/parameters/RunId" }, { $ref: "#/components/parameters/Stage" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AskIn" } } }
+      responses:
+        "200": { description: Answered, content: { application/json: { schema: { $ref: "#/components/schemas/StageEvent" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
   /v1/inbox:
     get:
       tags: [inbox]
       operationId: listInbox
-      summary: Approvals waiting on a decision
+      summary: Inbox items waiting on a person
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Approval" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
@@ -82,6 +154,8 @@ components:
       openIdConnectUrl: http://localhost:8080/auth/realms/agentready/.well-known/openid-configuration
   parameters:
     RunId: { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+    Stage: { name: stage, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 13 } }
+    StoryId: { name: story_id, in: query, required: false, schema: { type: string }, description: For stages 5 to 13 }
   responses:
     Problem:
       description: Error
@@ -91,57 +165,183 @@ components:
       type: object
       required: [status]
       properties: { status: { type: string, enum: [ok] } }
+    Mode:
+      type: string
+      enum: [review, autopilot, custom]
+      description: "review pauses after every stage; autopilot never pauses except for missing information; custom pauses after the stages in pause_after"
     CreateRun:
       type: object
-      required: [title, prd]
+      required: [title]
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
-        prd: { type: string, minLength: 1, maxLength: 200000, description: PRD in Markdown }
+        start_from: { type: string, enum: [idea, prd], default: prd }
+        brief: { type: string, maxLength: 5000, description: "The idea, when start_from is idea" }
+        prd: { type: string, maxLength: 200000, description: "PRD in Markdown, when start_from is prd" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
+    Control:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [pause, resume, mode] }
+        mode: { $ref: "#/components/schemas/Mode" }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
     RunStatus:
       type: string
-      enum: [running, waiting, completed, rejected, failed]
+      enum: [running, waiting, needs_input, completed, rejected, failed]
     Run:
       type: object
-      required: [id, title, status, current_stage, created_by, created_at]
+      required: [id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
         status: { $ref: "#/components/schemas/RunStatus" }
-        current_stage: { type: integer, minimum: 1, maximum: 13 }
+        current_stage: { type: integer, minimum: 0, maximum: 13 }
+        start_from: { type: string, enum: [idea, prd] }
+        mode: { $ref: "#/components/schemas/Mode" }
+        pause_after: { type: array, items: { type: integer } }
+        paused: { type: boolean }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         cost_usd: { type: number }
+    StageStatus:
+      type: string
+      enum: [pending, checking, needs_input, running, waiting, done, stale, rejected, failed, skipped]
     Stage:
       type: object
-      required: [number, name, status]
+      required: [number, story_id, name, status, current_version, approved_version, cost_usd]
       properties:
-        number: { type: integer, minimum: 1, maximum: 13 }
+        number: { type: integer, minimum: 0, maximum: 13 }
+        story_id: { type: string }
         name: { type: string }
-        status: { type: string, enum: [pending, running, waiting, done, rejected, failed] }
+        status: { $ref: "#/components/schemas/StageStatus" }
         agent: { type: string }
         model: { type: string }
-        version: { type: string }
-        output: { type: object, additionalProperties: true, description: "The agent's validated output" }
+        version: { type: string, description: The model version that produced the current output }
+        current_version: { type: integer }
+        approved_version: { type: integer }
+        summary: { type: string }
+        output: { type: object, additionalProperties: true, description: The current version's output }
         error: { type: string }
+        cost_usd: { type: number }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
     RunDetail:
       allOf:
         - $ref: "#/components/schemas/Run"
         - type: object
-          required: [prd, stages]
+          required: [prd, brief, stages]
           properties:
             prd: { type: string }
+            brief: { type: string }
             stages: { type: array, items: { $ref: "#/components/schemas/Stage" } }
+    VersionMeta:
+      type: object
+      required: [version, source, cost_usd, latency_ms, created_by, created_at]
+      properties:
+        version: { type: integer }
+        source: { type: string, enum: [agent, human] }
+        summary: { type: string }
+        agent: { type: string }
+        model: { type: string }
+        cost_usd: { type: number }
+        latency_ms: { type: integer }
+        reason: { type: string, description: The change request or edit note that produced this version }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+    Version:
+      allOf:
+        - $ref: "#/components/schemas/VersionMeta"
+        - type: object
+          required: [output]
+          properties:
+            output: { type: object, additionalProperties: true }
+            input_versions: { type: object, additionalProperties: { type: integer } }
+    ReadinessItem:
+      type: object
+      required: [id, kind, title, status, blocking, owner_role]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [artifact, content, repo, access, semantic] }
+        title: { type: string }
+        status: { type: string, enum: [pass, fail, warn, resolved, accepted] }
+        blocking: { type: boolean }
+        owner_role: { type: string }
+        evidence: { type: string }
+        question: { type: string }
+        answer: { type: string }
+        resolutions: { type: array, items: { type: string } }
+    Readiness:
+      type: object
+      required: [id, agent, ready, items, cost_usd, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent: { type: string }
+        ready: { type: boolean }
+        items: { type: array, items: { $ref: "#/components/schemas/ReadinessItem" } }
+        cost_usd: { type: number }
+        created_at: { type: string, format: date-time }
+    StageEvent:
+      type: object
+      required: [id, kind, actor, created_at]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [ask, change, answer, edit, resolve, retry, approve, reject, pause, resume, mode] }
+        text: { type: string }
+        payload: { type: object, additionalProperties: true }
+        actor: { type: string }
+        created_at: { type: string, format: date-time }
+    StageDetail:
+      allOf:
+        - $ref: "#/components/schemas/Stage"
+        - type: object
+          required: [versions, readiness, events, approvals]
+          properties:
+            versions: { type: array, items: { $ref: "#/components/schemas/VersionMeta" } }
+            readiness: { type: array, items: { $ref: "#/components/schemas/Readiness" }, description: Newest first }
+            events: { type: array, items: { $ref: "#/components/schemas/StageEvent" } }
+            approvals: { type: array, items: { $ref: "#/components/schemas/Approval" }, description: Newest first }
+    StageEventIn:
+      type: object
+      required: [kind]
+      properties:
+        story_id: { type: string }
+        kind: { type: string, enum: [change, answer, edit, resolve, retry] }
+        text: { type: string, maxLength: 5000 }
+        answers:
+          type: array
+          items:
+            type: object
+            properties:
+              item_id: { type: string, description: "A readiness item, when resolving" }
+              question: { type: string }
+              answer: { type: string }
+        accepted_risks:
+          type: array
+          items:
+            type: object
+            required: [item_id, reason]
+            properties: { item_id: { type: string }, reason: { type: string } }
+        output: { type: object, additionalProperties: true, description: "The edited output, for kind edit" }
+    AskIn:
+      type: object
+      required: [question]
+      properties:
+        story_id: { type: string }
+        question: { type: string, minLength: 1, maxLength: 5000 }
     Approval:
       type: object
-      required: [id, run_id, run_title, stage, status, created_at]
+      required: [id, run_id, run_title, story_id, stage, kind, role, version, status, created_at]
       properties:
         id: { type: string, format: uuid }
         run_id: { type: string, format: uuid }
         run_title: { type: string }
+        story_id: { type: string }
         stage: { type: integer }
-        status: { type: string, enum: [waiting, approved, rejected] }
+        kind: { type: string, enum: [approval, needs_input, failed, merge, promote] }
+        role: { type: string, description: The role that decides or resolves this item }
+        version: { type: integer }
+        status: { type: string, enum: [waiting, approved, rejected, resolved, superseded] }
         summary: { type: string }
         decided_by: { type: string }
         reason: { type: string }
@@ -152,7 +352,7 @@ components:
       required: [decision]
       properties:
         decision: { type: string, enum: [approve, reject] }
-        reason: { type: string, maxLength: 2000, description: Required when rejecting }
+        reason: { type: string, maxLength: 5000, description: Required when rejecting }
     Problem:
       type: object
       required: [title, status]

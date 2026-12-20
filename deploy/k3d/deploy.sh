@@ -15,15 +15,16 @@ if [ "${1:-}" = "--local" ]; then
   docker build -q -t agentready/pipeline-worker:dev services/pipeline-worker >/dev/null
   docker build -q -t agentready/agent-runtime:dev -f services/agent-runtime/Dockerfile . >/dev/null
   docker build -q -t agentready/model-gateway:dev services/model-gateway >/dev/null
+  docker build -q -t agentready/web-research:dev services/web-research >/dev/null
   echo "Importing images into k3d…"
   k3d image import -c "$cluster" agentready/web:dev agentready/platform-api:dev agentready/pipeline-worker:dev \
-    agentready/agent-runtime:dev agentready/model-gateway:dev >/dev/null
-  for s in web platform-api pipeline-worker agent-runtime model-gateway; do
+    agentready/agent-runtime:dev agentready/model-gateway:dev agentready/web-research:dev >/dev/null
+  for s in web platform-api pipeline-worker agent-runtime model-gateway web-research; do
     args+=(--set "$s.image.repository=agentready/$s" --set "$s.image.tag=dev" --set "$s.image.pullPolicy=Never")
   done
 else
   tag=${TAG:-main}
-  for s in web platform-api pipeline-worker agent-runtime model-gateway; do args+=(--set "$s.image.tag=$tag"); done
+  for s in web platform-api pipeline-worker agent-runtime model-gateway web-research; do args+=(--set "$s.image.tag=$tag"); done
 fi
 
 helm --kube-context "$CTX" dependency build deploy/helm/agentready >/dev/null

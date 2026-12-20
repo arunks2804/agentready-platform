@@ -9,3 +9,4 @@ dependencies:
   - { name: service, version: 0.1.0, repository: "file://../service", alias: pipeline-worker }
   - { name: service, version: 0.1.0, repository: "file://../service", alias: agent-runtime }
   - { name: service, version: 0.1.0, repository: "file://../service", alias: model-gateway }
+  - { name: service, version: 0.1.0, repository: "file://../service", alias: web-research }

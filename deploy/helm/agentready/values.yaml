@@ -37,6 +37,7 @@ agent-runtime:
   env:
     TEMPORAL_ADDRESS: temporal.temporal.svc:7233
     MODEL_GATEWAY_URL: http://model-gateway:8000
+    WEB_RESEARCH_URL: http://web-research:8010
     MAX_CONCURRENT_AGENTS: "2"
   resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 256Mi } }
 
@@ -47,3 +48,12 @@ model-gateway:
   # Provider keys are mounted only into the gateway.
   envFromSecrets: [registry-db, provider-keys]
   resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 512Mi } }
+
+web-research:
+  nameOverride: web-research
+  image: { repository: ghcr.io/arunks2804/agentready-platform/web-research }
+  port: 8010
+  env:
+    # A cache only: losing it on restart is fine. Set SEARXNG_URL to use a SearXNG instance first.
+    DATABASE_URL: sqlite:////tmp/web_research.db
+  resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 192Mi } }
