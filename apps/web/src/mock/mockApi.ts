@@ -372,7 +372,7 @@ export function createMockApi(currentUser: () => string): Api {
   const merge = prdRun("Payment links expiry", "priya", 60 * 5);
   drive(merge, waitingAt(6, "merge"), 60 * 5);
 
-  const design = prdRun("Saved cards for repeat buyers", "priya", 60 * 3);
+  const design = prdRun("Branded payment receipts", "priya", 60 * 3);
   drive(design, waitingAt(2), 60 * 3);
 
   const busy = prdRun("Settlement CSV export", "tom", 50, "autopilot");

@@ -1,0 +1,148 @@
+// Runs an agent-built prototype safely: a sandboxed iframe (scripts only, opaque origin, so it can't touch this
+// app, its cookies or its storage) with a Content-Security-Policy that blocks every network request.
+// The host hands it SQLite (WebAssembly) and its saved database; the prototype sends each change back,
+// and the host keeps it in IndexedDB so the data survives reloads.
+import { Maximize2, Minimize2, Monitor, MousePointerClick, RotateCcw, Smartphone } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
+import type { Prototype } from "../api/outputs";
+import { buildSrcdoc } from "./srcdoc";
+
+// ---- tiny IndexedDB store for prototype databases ----
+const DB = "agentready-prototypes";
+function idb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const r = indexedDB.open(DB, 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("dbs");
+    r.onsuccess = () => resolve(r.result);
+    r.onerror = () => reject(r.error);
+  });
+}
+async function load(key: string): Promise<Uint8Array | undefined> {
+  try {
+    const d = await idb();
+    return await new Promise((res) => {
+      const q = d.transaction("dbs").objectStore("dbs").get(key);
+      q.onsuccess = () => res(q.result as Uint8Array | undefined);
+      q.onerror = () => res(undefined);
+    });
+  } catch {
+    return undefined;
+  }
+}
+async function store(key: string, bytes: Uint8Array | null) {
+  try {
+    const d = await idb();
+    const s = d.transaction("dbs", "readwrite").objectStore("dbs");
+    if (bytes) s.put(bytes, key);
+    else s.delete(key);
+  } catch {
+    /* storage unavailable: the prototype still works for this visit */
+  }
+}
+
+let wasmCache: Promise<ArrayBuffer> | null = null;
+const wasm = () => (wasmCache ??= fetch(wasmUrl).then((r) => r.arrayBuffer()));
+
+export function PrototypeFrame({ p, storageKey, onScreen }: { p: Prototype; storageKey: string; onScreen?: (screen: { id: string; title: string }) => void }) {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
+  const [full, setFull] = useState(false);
+  const [boot, setBoot] = useState(0); // bump to restart with fresh data
+  const [screen, setScreen] = useState<{ id: string; title: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<Set<number>>(new Set());
+  const srcdoc = useMemo(() => buildSrcdoc(p), [p]);
+  const lastScreen = useRef<string | undefined>(undefined);
+
+  const init = useCallback(async () => {
+    const win = frame.current?.contentWindow;
+    if (!win) return;
+    const [bin, saved] = await Promise.all([wasm(), load(storageKey)]);
+    const copy = bin.slice(0);
+    win.postMessage({ type: "proto:init", wasm: copy, bytes: saved ?? null, schema: p.schema_sql, seed: p.seed_sql, screen: lastScreen.current }, "*", [copy]);
+  }, [p, storageKey]);
+
+  useEffect(() => {
+    const onMsg = (e: MessageEvent) => {
+      if (e.source !== frame.current?.contentWindow || !e.data || typeof e.data.type !== "string") return;
+      const d = e.data as { type: string; id?: string; title?: string; bytes?: Uint8Array; message?: string };
+      if (d.type === "proto:ready") void init();
+      else if (d.type === "proto:save" && d.bytes instanceof Uint8Array) void store(storageKey, d.bytes);
+      else if (d.type === "proto:screen" && d.id) {
+        const s = { id: d.id, title: String(d.title ?? d.id) };
+        lastScreen.current = s.id;
+        setScreen(s);
+        onScreen?.(s);
+      } else if (d.type === "proto:error") setError(String(d.message));
+    };
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [init, storageKey, onScreen]);
+
+  useEffect(() => {
+    if (!full) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setFull(false);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [full]);
+
+  const reset = async () => {
+    await store(storageKey, null);
+    lastScreen.current = undefined;
+    setError(null);
+    setBoot((b) => b + 1);
+  };
+
+  return (
+    <div className={`proto${full ? " proto-full" : ""}`}>
+      <div className="proto-bar">
+        <span className="proto-dots" aria-hidden>
+          <i />
+          <i />
+          <i />
+        </span>
+        <span className="proto-url mono" title="Runs in your browser with its own SQLite database. No network.">
+          {p.title.toLowerCase().replace(/\s+/g, "-")}.prototype{screen ? ` / ${screen.title}` : ""}
+        </span>
+        <div className="seg seg-sm" role="group" aria-label="Device">
+          <button type="button" aria-pressed={device === "desktop"} onClick={() => setDevice("desktop")}>
+            <Monitor size={13} aria-hidden /> Desktop
+          </button>
+          <button type="button" aria-pressed={device === "mobile"} onClick={() => setDevice("mobile")}>
+            <Smartphone size={13} aria-hidden /> Mobile
+          </button>
+        </div>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={reset} title="Start again with the sample data">
+          <RotateCcw size={14} aria-hidden /> Reset data
+        </button>
+        <button type="button" className="btn btn-sm btn-ghost" onClick={() => setFull(!full)} aria-label={full ? "Exit full screen" : "Full screen"}>
+          {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
+        </button>
+      </div>
+      <div className={`proto-stage ${device}`}>
+        {error && <div className="proto-error">The prototype stopped: {error}</div>}
+        <iframe key={boot} ref={frame} title={`${p.title} prototype`} sandbox="allow-scripts allow-forms" srcDoc={srcdoc} className="proto-frame" />
+      </div>
+      {!full && p.try_this.length > 0 && (
+        <div className="proto-try">
+          <div className="proto-try-head">
+            <MousePointerClick size={15} aria-hidden /> <b>Try this</b>
+            <span className="tiny muted">
+              {done.size} of {p.try_this.length} · the data is real and stays when you reload
+            </span>
+          </div>
+          <ol>
+            {p.try_this.map((t, i) => (
+              <li key={i}>
+                <label>
+                  <input type="checkbox" checked={done.has(i)} onChange={() => setDone((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; })} /> {t}
+                </label>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </div>
+  );
+}

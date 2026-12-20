@@ -1,6 +1,10 @@
 import { Boxes, Database, FileCode2, Globe, Layers, LayoutPanelTop, Mail, Monitor, Network, Scale, Smartphone, Workflow } from "lucide-react";
-import { Fragment } from "react";
-import type { ArchNode, DesignOutput } from "../../api/outputs";
+import { Check, MessageSquarePlus, MousePointerClick, TriangleAlert } from "lucide-react";
+import { Fragment, lazy, Suspense, useState } from "react";
+
+const PrototypeFrame = lazy(() => import("../../prototype/PrototypeFrame").then((m) => ({ default: m.PrototypeFrame })));
+import type { ArchNode, DesignOutput, Prototype } from "../../api/outputs";
+import { ScoreRing } from "../charts";
 import { Markdown } from "../Markdown";
 import { SecTitle } from "./common";
 
@@ -148,9 +152,82 @@ function Wireframes({ ux }: { ux: DesignOutput["ux"] }) {
   );
 }
 
-export function DesignView({ out, onComment, editor }: { out: DesignOutput; onComment?: (s: string) => void; editor?: React.ReactNode }) {
+function PrototypeSection({ p, storageKey, onComment }: { p: Prototype; storageKey: string; onComment?: (s: string) => void }) {
+  const [screen, setScreen] = useState<{ id: string; title: string } | null>(null);
+  const c = p.critique;
+  return (
+    <section className="proto-section">
+      <SecTitle
+        icon={MousePointerClick}
+        aside={
+          onComment && screen ? (
+            <button type="button" className="btn btn-sm" onClick={() => onComment(`Prototype · ${screen.title}`)}>
+              <MessageSquarePlus size={14} aria-hidden /> Comment on {screen.title}
+            </button>
+          ) : (
+            <span className="tiny muted">Works with real data, saved in your browser</span>
+          )
+        }
+      >
+        Working prototype
+      </SecTitle>
+      <Suspense fallback={<div className="proto skeleton-block" style={{ height: 760 }} aria-label="Loading the prototype" />}>
+        <PrototypeFrame p={p} storageKey={storageKey} onScreen={setScreen} />
+      </Suspense>
+      <div className="proto-meta">
+        <div className="card card-pad">
+          <div className="eyebrow" style={{ marginBottom: 10 }}>
+            Screens and their one job
+          </div>
+          <ol className="proto-screens">
+            {p.screens.map((s) => (
+              <li key={s.id} className={screen?.id === s.id ? "on" : undefined}>
+                <b>{s.title}</b> <span className="muted">{s.job}</span>
+              </li>
+            ))}
+          </ol>
+        </div>
+        <div className="card card-pad">
+          <div className="eyebrow" style={{ marginBottom: 10 }}>
+            Design principles applied
+          </div>
+          <ul className="proto-principles">
+            {p.principles.map((x) => (
+              <li key={x.rule}>
+                <b>{x.rule}</b> {x.how}
+              </li>
+            ))}
+          </ul>
+        </div>
+        {c && (
+          <div className="card card-pad">
+            <div className="row" style={{ marginBottom: 10 }}>
+              <span className="eyebrow grow">Design critic</span>
+              <ScoreRing score={c.score} size={52} label="Design score" />
+            </div>
+            <ul className="proto-principles">
+              {c.passed.map((x) => (
+                <li key={x}>
+                  <Check size={13} className="ok-ink" aria-hidden /> {x}
+                </li>
+              ))}
+              {c.issues.map((x) => (
+                <li key={x.detail}>
+                  <TriangleAlert size={13} className={x.severity === "high" ? "rose-ink" : "honey-ink"} aria-label={`${x.severity} severity`} /> <b>{x.rule}:</b> {x.detail}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
+export function DesignView({ out, onComment, editor, storageKey = "design" }: { out: DesignOutput; onComment?: (s: string) => void; editor?: React.ReactNode; storageKey?: string }) {
   return (
     <div className="stack-lg design-col">
+      {out.prototype && !editor && <PrototypeSection p={out.prototype} storageKey={storageKey} onComment={onComment} />}
       <div className="doc-page">{editor ?? <Markdown text={out.doc} onComment={onComment} />}</div>
 
       <section>
@@ -160,12 +237,14 @@ export function DesignView({ out, onComment, editor }: { out: DesignOutput; onCo
         </div>
       </section>
 
-      <section>
-        <SecTitle icon={LayoutPanelTop}>UX flow</SecTitle>
-        <div className="card card-pad">
-          <Wireframes ux={out.ux} />
-        </div>
-      </section>
+      {!out.prototype && (
+        <section>
+          <SecTitle icon={LayoutPanelTop}>UX flow</SecTitle>
+          <div className="card card-pad">
+            <Wireframes ux={out.ux} />
+          </div>
+        </section>
+      )}
 
       <section>
         <SecTitle icon={Scale} aside={<span className="tiny muted">{out.decisions.filter((d) => d.status === "proposed").length} proposed</span>}>

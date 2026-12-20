@@ -219,7 +219,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         </div>
         <div className="panel" role="tabpanel">
           {tab === "output" && (
-            <Output s={s} out={out} stories={stories} onComment={onComment} editor={editor} draft={draft} setDraft={setDraft} canChange={canChange} busy={send.isPending} send={send.mutate} />
+            <Output runId={runId} s={s} out={out} stories={stories} onComment={onComment} editor={editor} draft={draft} setDraft={setDraft} canChange={canChange} busy={send.isPending} send={send.mutate} />
           )}
           {tab === "readiness" && <ReadinessTab s={s} canResolve={canResolve} />}
           {tab === "trace" && trace && <TraceView steps={trace} />}
@@ -256,6 +256,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
 }
 
 function Output({
+  runId,
   s,
   out,
   stories,
@@ -267,6 +268,7 @@ function Output({
   busy,
   send,
 }: {
+  runId: string;
   s: StageDetail;
   out?: Record<string, unknown>;
   stories?: Story[];
@@ -307,7 +309,7 @@ function Output({
         />
       );
     case 2:
-      return <DesignView out={o as DesignOutput} onComment={onComment} editor={editor} />;
+      return <DesignView out={o as DesignOutput} onComment={onComment} editor={editor} storageKey={`${runId}:2:v${s.current_version}`} />;
     case 3:
       return <BreakdownView out={o as BreakdownOutput} draft={draft && typeof draft !== "string" ? draft : undefined} onDraft={draft ? setDraft : undefined} />;
     case 4:

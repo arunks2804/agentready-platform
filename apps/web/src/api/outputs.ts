@@ -37,7 +37,22 @@ export interface ArchNode {
   change: "new" | "changed" | "same";
   note?: string;
 }
+/** A working prototype built from the prototype kit, with its own SQLite database. */
+export interface Prototype {
+  title: string; // the product's name in the prototype's navigation
+  brand: string; // one or two letters for the logo mark
+  accent?: string; // one of the kit swatches
+  schema_sql: string; // CREATE TABLE statements
+  seed_sql: string; // realistic sample data
+  app_js: string; // registers screens and actions with the kit: function body that receives `kit`
+  screens: { id: string; title: string; job: string }[]; // each screen's one primary job
+  try_this: string[]; // 3-5 steps a reviewer follows to see the top tasks work
+  principles: { rule: string; how: string }[]; // how the design applies design-principles
+  critique?: { score: number; passed: string[]; issues: { rule: string; detail: string; severity: "high" | "medium" | "low" }[] };
+}
+
 export interface DesignOutput {
+  prototype?: Prototype;
   doc: string; // Markdown: approach, scope, risks. Edited in the WYSIWYG editor.
   architecture: { nodes: ArchNode[]; edges: { from: string; to: string; label?: string; change?: "new" | "same" }[] };
   decisions: { id: string; title: string; status: "proposed" | "accepted"; context: string; decision: string; consequences: string[] }[];

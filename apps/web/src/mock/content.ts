@@ -1,5 +1,6 @@
 // Canned agent output for the demo platform (npm run dev:mock). Shapes follow src/api/outputs.ts.
 import type { MRDOutput, PRDOutput, ReadinessItem } from "../api/client";
+import { receiptsPrototype } from "./prototypes/receipts";
 import type {
   AgentInfo,
   BreakdownOutput,
@@ -233,6 +234,7 @@ export function prdOutput(title: string, v: number, answered: PRDOutput["answere
 export function designFor(title: string, v: number): DesignOutput {
   const topic = topicOf(title);
   return {
+    prototype: receiptsPrototype(),
     doc: `# Design: ${title}
 
 ## Approach

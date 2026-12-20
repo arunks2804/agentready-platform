@@ -66,3 +66,28 @@ class PRDDraft(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     prd: str = Field(min_length=50, max_length=20000)
     assumptions: list[str] = Field(default_factory=list, max_length=12)
+
+
+class ProtoScreen(BaseModel):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,30}$")
+    title: str = Field(min_length=1, max_length=60)
+    job: str = Field(min_length=5, max_length=160)
+
+
+class Principle(BaseModel):
+    rule: str = Field(min_length=1, max_length=60)
+    how: str = Field(min_length=5, max_length=300)
+
+
+class Prototype(BaseModel):
+    """A functional prototype: a kit app with an in-browser SQLite database. See skills/prototype-kit.md."""
+
+    title: str = Field(min_length=1, max_length=60)
+    brand: str = Field(min_length=1, max_length=2)
+    accent: str = Field(default="indigo", pattern=r"^(indigo|teal|rose|amber|blue|ink)$")
+    schema_sql: str = Field(min_length=20, max_length=20000)
+    seed_sql: str = Field(default="", max_length=40000)
+    app_js: str = Field(min_length=200, max_length=60000)
+    screens: list[ProtoScreen] = Field(min_length=1, max_length=8)
+    try_this: list[str] = Field(min_length=3, max_length=6)
+    principles: list[Principle] = Field(min_length=3, max_length=8)
