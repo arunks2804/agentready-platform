@@ -44,7 +44,7 @@ async function store(key: string, bytes: Uint8Array | null) {
 let wasmCache: Promise<ArrayBuffer> | null = null;
 const wasm = () => (wasmCache ??= fetch(wasmUrl).then((r) => r.arrayBuffer()));
 
-export function PrototypeFrame({ p, storageKey, onScreen }: { p: Prototype; storageKey: string; onScreen?: (screen: { id: string; title: string }) => void }) {
+export function PrototypeFrame({ p, storageKey, onScreen, height, noData }: { p: Prototype; storageKey: string; onScreen?: (screen: { id: string; title: string }) => void; height?: number; noData?: boolean }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [full, setFull] = useState(false);
@@ -103,7 +103,7 @@ export function PrototypeFrame({ p, storageKey, onScreen }: { p: Prototype; stor
           <i />
         </span>
         <span className="proto-url mono" title="Runs in your browser with its own SQLite database. No network.">
-          {p.title.toLowerCase().replace(/\s+/g, "-")}.prototype{screen ? ` / ${screen.title}` : ""}
+          {p.title.toLowerCase().replace(/\s+/g, "-")}{noData ? "" : ".prototype"}{screen ? ` / ${screen.title}` : ""}
         </span>
         <div className="seg seg-sm" role="group" aria-label="Device">
           <button type="button" aria-pressed={device === "desktop"} onClick={() => setDevice("desktop")}>
@@ -113,16 +113,18 @@ export function PrototypeFrame({ p, storageKey, onScreen }: { p: Prototype; stor
             <Smartphone size={13} aria-hidden /> Mobile
           </button>
         </div>
-        <button type="button" className="btn btn-sm btn-ghost" onClick={reset} title="Start again with the sample data">
-          <RotateCcw size={14} aria-hidden /> Reset data
-        </button>
+        {!noData && (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={reset} title="Start again with the sample data">
+            <RotateCcw size={14} aria-hidden /> Reset data
+          </button>
+        )}
         <button type="button" className="btn btn-sm btn-ghost" onClick={() => setFull(!full)} aria-label={full ? "Exit full screen" : "Full screen"}>
           {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
         </button>
       </div>
       <div className={`proto-stage ${device}`}>
         {error && <div className="proto-error">The prototype stopped: {error}</div>}
-        <iframe key={boot} ref={frame} title={`${p.title} prototype`} sandbox="allow-scripts allow-forms" srcDoc={srcdoc} className="proto-frame" />
+        <iframe key={boot} ref={frame} title={`${p.title} prototype`} sandbox="allow-scripts allow-forms" srcDoc={srcdoc} className="proto-frame" style={height && device === "desktop" && !full ? { height } : undefined} />
       </div>
       {!full && p.try_this.length > 0 && (
         <div className="proto-try">

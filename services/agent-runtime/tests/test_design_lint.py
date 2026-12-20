@@ -109,6 +109,6 @@ def test_design_rules():
 def test_ux_designer_spec_loads_with_its_skills():
     spec = load_spec("ux-designer", REPO / "agents", REPO / "skills")
     assert spec.stage == 2 and spec.output_schema == "Prototype"
-    assert spec.skills == ["design-principles", "output-design", "prototype-kit"]
+    assert spec.skills == ["design-principles", "design-system", "output-design", "prototype-kit", "prototype-shadcn"]
     assert "kit.screen" in spec.prompt and "Pareto" in spec.prompt
     assert [r["id"] for r in spec.requires][:2] == ["stage.1.approved", "gateway.models"]

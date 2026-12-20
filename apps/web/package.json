@@ -11,11 +11,18 @@
     "gen:api": "openapi-typescript ../../contracts/openapi/platform-api.yaml -o src/api/schema.ts",
     "test": "vitest",
     "typecheck": "tsc -b --noEmit",
-    "dev:mock": "VITE_MOCK=1 vite --port 5174"
+    "dev:mock": "VITE_MOCK=1 vite --port 5174",
+    "build:foundations": "vite build -c vite.foundation.config.ts --logLevel warn",
+    "predev": "npm run build:foundations",
+    "predev:mock": "npm run build:foundations",
+    "prebuild": "npm run build:foundations",
+    "pretest": "npm run build:foundations",
+    "pretypecheck": "npm run build:foundations"
   },
   "dependencies": {
     "@fontsource-variable/inter": "^5.3.2",
     "@fontsource/instrument-serif": "^5.3.1",
+    "@tailwindcss/browser": "^4.3.5",
     "@tanstack/react-query": "^5.108.7",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-table": "^3.35.3",
@@ -24,12 +31,17 @@
     "@tiptap/pm": "^3.35.3",
     "@tiptap/react": "^3.35.3",
     "@tiptap/starter-kit": "^3.35.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "htm": "^3.1.1",
     "keycloak-js": "^26.2.5",
     "lucide-react": "^1.94.0",
+    "radix-ui": "^1.9.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.7",
-    "sql.js": "^1.17.0"
+    "sql.js": "^1.17.0",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@testing-library/jest-dom": "^8.0.0",

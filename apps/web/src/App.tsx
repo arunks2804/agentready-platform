@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bot, Boxes, ChartNoAxesColumn, Home, Inbox, Layers, Plus, Search, Settings, Workflow } from "lucide-react";
+import { Bot, Boxes, ChartNoAxesColumn, Home, Inbox, Cpu, Layers, Package, Palette, Plus, Target, Search, Settings, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { CommandPalette } from "./components/CommandPalette";
@@ -7,6 +7,8 @@ import { Avatar } from "./components/ui";
 import { HomePage } from "./pages/HomePage";
 import { InboxPage } from "./pages/InboxPage";
 import { NewRunPage } from "./pages/NewRunPage";
+import { DesignSystemPage, DesignSystemsPage } from "./pages/DesignSystemPages";
+import { CompanyPage, ProductPage, ProductsPage, TechProfilePage, TechProfilesPage } from "./pages/StandardsPages";
 import { AgentsPage, BacklogPage, InsightsPage, ServicesPage, SettingsPage } from "./pages/PlatformPages";
 import { RunDetailPage } from "./pages/RunDetailPage";
 import { RunsPage } from "./pages/RunsPage";
@@ -32,7 +34,7 @@ export function App() {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (g) {
         g = false;
-        const to = { h: "/", i: "/inbox", r: "/runs", b: "/backlog", s: "/services", a: "/agents", n: "/insights" }[e.key];
+        const to = { h: "/", i: "/inbox", r: "/runs", b: "/backlog", s: "/services", a: "/agents", n: "/insights", d: "/design-systems" }[e.key];
         if (to) nav(to);
         return;
       }
@@ -78,6 +80,19 @@ export function App() {
             </NavLink>
             <NavLink to="/backlog">
               <Layers size={17} aria-hidden /> Backlog
+            </NavLink>
+            <div className="nav-sec eyebrow">Company</div>
+            <NavLink to="/products">
+              <Package size={17} aria-hidden /> Products
+            </NavLink>
+            <NavLink to="/design-systems">
+              <Palette size={17} aria-hidden /> Design systems
+            </NavLink>
+            <NavLink to="/tech-profiles">
+              <Cpu size={17} aria-hidden /> Tech profiles
+            </NavLink>
+            <NavLink to="/company">
+              <Target size={17} aria-hidden /> Goals
             </NavLink>
             <div className="nav-sec eyebrow">Platform</div>
             <NavLink to="/services">
@@ -125,6 +140,13 @@ export function App() {
             <Route path="/agents" element={<AgentsPage />} />
             <Route path="/insights" element={<InsightsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
+            <Route path="/design-systems" element={<DesignSystemsPage />} />
+            <Route path="/design-systems/:id" element={<DesignSystemPage />} />
+            <Route path="/products" element={<ProductsPage />} />
+            <Route path="/products/:id" element={<ProductPage />} />
+            <Route path="/tech-profiles" element={<TechProfilesPage />} />
+            <Route path="/tech-profiles/:id" element={<TechProfilePage />} />
+            <Route path="/company" element={<CompanyPage />} />
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </main>

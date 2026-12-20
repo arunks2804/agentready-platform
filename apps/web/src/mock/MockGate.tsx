@@ -9,6 +9,7 @@ const USERS = [
   { name: "tom", role: "tech-lead" },
   { name: "olga", role: "service-owner" },
   { name: "sara", role: "sre" },
+  { name: "dana", role: "design-lead" },
   { name: "ada", role: "platform-admin" },
   { name: "val", role: "viewer" },
 ];

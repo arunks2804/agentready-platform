@@ -668,6 +668,7 @@ export function settings(): Settings {
       { name: "tom", email: "tom@nova.test", roles: ["tech-lead"] },
       { name: "olga", email: "olga@nova.test", roles: ["service-owner"] },
       { name: "sara", email: "sara@nova.test", roles: ["sre"] },
+      { name: "dana", email: "dana@nova.test", roles: ["design-lead"] },
       { name: "ada", email: "ada@nova.test", roles: ["platform-admin"] },
       { name: "val", email: "val@nova.test", roles: ["viewer"] },
     ],

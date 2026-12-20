@@ -1,7 +1,8 @@
 """Automatic checks on a functional prototype, run before a person sees it.
 
-The UX Designer agent writes SQL and a kit app (skills/prototype-kit.md). This lint catches what a
-script can: SQL that doesn't run, code that tries to reach the network or escape the kit, and
+The UX Designer agent writes SQL and an app on one of two foundations: the kit (skills/prototype-kit.md)
+or shadcn/ui (skills/prototype-shadcn.md). This lint catches what a script can: SQL that doesn't run,
+code that tries to reach the network or escape the foundation, and
 design-principles rules that are visible in source (one primary action, empty states, labels).
 A `high` issue sends the prototype back to the agent with the reasons; the rest are shown to reviewers.
 """
@@ -30,7 +31,28 @@ _BANNED: list[tuple[str, str]] = [
     (r"<link\b|@import\b|https?://", "loads something from outside (fonts, styles, images)"),
 ]
 _HEX = re.compile(r"#[0-9a-fA-F]{3}(?:[0-9a-fA-F]{3})?(?:[0-9a-fA-F]{2})?\b")
-_SCREEN = re.compile(r"kit\.screen\(\s*[\"'`]([a-z][\w-]*)[\"'`]")
+_SCREEN = re.compile(r"\b(?:kit|ui)\.screen\(\s*[\"'`]([a-z][\w-]*)[\"'`]")
+# Tailwind palette colours bypass the brand theme (bg-blue-500, text-red-600 …).
+_TW_PALETTE = re.compile(
+    r"\b(?:bg|text|border|ring|fill|stroke|from|to|via)-(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|"
+    r"emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose)-\d{2,3}\b"
+)
+
+
+class _Foundation:
+    """What the kit and shadcn/ui call the same things, so the design rules can be checked on either."""
+
+    def __init__(self, name: str) -> None:
+        self.name = name
+        shad = name == "shadcn"
+        self.ns = "ui" if shad else "kit"
+        self.primary = r"<\$\{Button\}(?![^>]*\bvariant=)|variant=[\"']default[\"']" if shad else r"btn primary\b"
+        self.empty = r"\$\{Empty\}" if shad else r"kit\.empty\("
+        self.toast = r"\btoast\(" if shad else r"kit\.toast\("
+        self.invalid = r"\berror=\$\{" if shad else r"kit\.invalid\("
+        self.forms = r"onSubmit=" if shad else r"data-submit"
+        self.acts = r"onClick=" if shad else r"data-act"
+        self.tokens = "theme colours (bg-primary, text-link, border-border)" if shad else "kit classes or var(--sw-*)"
 
 
 @dataclass
@@ -119,6 +141,7 @@ def _screen_blocks(js: str) -> dict[str, str]:
 def lint_prototype(p: dict) -> LintResult:
     """Lint a Prototype dict (see schemas.Prototype). Never raises on bad content: it reports it."""
     r = LintResult()
+    f = _Foundation("shadcn" if p.get("foundation") == "shadcn" else "kit")
     js = _strip_comments(str(p.get("app_js", "")))
     _check_sql(str(p.get("schema_sql", "")), str(p.get("seed_sql", "")), r)
 
@@ -128,15 +151,20 @@ def lint_prototype(p: dict) -> LintResult:
         r.add("Sandbox", f"The app {why}.", "high")
     if not banned:
         r.passed.append("Runs offline in the sandbox")
-    if "kit.app(" not in js:
-        r.add("Kit", "The app never calls kit.app(...), so there's no navigation.", "high")
+    if f"{f.ns}.app(" not in js:
+        r.add("Kit", f"The app never calls {f.ns}.app(...), so there's no navigation.", "high")
 
     hexes = sorted(set(_HEX.findall(js)))
     if hexes:
         r.add(
             "Kit tokens only",
-            f"Hard-coded colours {', '.join(hexes[:4])}: "
-            "use kit classes or var(--sw-*) so the design stays consistent.",
+            f"Hard-coded colours {', '.join(hexes[:4])}: use {f.tokens} so the brand stays consistent.",
+            "medium",
+        )
+    elif palette := sorted(set(_TW_PALETTE.findall(js))):
+        r.add(
+            "Kit tokens only",
+            f"Fixed Tailwind colours {', '.join(palette[:4])}: use {f.tokens} so the brand stays consistent.",
             "medium",
         )
     elif re.search(r"style=\"[^\"]*(color|background)\s*:(?!\s*var\()", js):
@@ -151,10 +179,10 @@ def lint_prototype(p: dict) -> LintResult:
     if missing:
         r.add("Pareto", f"Screens listed but not built: {', '.join(missing)}.", "high")
     if not blocks:
-        r.add("Pareto", "The app defines no screens with kit.screen(...).", "high")
+        r.add("Pareto", f"The app defines no screens with {f.ns}.screen(...).", "high")
 
     # One primary action per screen (conditional branches can hold more than one in source).
-    crowded = {sid: n for sid, b in blocks.items() if (n := len(re.findall(r"btn primary\b", b))) > 2}
+    crowded = {sid: n for sid, b in blocks.items() if (n := len(re.findall(f.primary, b))) > 2}
     if crowded:
         r.add(
             "One primary action",
@@ -167,26 +195,23 @@ def lint_prototype(p: dict) -> LintResult:
 
     # Every list needs an empty state.
     lists = [sid for sid, b in blocks.items() if "db.all(" in b or re.search(r"\.map\(", b)]
-    if lists and "kit.empty(" not in js:
-        r.add("Every state designed", f"Lists on {', '.join(lists)} have no empty state (kit.empty).", "high")
+    if lists and not re.search(f.empty, js):
+        r.add("Every state designed", f"Lists on {', '.join(lists)} have no empty state.", "high")
     elif lists:
         r.passed.append("Empty states")
-    if "kit.invalid(" not in js and "data-submit" in js:
-        r.add(
-            "Every state designed",
-            "Forms never show an inline error (kit.invalid): say how to fix bad input.",
-            "medium",
-        )
-    if "kit.toast(" not in js and "data-act" in js:
-        r.add("Every state designed", "Actions never confirm what happened (kit.toast).", "low")
+    if re.search(f.forms, js) and not re.search(f.invalid, js):
+        r.add("Every state designed", "Forms never show an inline error: say how to fix bad input.", "medium")
+    if re.search(f.acts, js) and not re.search(f.toast, js):
+        r.add("Every state designed", "Actions never confirm what happened (a toast).", "low")
 
     # Labels: every visible input needs a label or an aria-label.
     unlabeled = 0
-    for m in re.finditer(r"<(input|select|textarea)\b([^>]*)>", js):
+    for m in re.finditer(r"<(input|select|textarea|\$\{(?:Input|Textarea|Select)\})([^>]*)>", js):
         attrs = m.group(2)
         if re.search(r"type=[\"']hidden", attrs) or re.search(r"\b(id|aria-label|aria-labelledby)=", attrs):
             continue
-        if "<label" in js[max(0, m.start() - 120) : m.start()]:
+        before = js[max(0, m.start() - 160) : m.start()]
+        if "<label" in before or "${Field}" in before:
             continue
         unlabeled += 1
     if unlabeled:

@@ -19,6 +19,7 @@ import type {
 import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
 import { STAGES } from "../stages";
 import * as C from "./content";
+import { createStandardsApi } from "./standardsApi";
 
 type Sim = { key: string; step: "check" | "run"; until: number; reason?: string };
 type Block = { id: string; evidence: string; question: string };
@@ -33,7 +34,7 @@ interface MockRun {
 }
 
 const ROLE_USER: Record<string, string> = { pm: "priya", "tech-lead": "tom", "service-owner": "olga", sre: "sara", "platform-admin": "ada" };
-const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], ada: ["pm", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
+const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
 const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
 const COST = [0.0121, 0.0043, 0.031, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
 const RUN_MS = [6500, 4500, 5500, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
@@ -502,6 +503,7 @@ export function createMockApi(currentUser: () => string): Api {
     listAgents: () => ok(C.agentsInfo()),
     insights: () => ok(C.insights()),
     getSettings: () => ok({ ...C.settings(), defaults }),
+    ...createStandardsApi(() => USER_ROLES[currentUser()] ?? [], currentUser),
     updateSettings: async (patch) => {
       if (!USER_ROLES[currentUser()]?.includes("platform-admin")) throw fail(403, "Forbidden: changing settings needs the platform-admin role.");
       Object.assign(defaults, patch);

@@ -1,3 +1,4 @@
+import type { BrandTokens } from "./standards";
 // Output shapes for stages 2 to 13, and the platform-wide pages (services, agents, insights, settings).
 // The UI is designed first; agents/*.md schemas and contracts/openapi follow these shapes.
 
@@ -39,6 +40,8 @@ export interface ArchNode {
 }
 /** A working prototype built from the prototype kit, with its own SQLite database. */
 export interface Prototype {
+  foundation?: "kit" | "shadcn"; // which component library renders it; "kit" is the built-in stand-in
+  theme?: BrandTokens; // the design system's brand; omitted means the platform's default look
   title: string; // the product's name in the prototype's navigation
   brand: string; // one or two letters for the logo mark
   accent?: string; // one of the kit swatches

@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from typing import Literal
+
+from pydantic import BaseModel, Field, model_validator
 
 
 class Question(BaseModel):
@@ -91,3 +93,121 @@ class Prototype(BaseModel):
     screens: list[ProtoScreen] = Field(min_length=1, max_length=8)
     try_this: list[str] = Field(min_length=3, max_length=6)
     principles: list[Principle] = Field(min_length=3, max_length=8)
+    foundation: Literal["kit", "shadcn"] = "kit"
+    theme: BrandTokens | None = Field(default=None, description="The pinned design system's brand, copied as given")
+
+
+# ---------- Options decisions (skills/decision-options.md) ----------
+Fit = Literal["good", "medium", "poor"]
+
+
+class OptionFit(BaseModel):
+    """How one option does against one company goal or PRD requirement, with the reason."""
+
+    against: str = Field(min_length=1, max_length=80)
+    fit: Fit
+    why: str = Field(min_length=5, max_length=240)
+
+
+class DecisionOption(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,40}$")
+    title: str = Field(min_length=1, max_length=80)
+    summary: str = Field(min_length=5, max_length=200)
+    fits: list[OptionFit] = Field(min_length=2, max_length=10)
+    problems: list[str] = Field(min_length=1, max_length=5)
+    lock_in: Literal["low", "medium", "high"]
+    effort: Literal["low", "medium", "high"]
+    cost: str = Field(min_length=1, max_length=80, description="Always labelled as an estimate")
+    team_fit: Literal["strong", "good", "new", "weak"]
+    better_if: str = Field(default="", max_length=200)
+
+
+class OtherOption(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,40}$")
+    title: str = Field(min_length=1, max_length=80)
+    reason: str = Field(min_length=5, max_length=200, description="Why it wasn't shortlisted")
+
+
+class Decision(BaseModel):
+    """Every candidate evaluated: the top 3 in full, the rest with a one-line reason. Any of them can be chosen."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,40}$")
+    question: str = Field(min_length=5, max_length=200)
+    options: list[DecisionOption] = Field(min_length=2, max_length=3)
+    others: list[OtherOption] = Field(default_factory=list, max_length=20)
+    recommended: str
+    why: str = Field(min_length=10, max_length=500)
+    assumptions: list[str] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode="after")
+    def _consistent(self) -> Decision:
+        ids = [o.id for o in self.options] + [o.id for o in self.others]
+        if len(ids) != len(set(ids)):
+            raise ValueError("option ids must be unique across options and others")
+        if self.recommended not in {o.id for o in self.options}:
+            raise ValueError("recommended must be one of the fully described options")
+        return self
+
+
+# ---------- Design systems ----------
+HEX = r"^#[0-9a-fA-F]{6}$"
+
+
+class BrandTokens(BaseModel):
+    primary: str = Field(pattern=HEX)
+    neutral: Literal["slate", "zinc", "stone"] = "slate"
+    font_heading: Literal["system", "humanist", "geometric", "serif", "rounded", "mono"] = "system"
+    font_body: Literal["system", "humanist", "geometric", "serif", "rounded", "mono"] = "system"
+    radius: Literal["square", "soft", "round"] = "soft"
+    density: Literal["compact", "comfortable", "spacious"] = "comfortable"
+    logo_text: str = Field(min_length=1, max_length=3)
+
+
+class WordChoice(BaseModel):
+    say: str = Field(min_length=1, max_length=40)
+    avoid: str = Field(min_length=1, max_length=40)
+    why: str = Field(default="", max_length=160)
+
+
+class LibraryChoice(BaseModel):
+    kind: Literal["primary", "tables", "charts", "editor", "diagrams"]
+    library: str = Field(min_length=1, max_length=60, description="A catalog id, 'company', 'none' or 'other:<name>'")
+    reason: str = Field(min_length=5, max_length=240)
+
+
+class DesignSystemProposal(BaseModel):
+    """What the Design System agent proposes. Everything in it is 'proposed' until a design lead saves it."""
+
+    brand: BrandTokens
+    tone: list[str] = Field(min_length=2, max_length=5)
+    words: list[WordChoice] = Field(default_factory=list, max_length=12)
+    libraries: list[LibraryChoice] = Field(min_length=1, max_length=5)
+    rules: list[str] = Field(default_factory=list, max_length=10, description="Company rules, beyond the platform's")
+    decisions: list[Decision] = Field(default_factory=list, max_length=4)
+    notes: list[str] = Field(default_factory=list, max_length=6)
+
+    @model_validator(mode="after")
+    def _one_per_kind(self) -> DesignSystemProposal:
+        kinds = [c.kind for c in self.libraries]
+        if len(kinds) != len(set(kinds)):
+            raise ValueError("one library choice per kind")
+        if "primary" not in kinds:
+            raise ValueError("a primary foundation is required (it may be 'agent' only in a decision)")
+        return self
+
+
+# ---------- Tech profiles ----------
+class TechChoiceOut(BaseModel):
+    area: str = Field(min_length=1, max_length=40)
+    choice: str = Field(min_length=1, max_length=120)
+    reason: str = Field(min_length=5, max_length=240)
+    source: Literal["repos", "company", "proposed"]
+
+
+class TechProfileProposal(BaseModel):
+    choices: list[TechChoiceOut] = Field(min_length=1, max_length=14)
+    decisions: list[Decision] = Field(default_factory=list, max_length=6)
+    unknowns: list[str] = Field(default_factory=list, max_length=8, description="What the tech lead must answer")
+
+
+Prototype.model_rebuild()

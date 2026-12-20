@@ -1,6 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
+import type { CompanyContext, DesignSystem, DesignSystemDraft, LibraryEntry, NewDesignSystem, Pin, Product, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -78,6 +79,28 @@ export function createApi(getToken: TokenSource, base = "/api") {
     insights: () => call<Insights>("GET", "/v1/insights"),
     getSettings: () => call<Settings>("GET", "/v1/settings"),
     updateSettings: (body: Partial<Settings["defaults"]>) => call<Settings>("PATCH", "/v1/settings", body),
+    // Company standards: goals, design systems, tech profiles, products (contract to follow, from api/standards.ts).
+    getCompany: () => call<CompanyContext>("GET", "/v1/company"),
+    updateCompany: (body: Partial<CompanyContext>) => call<CompanyContext>("PATCH", "/v1/company", body),
+    libraryCatalog: () => call<LibraryEntry[]>("GET", "/v1/libraries"),
+    listDesignSystems: () => call<DesignSystem[]>("GET", "/v1/design-systems"),
+    getDesignSystem: (id: string) => call<DesignSystem>("GET", `/v1/design-systems/${encodeURIComponent(id)}`),
+    createDesignSystem: (body: NewDesignSystem) => call<DesignSystem>("POST", "/v1/design-systems", body),
+    saveDesignSystemDraft: (id: string, body: DesignSystemDraft) => call<DesignSystem>("PATCH", `/v1/design-systems/${encodeURIComponent(id)}/draft`, body),
+    discardDesignSystemDraft: (id: string) => call<DesignSystem>("DELETE", `/v1/design-systems/${encodeURIComponent(id)}/draft`),
+    publishDesignSystem: (id: string, changelog: string[]) => call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/publish`, { changelog }),
+    decideDesignSystem: (id: string, decision: string, option: string) =>
+      call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/decisions/${encodeURIComponent(decision)}`, { option }),
+    listTechProfiles: () => call<TechProfile[]>("GET", "/v1/tech-profiles"),
+    getTechProfile: (id: string) => call<TechProfile>("GET", `/v1/tech-profiles/${encodeURIComponent(id)}`),
+    saveTechProfileDraft: (id: string, choices: TechChoice[]) => call<TechProfile>("PATCH", `/v1/tech-profiles/${encodeURIComponent(id)}/draft`, { choices }),
+    publishTechProfile: (id: string, changelog: string[]) => call<TechProfile>("POST", `/v1/tech-profiles/${encodeURIComponent(id)}/publish`, { changelog }),
+    listProducts: () => call<Product[]>("GET", "/v1/products"),
+    getProduct: (id: string) => call<Product>("GET", `/v1/products/${encodeURIComponent(id)}`),
+    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null }) =>
+      call<Product>("PATCH", `/v1/products/${encodeURIComponent(id)}`, body),
+    decideProduct: (id: string, decision: string, option: string) =>
+      call<Product>("POST", `/v1/products/${encodeURIComponent(id)}/decisions/${encodeURIComponent(decision)}`, { option }),
   };
 }
 

@@ -1,0 +1,183 @@
+// Company-wide standards: company goals, products, design systems and technology profiles.
+// Contract to follow in contracts/openapi/platform-api.yaml; the demo platform (src/mock) implements it today.
+
+/** How far an item has got: an agent suggested it, a person approved it as guidance, or code exists in a repo. */
+export type ItemStatus = "proposed" | "guidance" | "implemented";
+
+// ---------- Company goals and context (shared by every standard and agent) ----------
+export interface Goal {
+  id: string;
+  title: string; // "Stay cloud-agnostic"
+  why: string;
+}
+export interface CompanyContext {
+  name: string;
+  goals: Goal[]; // ranked: index 0 matters most
+  constraints: string[]; // "EU data residency", "PCI DSS"
+  team: string[]; // "Python and React", "No dedicated platform team"
+  scale: string; // "40k merchants, 2M payments a day"
+  updated_by?: string;
+  updated_at?: string;
+}
+
+// ---------- Options: the one format every decision uses ----------
+export type Fit = "good" | "medium" | "poor";
+export interface OptionFit {
+  goal: string; // goal id, or a requirement id like "R3"
+  label: string; // what it is, in words
+  fit: Fit;
+  reason: string;
+}
+export interface DecisionOption {
+  id: string;
+  title: string;
+  summary: string;
+  fits: OptionFit[]; // against company goals and product requirements
+  problems: string[];
+  lock_in: string;
+  effort: string;
+  cost: string; // always an estimate, labelled as one
+  team_fit: string;
+  changes_if?: string; // what would make this the better choice
+}
+export interface DecisionRecord {
+  id: string;
+  question: string; // "Where should the Loyalty service run?"
+  options: DecisionOption[];
+  others: { id: string; title: string; reason: string }[]; // every other candidate the agent checked, and why it wasn't shortlisted
+  recommended: string; // option id
+  why: string;
+  status: "proposed" | "decided";
+  chosen?: string;
+  decided_by?: string;
+  model?: string; // the configured model that proposed it
+  assumptions: string[];
+}
+
+// ---------- Component-library catalog ----------
+export type LibraryKind = "primary" | "tables" | "charts" | "editor" | "diagrams" | "headless";
+export type Support = "live" | "guidance";
+export interface LibraryEntry {
+  id: string;
+  name: string;
+  kind: LibraryKind;
+  url: string;
+  summary: string;
+  frameworks: string[]; // "React", "Vue", "Any"
+  styling: string; // "Tailwind", "CSS-in-JS", "CSS"
+  license: string; // "MIT"; paid tiers named in notes
+  notes: string[]; // headless, paid tiers, compatibility
+  support: Support; // live: prototypes render with the real library
+}
+
+// ---------- Design systems ----------
+export interface BrandTokens {
+  primary: string; // hex; accessible shades are derived from it
+  accent?: string;
+  neutral: "slate" | "stone" | "zinc";
+  font_heading: string;
+  font_body: string;
+  radius: "square" | "soft" | "round";
+  density: "compact" | "comfortable" | "spacious";
+  logo_text: string; // initials until a logo is uploaded
+  logo_data?: string; // data: URL
+}
+export interface Voice {
+  tone: string[]; // "clear", "warm"
+  use: { say: string; avoid: string; why?: string }[];
+}
+export interface DSRule {
+  id: string;
+  text: string;
+  source: "platform" | "company";
+  status: ItemStatus;
+}
+export interface DSLibraryChoice {
+  kind: LibraryKind;
+  library: string; // catalog id, "agent", "company", "none", or "other:<name>"
+  status: ItemStatus;
+  reason: string;
+}
+export interface DSComponent {
+  id: string;
+  name: string;
+  from: string; // library id or "custom"
+  status: ItemStatus;
+  note?: string;
+}
+export interface DesignSystemVersion {
+  version: number;
+  state: "draft" | "published";
+  published_at?: string;
+  published_by?: string;
+  changelog: string[];
+  brand: BrandTokens;
+  voice: Voice;
+  libraries: DSLibraryChoice[];
+  components: DSComponent[];
+  rules: DSRule[];
+}
+export interface DesignSystem {
+  id: string;
+  name: string;
+  description: string;
+  owner: string;
+  source: "agent" | "imported" | "manual";
+  current: number; // latest published version
+  versions: DesignSystemVersion[]; // includes a draft if one exists
+  decisions: DecisionRecord[];
+  used_by: { product: string; name: string; version: number }[];
+}
+
+// ---------- Technology profiles ----------
+export interface TechChoice {
+  area: string; // "Cloud", "Runtime", "Data", "CI/CD", "Observability", "Security"
+  choice: string;
+  status: ItemStatus;
+  reason: string;
+}
+export interface TechProfileVersion {
+  version: number;
+  state: "draft" | "published";
+  published_at?: string;
+  changelog: string[];
+  choices: TechChoice[];
+}
+export interface TechProfile {
+  id: string;
+  name: string;
+  description: string;
+  owner: string;
+  current: number;
+  versions: TechProfileVersion[];
+  decisions: DecisionRecord[];
+  used_by: { product: string; name: string; version: number }[];
+}
+
+// ---------- Products ----------
+export interface Pin {
+  id: string;
+  version: number;
+}
+export interface Product {
+  id: string;
+  name: string;
+  description: string;
+  kind: "existing" | "new";
+  repos: string[];
+  design_system: Pin | null; // optional: agents use repo conventions or propose
+  tech_profile: Pin | null; // optional: agents read repos or propose options
+  stack: { source: "profile" | "repos" | "company" | "decision" | "none"; items: string[]; note: string };
+  decisions: DecisionRecord[];
+  runs: number;
+}
+
+/** What a person can change on a design system draft. */
+export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components">>;
+export interface NewDesignSystem {
+  name: string;
+  description: string;
+  start: "agent" | "import" | "manual";
+  guidelines?: string; // pasted brand guidelines or a website address, for "import"
+  preferences?: { library?: string; feel?: string }; // for "agent"
+}
