@@ -4,6 +4,9 @@ import type { Api } from "../api/client";
 import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Product, TechProfile } from "../api/standards";
 import { allAreas, DOMAIN_PACKS } from "./domains";
 import * as S from "./standards";
+import { askComponent as askLocal } from "../pages/componentAsk";
+import { localBrief } from "./brief";
+import { BY_ID } from "../prototype/componentCatalog";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const latency = () => sleep(120 + Math.random() * 180);
@@ -14,8 +17,8 @@ const HEX = /#[0-9a-f]{6}\b/i;
 
 type StandardsApi = Pick<
   Api,
-  | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "saveDesignSystemDraft"
-  | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
+  | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "designBrief" | "saveDesignSystemDraft"
+  | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "askComponent" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
   | "publishTechProfile" | "listProducts" | "getProduct" | "setProductStandards" | "decideProduct"
 >;
 
@@ -75,13 +78,21 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
     domainPacks: async () => (await latency(), clone(DOMAIN_PACKS)),
     listDesignSystems: async () => (await latency(), systems.map(out)),
     getDesignSystem: async (id) => (await latency(), out(ds(id))),
+    designBrief: async (turn) => {
+      must("creating a design system", "design-lead");
+      if (!turn.name.trim()) throw fail(400, "Bad request: give the design system a name.");
+      await sleep(1400); // the agent reads the company and thinks
+      return localBrief(turn, company, DOMAIN_PACKS, catalog);
+    },
     createDesignSystem: async (body) => {
       must("creating a design system", "design-lead");
       if (!body.name.trim()) throw fail(400, "Bad request: give the design system a name.");
       const id = body.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "design-system";
       if (systems.some((d) => d.id === id)) throw fail(409, "Conflict: a design system with that name already exists.");
       const base = S.designSystems()[0].versions[0];
-      const primary = (body.start === "import" && body.guidelines?.match(HEX)?.[0]) || (body.start === "agent" ? "#2563eb" : "#4f46e5");
+      const fromBrief = body.brief?.choices.brand?.custom?.match(HEX)?.[0] ?? { teal: "#0f766e", green: "#1f7a5c", blue: "#2563eb" }[(body.brief?.choices.brand?.label ?? "").split(" ").pop()?.toLowerCase() ?? ""];
+      const primary = (body.start === "import" && body.guidelines?.match(HEX)?.[0]) || fromBrief || (body.start === "agent" ? "#2563eb" : "#4f46e5");
+      const briefPack = DOMAIN_PACKS.find((p) => p.name === body.brief?.choices.domain?.label)?.id;
       if (body.start === "agent") await sleep(2600); // the Design System agent reads the company goals and proposes options
       else await latency();
       const draft: DesignSystemVersion = {
@@ -90,15 +101,15 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
         state: "draft",
         published_at: undefined,
         published_by: undefined,
-        changelog: [body.start === "agent" ? "Proposed by the Design System agent from Nova's goals." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
+        changelog: [body.brief ? "Created by the Design System agent from the brief you agreed with it." : body.start === "agent" ? "Proposed by the Design System agent from Nova's goals." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
         brand: { ...base.brand, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
         libraries: base.libraries.map((l) => ({ ...l, status: l.library === "none" ? "guidance" : "proposed", reason: body.start === "manual" ? "Platform default; change it if you prefer another." : l.reason })),
         components: base.components.map((c) => ({ ...c, status: "proposed" })),
         rules: base.rules.filter((r) => r.source === "platform"),
-        domains: pickDomains(body.domains, body.start),
+        domains: body.brief?.choices.domain ? pickDomains(briefPack ? [briefPack] : ["none"], body.start).map((d) => ({ ...d, status: "proposed" as const, reason: body.brief?.choices.domain?.why ?? d.reason })) : pickDomains(body.domains, body.start),
       };
       const decisions = body.start === "agent" ? [{ ...clone(S.designSystems()[0].decisions[1]), id: "d-lib", status: "proposed" as const, chosen: undefined, decided_by: undefined, question: `Which primary component library should ${body.name.trim()} use?` }] : [];
-      const d: DesignSystem = { id, name: body.name.trim(), description: body.description.trim(), owner: user(), source: body.start === "agent" ? "agent" : body.start === "import" ? "imported" : "manual", current: 0, versions: [draft], decisions, used_by: [] };
+      const d: DesignSystem = { id, name: body.name.trim(), description: body.description.trim(), owner: user(), source: body.start === "agent" ? "agent" : body.start === "import" ? "imported" : "manual", current: 0, versions: [draft], decisions, used_by: [], brief: body.brief ? clone(body.brief) : undefined };
       systems.unshift(d);
       return out(d);
     },
@@ -141,6 +152,17 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
         draft.libraries = [...draft.libraries.filter((l) => l.kind !== kind), { kind, library: lib.id, status: "guidance", reason: rec!.recommended === option ? rec!.why : `Chosen by ${user()} over the recommendation.` }];
       }
       return out(d);
+    },
+    // Demo: matches the words of the options instead of calling the Design System agent.
+    askComponent: async (id, component, question, settings) => {
+      must("editing a design system", "design-lead");
+      ds(id);
+      const def = BY_ID[component] ?? (() => { throw fail(404, "Not found: that component doesn't exist."); })();
+      await latency();
+      const r = askLocal(component, question, { [component]: settings });
+      const reply = r.outOfScope
+        ?? (r.unknown ? `In the demo I understand requests in the words of the options, like "${def.example}". With the backend connected, the agent understands any wording.` : r.changes.length ? "Here's the change." : `The ${def.title.toLowerCase()} already looks like that.`);
+      return { settings: r.styles[component] ?? settings, reply };
     },
     listTechProfiles: async () => (await latency(), clone(profiles)),
     getTechProfile: async (id) => (await latency(), clone(tp(id))),

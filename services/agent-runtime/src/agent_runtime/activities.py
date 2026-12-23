@@ -14,6 +14,7 @@ from .readiness import Context, preflight
 from .runner import AgentOutputError, run_text_agent
 from .specs import SpecError, load_spec
 from .stages import HANDLERS, Deps, StageInput
+from .tasks import TASKS, TaskError
 from .web import WebClient, WebError
 
 TASK_QUEUE = "agents"
@@ -52,7 +53,15 @@ class AskInput:
     story_id: str = ""
 
 
+@dataclass
+class TaskInput:
+    task: str
+    input: dict = field(default_factory=dict)
+
+
 def _app_error(e: Exception) -> ApplicationError:
+    if isinstance(e, TaskError):
+        return ApplicationError(str(e), type="InvalidInput", non_retryable=True)
     if isinstance(e, SpecError):
         return ApplicationError(str(e), type="SpecError", non_retryable=True)
     if isinstance(e, GatewayError):
@@ -139,3 +148,14 @@ class Activities:
         except (SpecError, GatewayError) as e:
             raise _app_error(e) from None
         return {"answer": res.output["text"], "model": res.model, "cost_usd": res.cost_usd}
+
+    @activity.defn(name="agent_task")
+    async def agent_task(self, inp: TaskInput) -> dict:
+        handler = TASKS.get(inp.task)
+        if handler is None:
+            raise ApplicationError(f"unknown task {inp.task}", type="InvalidInput", non_retryable=True)
+        try:
+            res = await handler(_decode(inp.input) or {}, self.gateway)
+        except (TaskError, SpecError, GatewayError, AgentOutputError) as e:
+            raise _app_error(e) from None
+        return {"output": res.output, "model": res.model, "cost_usd": res.cost_usd}

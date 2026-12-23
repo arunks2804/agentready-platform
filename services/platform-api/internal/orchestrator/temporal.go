@@ -10,11 +10,14 @@ import (
 )
 
 const (
-	TaskQueue   = "pipeline"
-	Workflow    = "RunWorkflow"
-	AskWorkflow = "AskWorkflow"
-	SignalEvent = "event"
-	askTimeout  = 3 * time.Minute
+	TaskQueue    = "pipeline"
+	Workflow     = "RunWorkflow"
+	AskWorkflow  = "AskWorkflow"
+	TaskWorkflow = "AgentTaskWorkflow"
+	SignalEvent  = "event"
+	askTimeout   = 3 * time.Minute
+	// TaskTimeout bounds one agent task: a long model call, retried once on invalid output.
+	TaskTimeout = 12 * time.Minute
 )
 
 type RunInput struct {
@@ -58,10 +61,23 @@ type AskResult struct {
 	CostUSD float64 `json:"cost_usd"`
 }
 
+// TaskInput is one agent task outside a run, such as proposing a design system. See contracts/temporal.md.
+type TaskInput struct {
+	Task  string          `json:"task"`
+	Input json.RawMessage `json:"input"`
+}
+
+type TaskResult struct {
+	Output  json.RawMessage `json:"output"`
+	Model   string          `json:"model"`
+	CostUSD float64         `json:"cost_usd"`
+}
+
 type Orchestrator interface {
 	StartRun(ctx context.Context, in RunInput) error
 	Signal(ctx context.Context, runID string, ev Event) error
 	Ask(ctx context.Context, in AskInput) (AskResult, error)
+	Task(ctx context.Context, in TaskInput) (TaskResult, error)
 }
 
 type Temporal struct{ Client client.Client }
@@ -85,6 +101,18 @@ func (t *Temporal) Ask(ctx context.Context, in AskInput) (AskResult, error) {
 		return AskResult{}, err
 	}
 	var res AskResult
+	err = run.Get(ctx, &res)
+	return res, err
+}
+
+func (t *Temporal) Task(ctx context.Context, in TaskInput) (TaskResult, error) {
+	ctx, cancel := context.WithTimeout(ctx, TaskTimeout)
+	defer cancel()
+	run, err := t.Client.ExecuteWorkflow(ctx, client.StartWorkflowOptions{TaskQueue: TaskQueue, WorkflowExecutionTimeout: TaskTimeout}, TaskWorkflow, in)
+	if err != nil {
+		return TaskResult{}, err
+	}
+	var res TaskResult
 	err = run.Get(ctx, &res)
 	return res, err
 }

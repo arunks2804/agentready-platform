@@ -46,6 +46,16 @@ Input:
 
 Answers a question about a stage's output without changing it. Input `{ run_id, story_id, stage, agent, question, output, history }`; result `{ answer, model, cost_usd }`. platform-api waits for it (up to 3 minutes).
 
+### `AgentTaskWorkflow` (queue `pipeline`, workflow ID `task-<uuid>`)
+
+Runs one agent task outside a run and returns its result. Input `{ task, input }`; result `{ output, model, cost_usd }`. platform-api waits for it (up to 12 minutes). Tasks:
+
+| Task | Input | Output |
+|---|---|---|
+| `design_system.propose` | `{ name, description, start: agent \| import, guidelines, preferences, chosen_domains, company, products, catalog, domains, brief? }` | `DesignSystemProposal` |
+| `design_system.ask_component` | `{ design_system, component, settings, question }` | `ComponentEdit` |
+| `design_system.brief` | `{ name, description, answers, choices, chat, company, products, catalog, domains }` | `DesignBrief` |
+
 ## Agent activities (queue `agents`, Python)
 
 | Name | Input | Output |
@@ -53,6 +63,7 @@ Answers a question about a stage's output without changing it. Input `{ run_id, 
 | `preflight` | `{ run_id, story_id, stage, agent, inputs, resolutions }` | `{ ready, items: [{ id, kind, title, status, blocking, owner_role, evidence, question, resolutions, answer }], summary, owner_role, cost_usd }` |
 | `run_stage` | `{ run_id, story_id, stage, agent, inputs, previous, requests, resolutions }` | `{ agent, output, summary, model, version, provider, spec_hash, cost_usd, latency_ms, attempts }` |
 | `ask_stage` | `{ run_id, story_id, stage, agent, question, output, history }` | `{ answer, model, cost_usd }` |
+| `agent_task` | `{ task, input }` | `{ output, model, cost_usd }` |
 
 `inputs` is `{ title, start_from, brief, prd, stages: { "<n>": <approved output of stage n> } }`. `requests` are the change requests and answers since the last version; `resolutions` are the `resolve` events for the current readiness check.
 

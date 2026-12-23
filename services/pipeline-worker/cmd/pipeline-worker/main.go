@@ -44,6 +44,7 @@ func run(logger *slog.Logger) error {
 	w := worker.New(c, workflows.TaskQueue, worker.Options{})
 	w.RegisterWorkflow(workflows.RunWorkflow)
 	w.RegisterWorkflow(workflows.AskWorkflow)
+	w.RegisterWorkflow(workflows.AgentTaskWorkflow)
 	w.RegisterActivity(&activities.Activities{Store: &store.Store{DB: pool}})
 	logger.Info("pipeline-worker started", "task_queue", workflows.TaskQueue)
 	return w.Run(worker.InterruptCh())

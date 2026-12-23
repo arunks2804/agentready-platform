@@ -1,0 +1,926 @@
+[
+  {
+    "id": "button",
+    "title": "Button",
+    "group": "Actions",
+    "about": "Main and secondary actions.",
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "square",
+          "rounded",
+          "pill"
+        ],
+        "default": "rounded"
+      },
+      "size": {
+        "label": "Size",
+        "values": [
+          "compact",
+          "default",
+          "large"
+        ],
+        "default": "default"
+      },
+      "weight": {
+        "label": "Text",
+        "values": [
+          "medium",
+          "bold"
+        ],
+        "default": "medium"
+      },
+      "case": {
+        "label": "Letters",
+        "values": [
+          "normal",
+          "upper"
+        ],
+        "default": "normal"
+      },
+      "colour": {
+        "label": "Main button colour",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "menu",
+    "title": "Menu",
+    "group": "Actions",
+    "about": "Dropdown menus and the list a select opens.",
+    "options": {
+      "density": {
+        "label": "Items",
+        "values": [
+          "compact",
+          "normal",
+          "spacious"
+        ],
+        "default": "normal"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "shadow": {
+        "label": "Shadow",
+        "values": [
+          "none",
+          "soft",
+          "strong"
+        ],
+        "default": "soft"
+      }
+    }
+  },
+  {
+    "id": "link",
+    "title": "Link",
+    "group": "Actions",
+    "about": "Text that goes somewhere.",
+    "options": {
+      "colour": {
+        "label": "Colour",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      },
+      "underline": {
+        "label": "Underline",
+        "values": [
+          "hover",
+          "always",
+          "never"
+        ],
+        "default": "hover"
+      }
+    }
+  },
+  {
+    "id": "input",
+    "title": "Text field",
+    "group": "Forms",
+    "about": "Text, number and money fields. Selects and date pickers look the same.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "outlined",
+          "filled",
+          "underlined"
+        ],
+        "default": "outlined"
+      },
+      "size": {
+        "label": "Height",
+        "values": [
+          "compact",
+          "default",
+          "large"
+        ],
+        "default": "default"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "label": {
+        "label": "Label",
+        "values": [
+          "above",
+          "beside"
+        ],
+        "default": "above"
+      },
+      "required": {
+        "label": "Mark",
+        "values": [
+          "required",
+          "optional"
+        ],
+        "default": "required"
+      },
+      "focus": {
+        "label": "Focus",
+        "values": [
+          "glow",
+          "border"
+        ],
+        "default": "glow"
+      }
+    }
+  },
+  {
+    "id": "select",
+    "title": "Select",
+    "group": "Forms",
+    "about": "Pick one of many. Follows the text field and menu settings.",
+    "follows": [
+      "input",
+      "menu"
+    ],
+    "options": {
+      "width": {
+        "label": "Width",
+        "values": [
+          "full",
+          "fit"
+        ],
+        "default": "full"
+      }
+    }
+  },
+  {
+    "id": "checkbox",
+    "title": "Checkbox",
+    "group": "Forms",
+    "about": "Choices saved with a form.",
+    "options": {
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "size": {
+        "label": "Size",
+        "values": [
+          "default",
+          "large"
+        ],
+        "default": "default"
+      },
+      "colour": {
+        "label": "Ticked colour",
+        "values": [
+          "brand",
+          "dark",
+          "success"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "radio",
+    "title": "Radio",
+    "group": "Forms",
+    "about": "One choice of 2–5.",
+    "options": {
+      "size": {
+        "label": "Size",
+        "values": [
+          "default",
+          "large"
+        ],
+        "default": "default"
+      },
+      "colour": {
+        "label": "Selected colour",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "switch",
+    "title": "Switch",
+    "group": "Forms",
+    "about": "On or off, applied at once.",
+    "options": {
+      "size": {
+        "label": "Size",
+        "values": [
+          "small",
+          "default",
+          "large"
+        ],
+        "default": "default"
+      },
+      "colour": {
+        "label": "On colour",
+        "values": [
+          "brand",
+          "dark",
+          "success"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "datepicker",
+    "title": "Date picker",
+    "group": "Forms",
+    "about": "Pick a date from a calendar. The field follows the text field settings.",
+    "follows": [
+      "input",
+      "popover"
+    ],
+    "options": {
+      "day": {
+        "label": "Day shape",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "today": {
+        "label": "Today",
+        "values": [
+          "ring",
+          "dot",
+          "none"
+        ],
+        "default": "ring"
+      },
+      "colour": {
+        "label": "Selected day",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "upload",
+    "title": "File upload",
+    "group": "Forms",
+    "about": "Choose or drop a file.",
+    "options": {
+      "size": {
+        "label": "Size",
+        "values": [
+          "compact",
+          "default"
+        ],
+        "default": "default"
+      },
+      "border": {
+        "label": "Border",
+        "values": [
+          "dashed",
+          "solid"
+        ],
+        "default": "dashed"
+      },
+      "icon": {
+        "label": "Icon",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "alert",
+    "title": "Alert",
+    "group": "Feedback",
+    "about": "The state of a page or section.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "soft",
+          "outline",
+          "bar"
+        ],
+        "default": "soft"
+      },
+      "icon": {
+        "label": "Icon",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "toast",
+    "title": "Toast",
+    "group": "Feedback",
+    "about": "A short note that an action finished.",
+    "options": {
+      "position": {
+        "label": "Position",
+        "values": [
+          "bottom-right",
+          "top-right",
+          "bottom-center",
+          "top-center"
+        ],
+        "default": "bottom-right"
+      },
+      "style": {
+        "label": "Style",
+        "values": [
+          "soft",
+          "dark"
+        ],
+        "default": "soft"
+      }
+    }
+  },
+  {
+    "id": "progress",
+    "title": "Progress bar",
+    "group": "Feedback",
+    "about": "How far a task has got.",
+    "options": {
+      "height": {
+        "label": "Thickness",
+        "values": [
+          "thin",
+          "default",
+          "thick"
+        ],
+        "default": "default"
+      },
+      "ends": {
+        "label": "Ends",
+        "values": [
+          "round",
+          "square"
+        ],
+        "default": "round"
+      },
+      "colour": {
+        "label": "Colour",
+        "values": [
+          "brand",
+          "dark",
+          "success"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "skeleton",
+    "title": "Skeleton",
+    "group": "Feedback",
+    "about": "A placeholder while content loads.",
+    "options": {
+      "animation": {
+        "label": "Pulse",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "tone": {
+        "label": "Tone",
+        "values": [
+          "light",
+          "grey"
+        ],
+        "default": "light"
+      }
+    }
+  },
+  {
+    "id": "empty",
+    "title": "Empty state",
+    "group": "Feedback",
+    "about": "What to do when there's nothing yet.",
+    "options": {
+      "align": {
+        "label": "Align",
+        "values": [
+          "center",
+          "left"
+        ],
+        "default": "center"
+      },
+      "icon": {
+        "label": "Icon",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "size": {
+        "label": "Space",
+        "values": [
+          "compact",
+          "normal"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "table",
+    "title": "Table",
+    "group": "Data",
+    "about": "Lists people scan and compare.",
+    "options": {
+      "density": {
+        "label": "Rows",
+        "values": [
+          "compact",
+          "normal",
+          "spacious"
+        ],
+        "default": "normal"
+      },
+      "stripes": {
+        "label": "Striped rows",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "off"
+      },
+      "borders": {
+        "label": "Lines",
+        "values": [
+          "none",
+          "rows",
+          "all"
+        ],
+        "default": "rows"
+      },
+      "header": {
+        "label": "Header",
+        "values": [
+          "plain",
+          "shaded",
+          "bold"
+        ],
+        "default": "plain"
+      },
+      "hover": {
+        "label": "Highlight on hover",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "badge",
+    "title": "Status badge",
+    "group": "Data",
+    "about": "A status in a word and a colour.",
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "square",
+          "rounded",
+          "pill"
+        ],
+        "default": "rounded"
+      },
+      "style": {
+        "label": "Fill",
+        "values": [
+          "soft",
+          "solid",
+          "outline"
+        ],
+        "default": "soft"
+      },
+      "case": {
+        "label": "Letters",
+        "values": [
+          "normal",
+          "upper"
+        ],
+        "default": "normal"
+      },
+      "icon": {
+        "label": "Icon",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "stat",
+    "title": "Stat card",
+    "group": "Data",
+    "about": "The few numbers that say whether it's working.",
+    "options": {
+      "size": {
+        "label": "Number size",
+        "values": [
+          "medium",
+          "large",
+          "xl"
+        ],
+        "default": "large"
+      },
+      "trend": {
+        "label": "Change",
+        "values": [
+          "colour",
+          "neutral"
+        ],
+        "default": "colour"
+      },
+      "align": {
+        "label": "Align",
+        "values": [
+          "left",
+          "center"
+        ],
+        "default": "left"
+      },
+      "edge": {
+        "label": "Edge",
+        "values": [
+          "border",
+          "shadow",
+          "both"
+        ],
+        "default": "both"
+      }
+    }
+  },
+  {
+    "id": "card",
+    "title": "Card",
+    "group": "Data",
+    "about": "A box that groups related content.",
+    "options": {
+      "edge": {
+        "label": "Edge",
+        "values": [
+          "border",
+          "shadow",
+          "both"
+        ],
+        "default": "both"
+      },
+      "padding": {
+        "label": "Padding",
+        "values": [
+          "compact",
+          "normal",
+          "spacious"
+        ],
+        "default": "normal"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "avatar",
+    "title": "Avatar",
+    "group": "Data",
+    "about": "A person or business, as initials or a photo.",
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "circle",
+          "rounded",
+          "square"
+        ],
+        "default": "circle"
+      },
+      "colour": {
+        "label": "Colour",
+        "values": [
+          "grey",
+          "soft",
+          "brand"
+        ],
+        "default": "grey"
+      }
+    }
+  },
+  {
+    "id": "pagination",
+    "title": "Pagination",
+    "group": "Data",
+    "about": "Moving through long lists.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "numbers",
+          "simple"
+        ],
+        "default": "numbers"
+      },
+      "current": {
+        "label": "Current page",
+        "values": [
+          "grey",
+          "brand",
+          "dark"
+        ],
+        "default": "grey"
+      }
+    }
+  },
+  {
+    "id": "tabs",
+    "title": "Tabs",
+    "group": "Navigation",
+    "about": "Views of the same thing.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "pills",
+          "underline"
+        ],
+        "default": "pills"
+      },
+      "width": {
+        "label": "Width",
+        "values": [
+          "fit",
+          "full"
+        ],
+        "default": "fit"
+      }
+    }
+  },
+  {
+    "id": "sidenav",
+    "title": "Side navigation",
+    "group": "Navigation",
+    "about": "Moving between sections of an app or settings.",
+    "options": {
+      "selected": {
+        "label": "Selected item",
+        "values": [
+          "tint",
+          "fill",
+          "bar"
+        ],
+        "default": "tint"
+      },
+      "density": {
+        "label": "Items",
+        "values": [
+          "compact",
+          "normal"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "breadcrumbs",
+    "title": "Breadcrumbs",
+    "group": "Navigation",
+    "about": "Where you are, and the way back.",
+    "options": {
+      "separator": {
+        "label": "Separator",
+        "values": [
+          "chevron",
+          "slash"
+        ],
+        "default": "chevron"
+      }
+    }
+  },
+  {
+    "id": "stepper",
+    "title": "Steps",
+    "group": "Navigation",
+    "about": "Progress through a task in steps.",
+    "options": {
+      "done": {
+        "label": "Done steps",
+        "values": [
+          "brand",
+          "success",
+          "dark"
+        ],
+        "default": "brand"
+      },
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "circle",
+          "square"
+        ],
+        "default": "circle"
+      },
+      "lines": {
+        "label": "Lines between",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "dialog",
+    "title": "Dialog",
+    "group": "Overlays",
+    "about": "A decision that needs full attention.",
+    "options": {
+      "width": {
+        "label": "Width",
+        "values": [
+          "narrow",
+          "default",
+          "wide"
+        ],
+        "default": "default"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "backdrop": {
+        "label": "Background",
+        "values": [
+          "dim",
+          "dark",
+          "blur",
+          "light"
+        ],
+        "default": "dim"
+      }
+    }
+  },
+  {
+    "id": "sheet",
+    "title": "Side panel",
+    "group": "Overlays",
+    "about": "Details or a short task without leaving the page.",
+    "options": {
+      "side": {
+        "label": "Side",
+        "values": [
+          "right",
+          "left"
+        ],
+        "default": "right"
+      },
+      "width": {
+        "label": "Width",
+        "values": [
+          "narrow",
+          "default",
+          "wide"
+        ],
+        "default": "default"
+      }
+    }
+  },
+  {
+    "id": "popover",
+    "title": "Popover",
+    "group": "Overlays",
+    "about": "A small panel next to what opened it.",
+    "options": {
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "shadow": {
+        "label": "Shadow",
+        "values": [
+          "none",
+          "soft",
+          "strong"
+        ],
+        "default": "soft"
+      }
+    }
+  },
+  {
+    "id": "tooltip",
+    "title": "Tooltip",
+    "group": "Overlays",
+    "about": "Names an icon-only button.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "dark",
+          "light",
+          "brand"
+        ],
+        "default": "dark"
+      },
+      "size": {
+        "label": "Size",
+        "values": [
+          "small",
+          "default"
+        ],
+        "default": "default"
+      }
+    }
+  }
+]

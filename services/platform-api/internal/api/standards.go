@@ -1,0 +1,748 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/go-chi/chi/v5"
+
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
+	st "github.com/arunks2804/agentready-platform/services/platform-api/internal/standards"
+)
+
+// Company standards: the company context, design systems, tech profiles and products (contracts/openapi).
+// Each is a JSON document; versions live inside it. Agent work (proposing, importing, asking about a component) runs
+// as an agent task through Temporal on the configured models.
+
+const (
+	maxGuidelines = 20_000
+	maxQuestion   = 1_000
+	maxDSBrief    = 64_000
+	companyID     = "nova"
+)
+
+// DocStore is the storage the standards endpoints need.
+type DocStore interface {
+	ListDocs(ctx context.Context, kind string) ([]json.RawMessage, error)
+	GetDoc(ctx context.Context, kind, id string) (json.RawMessage, error)
+	CreateDoc(ctx context.Context, kind, id string, doc json.RawMessage) error
+	UpdateDoc(ctx context.Context, kind, id string, fn func(json.RawMessage) (json.RawMessage, error)) (json.RawMessage, error)
+}
+
+func (s *Server) standardsRoutes(r chi.Router) {
+	r.Get("/company", s.getCompany)
+	r.Patch("/company", s.updateCompany)
+	r.Get("/libraries", func(w http.ResponseWriter, _ *http.Request) { writeRaw(w, st.LibrariesJSON) })
+	r.Get("/domain-packs", func(w http.ResponseWriter, _ *http.Request) { writeRaw(w, st.DomainsJSON) })
+	r.Get("/component-options", func(w http.ResponseWriter, _ *http.Request) { writeRaw(w, st.OptionsJSON) })
+	r.Get("/design-systems", s.listDesignSystems)
+	r.Get("/design-systems/{id}", s.getDesignSystem)
+	r.Patch("/design-systems/{id}/draft", s.saveDraft)
+	r.Delete("/design-systems/{id}/draft", s.discardDraft)
+	r.Post("/design-systems/{id}/publish", s.publishDesignSystem)
+	r.Post("/design-systems/{id}/decisions/{decision}", s.decideDesignSystem)
+	r.Get("/tech-profiles", s.listTechProfiles)
+	r.Get("/tech-profiles/{id}", s.getTechProfile)
+	r.Patch("/tech-profiles/{id}/draft", s.saveTechProfileDraft)
+	r.Post("/tech-profiles/{id}/publish", s.publishTechProfile)
+	r.Get("/products", s.listProducts)
+	r.Get("/products/{id}", s.getProduct)
+	r.Patch("/products/{id}", s.setProductStandards)
+	r.Post("/products/{id}/decisions/{decision}", s.decideProduct)
+}
+
+// agentRoutes run an agent and wait for it, so they get a longer timeout.
+func (s *Server) agentRoutes(r chi.Router) {
+	r.Post("/design-systems", s.createDesignSystem)
+	r.Post("/design-systems/brief", s.designBrief)
+	r.Post("/design-systems/{id}/components/{component}/ask", s.askComponent)
+}
+
+// ---------- helpers ----------
+
+func writeRaw(w http.ResponseWriter, b json.RawMessage) {
+	w.Header().Set("Content-Type", "application/json")
+	_, _ = w.Write(b)
+}
+
+func (s *Server) can(w http.ResponseWriter, r *http.Request, what string, roles ...string) (auth.User, bool) {
+	u, _ := auth.FromContext(r.Context())
+	for _, role := range roles {
+		if u.Has(role) {
+			return u, true
+		}
+	}
+	problem(w, http.StatusForbidden, "forbidden", what+" needs the "+strings.Join(roles, " or ")+" role")
+	return u, false
+}
+
+// docError writes the problem for a store or rule error.
+func (s *Server) docError(w http.ResponseWriter, what string, err error) {
+	var bad st.ErrBadRequest
+	switch {
+	case errors.As(err, &bad):
+		problem(w, http.StatusBadRequest, "bad request", bad.Error())
+	case errors.Is(err, db.ErrNotFound):
+		problem(w, http.StatusNotFound, "not found", what+" doesn't exist")
+	case errors.Is(err, db.ErrConflict):
+		problem(w, http.StatusConflict, "conflict", what+" already exists")
+	default:
+		s.internal(w, what, err)
+	}
+}
+
+func load[T any](ctx context.Context, s DocStore, kind, id string) (T, error) {
+	var v T
+	raw, err := s.GetDoc(ctx, kind, id)
+	if err != nil {
+		return v, err
+	}
+	return v, json.Unmarshal(raw, &v)
+}
+
+func list[T any](ctx context.Context, s DocStore, kind string) ([]T, error) {
+	raws, err := s.ListDocs(ctx, kind)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]T, 0, len(raws))
+	for _, raw := range raws {
+		var v T
+		if err := json.Unmarshal(raw, &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// update loads a document under a lock, applies fn and saves it.
+func update[T any](ctx context.Context, s DocStore, kind, id string, fn func(*T) error) (T, error) {
+	var out T
+	_, err := s.UpdateDoc(ctx, kind, id, func(raw json.RawMessage) (json.RawMessage, error) {
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return nil, err
+		}
+		if err := fn(&out); err != nil {
+			return nil, err
+		}
+		return json.Marshal(out)
+	})
+	return out, err
+}
+
+func now() string { return time.Now().UTC().Format(time.RFC3339) }
+
+// usedBy fills in which products pin each design system or tech profile.
+func (s *Server) usedBy(ctx context.Context, designSystem bool) (map[string][]st.UsedBy, error) {
+	products, err := list[st.Product](ctx, s.Docs, st.KindProduct)
+	if err != nil {
+		return nil, err
+	}
+	m := map[string][]st.UsedBy{}
+	for _, p := range products {
+		pin := p.TechProfile
+		if designSystem {
+			pin = p.DesignSystem
+		}
+		if pin != nil {
+			m[pin.ID] = append(m[pin.ID], st.UsedBy{Product: p.ID, Name: p.Name, Version: pin.Version})
+		}
+	}
+	return m, nil
+}
+
+func (s *Server) writeDS(w http.ResponseWriter, r *http.Request, d st.DesignSystem) {
+	used, err := s.usedBy(r.Context(), true)
+	if err != nil {
+		s.internal(w, "products", err)
+		return
+	}
+	d.UsedBy = nonNil(used[d.ID])
+	d.Decisions = nonNil(d.Decisions)
+	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) writeTP(w http.ResponseWriter, r *http.Request, t st.TechProfile) {
+	used, err := s.usedBy(r.Context(), false)
+	if err != nil {
+		s.internal(w, "products", err)
+		return
+	}
+	t.UsedBy = nonNil(used[t.ID])
+	t.Decisions = nonNil(t.Decisions)
+	writeJSON(w, http.StatusOK, t)
+}
+
+// ---------- company ----------
+
+func (s *Server) getCompany(w http.ResponseWriter, r *http.Request) {
+	raw, err := s.Docs.GetDoc(r.Context(), st.KindCompany, companyID)
+	if err != nil {
+		s.docError(w, "the company", err)
+		return
+	}
+	writeRaw(w, raw)
+}
+
+func (s *Server) updateCompany(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.can(w, r, "changing company goals", "pm", "tech-lead")
+	if !ok {
+		return
+	}
+	var patch map[string]json.RawMessage
+	if !decode(w, r, &patch) {
+		return
+	}
+	delete(patch, "updated_by") // set by the server; clients may send back what they read
+	delete(patch, "updated_at")
+	for k := range patch {
+		if k != "name" && k != "north_star" && k != "goals" && k != "constraints" && k != "team" && k != "scale" {
+			problem(w, http.StatusBadRequest, "bad request", "unknown field "+k)
+			return
+		}
+	}
+	out, err := update(r.Context(), s.Docs, st.KindCompany, companyID, func(c *map[string]json.RawMessage) error {
+		for k, v := range patch {
+			(*c)[k] = v
+		}
+		(*c)["updated_by"], _ = json.Marshal(u.Name)
+		(*c)["updated_at"], _ = json.Marshal(now())
+		return nil
+	})
+	if err != nil {
+		s.docError(w, "the company", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// ---------- design systems ----------
+
+func (s *Server) listDesignSystems(w http.ResponseWriter, r *http.Request) {
+	ds, err := list[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem)
+	if err != nil {
+		s.internal(w, "list design systems", err)
+		return
+	}
+	used, err := s.usedBy(r.Context(), true)
+	if err != nil {
+		s.internal(w, "products", err)
+		return
+	}
+	for i := range ds {
+		ds[i].UsedBy = nonNil(used[ds[i].ID])
+		ds[i].Decisions = nonNil(ds[i].Decisions)
+	}
+	writeJSON(w, http.StatusOK, ds)
+}
+
+func (s *Server) getDesignSystem(w http.ResponseWriter, r *http.Request) {
+	d, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"))
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	s.writeDS(w, r, d)
+}
+
+func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "editing a design system", "design-lead"); !ok {
+		return
+	}
+	var p st.DraftPatch
+	if !decode(w, r, &p) {
+		return
+	}
+	if err := p.Check(); err != nil {
+		s.docError(w, "the draft", err)
+		return
+	}
+	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
+		p.Apply(d.Draft())
+		return nil
+	})
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	s.writeDS(w, r, d)
+}
+
+func (s *Server) discardDraft(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "editing a design system", "design-lead"); !ok {
+		return
+	}
+	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error { return d.DiscardDraft() })
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	s.writeDS(w, r, d)
+}
+
+func (s *Server) publishDesignSystem(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.can(w, r, "publishing a design system", "design-lead")
+	if !ok {
+		return
+	}
+	var in struct {
+		Changelog []string `json:"changelog"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
+		return d.Publish(in.Changelog, u.Name, now())
+	})
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	s.writeDS(w, r, d)
+}
+
+func (s *Server) decideDesignSystem(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.can(w, r, "deciding for a design system", "design-lead")
+	if !ok {
+		return
+	}
+	var in struct {
+		Option string `json:"option"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	decision := chi.URLParam(r, "decision")
+	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
+		for _, dec := range d.Decisions {
+			if dec["id"] == decision {
+				if err := st.Decide(dec, in.Option, u.Name); err != nil {
+					return err
+				}
+				d.ChooseLibrary(dec, in.Option, u.Name)
+				return nil
+			}
+		}
+		return db.ErrNotFound
+	})
+	if err != nil {
+		s.docError(w, "that decision", err)
+		return
+	}
+	s.writeDS(w, r, d)
+}
+
+// createDesignSystem starts a design system from the platform defaults, or asks the Design System agent to propose
+// one from the company context ("agent") or from the company's own guidelines ("import").
+func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.can(w, r, "creating a design system", "design-lead")
+	if !ok {
+		return
+	}
+	var in struct {
+		Name        string            `json:"name"`
+		Description string            `json:"description"`
+		Start       string            `json:"start"`
+		Guidelines  string            `json:"guidelines"`
+		Preferences map[string]string `json:"preferences"`
+		Domains     []string          `json:"domains"`
+		Brief       json.RawMessage   `json:"brief"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Brief) > maxDSBrief {
+		problem(w, http.StatusBadRequest, "bad request", "the brief is too long")
+		return
+	}
+	if len(in.Brief) > 0 && (in.Brief[0] != '{' || in.Start != "agent") {
+		in.Brief = nil // only an agent start uses a brief, and only as an object
+	}
+	in.Name, in.Description, in.Guidelines = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description), strings.TrimSpace(in.Guidelines)
+	switch {
+	case in.Name == "" || len(in.Name) > maxTitle:
+		problem(w, http.StatusBadRequest, "bad request", "give the design system a name (up to 200 characters)")
+		return
+	case in.Start != "agent" && in.Start != "import" && in.Start != "manual":
+		problem(w, http.StatusBadRequest, "bad request", "start must be agent, import or manual")
+		return
+	case in.Start == "import" && in.Guidelines == "":
+		problem(w, http.StatusBadRequest, "bad request", "paste your brand guidelines to import them")
+		return
+	case len(in.Guidelines) > maxGuidelines || len(in.Description) > maxText:
+		problem(w, http.StatusBadRequest, "bad request", "the description or guidelines are too long")
+		return
+	}
+	id := st.Slug(in.Name)
+	if _, err := s.Docs.GetDoc(r.Context(), st.KindDesignSystem, id); err == nil {
+		problem(w, http.StatusConflict, "conflict", "a design system with that name already exists")
+		return
+	}
+	var chosen []string // packs the person picked; empty or "agent" lets the agent choose
+	for _, p := range in.Domains {
+		if st.IsPack(p) {
+			chosen = append(chosen, p)
+		}
+	}
+
+	d := st.DesignSystem{ID: id, Name: in.Name, Description: in.Description, Owner: u.Name, Source: "manual", Decisions: []st.Decision{}}
+	if in.Start == "manual" {
+		v := st.Defaults()
+		v.Version, v.State, v.Changelog = 1, "draft", []string{"Started from the platform defaults."}
+		v.Brand["logo_text"] = strings.ToUpper(in.Name[:1])
+		v.Domains = st.ChosenDomains(chosen)
+		d.Versions = []st.DSVersion{v}
+	} else {
+		v, decisions, err := s.propose(r.Context(), in.Name, in.Description, in.Start, in.Guidelines, in.Preferences, chosen, in.Brief)
+		if err != nil {
+			s.Log.Error("design system agent", "error", err)
+			problem(w, http.StatusBadGateway, "agent unavailable", "the Design System agent couldn't finish; try again, or start from the defaults")
+			return
+		}
+		d.Source = map[string]string{"agent": "agent", "import": "imported"}[in.Start]
+		d.Versions, d.Decisions, d.Brief = []st.DSVersion{v}, decisions, in.Brief
+	}
+	raw, _ := json.Marshal(d)
+	if err := s.Docs.CreateDoc(r.Context(), st.KindDesignSystem, id, raw); err != nil {
+		s.docError(w, "a design system with that name", err)
+		return
+	}
+	s.writeDS(w, r, d)
+}
+
+// propose runs the Design System agent with the company context and returns its proposal as a first draft.
+func (s *Server) propose(ctx context.Context, name, description, start, guidelines string, prefs map[string]string, chosen []string, brief json.RawMessage) (st.DSVersion, []st.Decision, error) {
+	company, err := s.Docs.GetDoc(ctx, st.KindCompany, companyID)
+	if err != nil {
+		return st.DSVersion{}, nil, err
+	}
+	products, err := s.Docs.ListDocs(ctx, st.KindProduct)
+	if err != nil {
+		return st.DSVersion{}, nil, err
+	}
+	input, _ := json.Marshal(map[string]any{
+		"name": name, "description": description, "start": start, "guidelines": guidelines, "preferences": prefs,
+		"chosen_domains": chosen, "company": company, "products": products, "catalog": st.LibrariesJSON, "domains": st.DomainsJSON,
+		"brief": brief,
+	})
+	res, err := s.Orchestrator.Task(ctx, orchestrator.TaskInput{Task: "design_system.propose", Input: input})
+	if err != nil {
+		return st.DSVersion{}, nil, err
+	}
+	var p st.Proposal
+	if err := json.Unmarshal(res.Output, &p); err != nil {
+		return st.DSVersion{}, nil, err
+	}
+	by := "Proposed by the Design System agent from the company's goals and products"
+	if len(brief) > 0 {
+		by = "Created by the Design System agent from the brief you agreed with it"
+	}
+	if start == "import" {
+		by = "Imported from your guidelines by the Design System agent; check each item"
+	}
+	v, decisions := st.FromProposal(p, res.Model, by, chosen)
+	return v, decisions, nil
+}
+
+// designBrief is one turn of the conversation before a design system is created: the agent says what it understood
+// against the north star and goals, asks a designer's questions, and once answered suggests each area with reasons.
+// Nothing is saved; the page keeps the conversation and sends it back each turn.
+func (s *Server) designBrief(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "creating a design system", "design-lead"); !ok {
+		return
+	}
+	var in struct {
+		Name        string          `json:"name"`
+		Description string          `json:"description"`
+		Answers     json.RawMessage `json:"answers"`
+		Choices     json.RawMessage `json:"choices"`
+		Chat        json.RawMessage `json:"chat"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Name, in.Description = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
+	switch {
+	case in.Name == "" || len(in.Name) > maxTitle:
+		problem(w, http.StatusBadRequest, "bad request", "give the design system a name (up to 200 characters)")
+		return
+	case len(in.Description) > maxText || len(in.Answers)+len(in.Choices)+len(in.Chat) > maxDSBrief:
+		problem(w, http.StatusBadRequest, "bad request", "the conversation is too long; create the design system and keep refining it there")
+		return
+	}
+	company, err := s.Docs.GetDoc(r.Context(), st.KindCompany, companyID)
+	if err != nil {
+		s.docError(w, "the company", err)
+		return
+	}
+	products, err := s.Docs.ListDocs(r.Context(), st.KindProduct)
+	if err != nil {
+		s.internal(w, "list products", err)
+		return
+	}
+	input, _ := json.Marshal(map[string]any{
+		"name": in.Name, "description": in.Description, "answers": in.Answers, "choices": in.Choices, "chat": in.Chat,
+		"company": company, "products": products, "catalog": st.LibrariesJSON, "domains": st.DomainsJSON,
+	})
+	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.brief", Input: input})
+	if err != nil {
+		s.Log.Error("design brief", "error", err)
+		problem(w, http.StatusBadGateway, "agent unavailable", "the Design System agent couldn't answer; try again")
+		return
+	}
+	var brief map[string]json.RawMessage
+	if err := json.Unmarshal(res.Output, &brief); err != nil {
+		s.internal(w, "design brief output", err)
+		return
+	}
+	brief["model"], _ = json.Marshal(res.Model)
+	writeJSON(w, http.StatusOK, brief)
+}
+
+// askComponent asks the Design System agent to change one component's options from a designer's words. Nothing is
+// saved: the designer previews the change and accepts or undoes it.
+func (s *Server) askComponent(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "editing a design system", "design-lead"); !ok {
+		return
+	}
+	comp := chi.URLParam(r, "component")
+	if !st.HasComponent(comp) {
+		problem(w, http.StatusNotFound, "not found", "that component doesn't exist")
+		return
+	}
+	var in struct {
+		Question string            `json:"question"`
+		Settings map[string]string `json:"settings"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Question = strings.TrimSpace(in.Question)
+	if in.Question == "" || len(in.Question) > maxQuestion {
+		problem(w, http.StatusBadRequest, "bad request", "ask in up to 1,000 characters")
+		return
+	}
+	d, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"))
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	input, _ := json.Marshal(map[string]any{"design_system": d.Name, "component": comp, "settings": st.CleanSettings(comp, in.Settings), "question": in.Question})
+	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.ask_component", Input: input})
+	if err != nil {
+		s.Log.Error("ask component", "error", err)
+		problem(w, http.StatusBadGateway, "agent unavailable", "the Design System agent couldn't answer; try again")
+		return
+	}
+	var out struct {
+		Settings map[string]string `json:"settings"`
+		Reply    string            `json:"reply"`
+	}
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		s.internal(w, "ask component output", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"settings": st.CleanSettings(comp, out.Settings), "reply": out.Reply, "model": res.Model})
+}
+
+// ---------- tech profiles ----------
+
+func (s *Server) listTechProfiles(w http.ResponseWriter, r *http.Request) {
+	tps, err := list[st.TechProfile](r.Context(), s.Docs, st.KindTechProfile)
+	if err != nil {
+		s.internal(w, "list tech profiles", err)
+		return
+	}
+	used, err := s.usedBy(r.Context(), false)
+	if err != nil {
+		s.internal(w, "products", err)
+		return
+	}
+	for i := range tps {
+		tps[i].UsedBy = nonNil(used[tps[i].ID])
+		tps[i].Decisions = nonNil(tps[i].Decisions)
+	}
+	writeJSON(w, http.StatusOK, tps)
+}
+
+func (s *Server) getTechProfile(w http.ResponseWriter, r *http.Request) {
+	t, err := load[st.TechProfile](r.Context(), s.Docs, st.KindTechProfile, chi.URLParam(r, "id"))
+	if err != nil {
+		s.docError(w, "that tech profile", err)
+		return
+	}
+	s.writeTP(w, r, t)
+}
+
+func (s *Server) saveTechProfileDraft(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "editing a tech profile", "tech-lead"); !ok {
+		return
+	}
+	var in struct {
+		Choices json.RawMessage `json:"choices"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if !isJSONArray(in.Choices) {
+		problem(w, http.StatusBadRequest, "bad request", "choices must be a list")
+		return
+	}
+	t, err := update(r.Context(), s.Docs, st.KindTechProfile, chi.URLParam(r, "id"), func(t *st.TechProfile) error {
+		for i := range t.Versions {
+			if t.Versions[i].State == "draft" {
+				t.Versions[i].Choices = in.Choices
+				return nil
+			}
+		}
+		t.Versions = append(t.Versions, st.TPVersion{Version: t.Current + 1, State: "draft", Changelog: []string{}, Choices: in.Choices})
+		return nil
+	})
+	if err != nil {
+		s.docError(w, "that tech profile", err)
+		return
+	}
+	s.writeTP(w, r, t)
+}
+
+func (s *Server) publishTechProfile(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "publishing a tech profile", "tech-lead"); !ok {
+		return
+	}
+	var in struct {
+		Changelog []string `json:"changelog"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	t, err := update(r.Context(), s.Docs, st.KindTechProfile, chi.URLParam(r, "id"), func(t *st.TechProfile) error {
+		for i := range t.Versions {
+			if t.Versions[i].State == "draft" {
+				t.Versions[i].State, t.Versions[i].PublishedAt, t.Versions[i].Changelog = "published", now(), nonNil(in.Changelog)
+				t.Current = t.Versions[i].Version
+				return nil
+			}
+		}
+		return st.ErrBadRequest("there are no unpublished changes")
+	})
+	if err != nil {
+		s.docError(w, "that tech profile", err)
+		return
+	}
+	s.writeTP(w, r, t)
+}
+
+// ---------- products ----------
+
+func (s *Server) listProducts(w http.ResponseWriter, r *http.Request) {
+	ps, err := list[st.Product](r.Context(), s.Docs, st.KindProduct)
+	if err != nil {
+		s.internal(w, "list products", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ps)
+}
+
+func (s *Server) getProduct(w http.ResponseWriter, r *http.Request) {
+	p, err := load[st.Product](r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"))
+	if err != nil {
+		s.docError(w, "that product", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "changing a product's standards", "pm", "tech-lead"); !ok {
+		return
+	}
+	var in struct {
+		DesignSystem json.RawMessage `json:"design_system"`
+		TechProfile  json.RawMessage `json:"tech_profile"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	pin := func(raw json.RawMessage) (*st.Pin, bool, error) { // pin, set?, error
+		if raw == nil {
+			return nil, false, nil
+		}
+		if string(raw) == "null" {
+			return nil, true, nil
+		}
+		var p st.Pin
+		if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" {
+			return nil, false, st.ErrBadRequest("a pin is {id, version}")
+		}
+		return &p, true, nil
+	}
+	dsPin, dsSet, err := pin(in.DesignSystem)
+	if err != nil {
+		s.docError(w, "that pin", err)
+		return
+	}
+	tpPin, tpSet, err := pin(in.TechProfile)
+	if err != nil {
+		s.docError(w, "that pin", err)
+		return
+	}
+	if dsPin != nil {
+		d, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, dsPin.ID)
+		if err != nil {
+			s.docError(w, "that design system", err)
+			return
+		}
+		if !d.HasPublished(dsPin.Version) {
+			problem(w, http.StatusBadRequest, "bad request", "pick a published version")
+			return
+		}
+	}
+	p, err := update(r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"), func(p *st.Product) error {
+		if dsSet {
+			p.DesignSystem = dsPin
+		}
+		if tpSet {
+			p.TechProfile = tpPin
+		}
+		return nil
+	})
+	if err != nil {
+		s.docError(w, "that product", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}
+
+func (s *Server) decideProduct(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.can(w, r, "deciding for a product", "pm", "tech-lead")
+	if !ok {
+		return
+	}
+	var in struct {
+		Option string `json:"option"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	decision := chi.URLParam(r, "decision")
+	p, err := update(r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"), func(p *st.Product) error {
+		for _, dec := range p.Decisions {
+			if dec["id"] == decision {
+				return st.Decide(dec, in.Option, u.Name)
+			}
+		}
+		return db.ErrNotFound
+	})
+	if err != nil {
+		s.docError(w, "that decision", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, p)
+}

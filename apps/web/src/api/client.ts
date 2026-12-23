@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { CompanyContext, DesignSystem, DesignSystemDraft, DomainPack, LibraryEntry, NewDesignSystem, Pin, Product, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, DesignBrief, DesignSystem, DesignSystemDraft, DomainPack, LibraryEntry, NewDesignSystem, Pin, Product, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -87,11 +87,14 @@ export function createApi(getToken: TokenSource, base = "/api") {
     listDesignSystems: () => call<DesignSystem[]>("GET", "/v1/design-systems"),
     getDesignSystem: (id: string) => call<DesignSystem>("GET", `/v1/design-systems/${encodeURIComponent(id)}`),
     createDesignSystem: (body: NewDesignSystem) => call<DesignSystem>("POST", "/v1/design-systems", body),
+    designBrief: (body: BriefTurn) => call<DesignBrief>("POST", "/v1/design-systems/brief", body),
     saveDesignSystemDraft: (id: string, body: DesignSystemDraft) => call<DesignSystem>("PATCH", `/v1/design-systems/${encodeURIComponent(id)}/draft`, body),
     discardDesignSystemDraft: (id: string) => call<DesignSystem>("DELETE", `/v1/design-systems/${encodeURIComponent(id)}/draft`),
     publishDesignSystem: (id: string, changelog: string[]) => call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/publish`, { changelog }),
     decideDesignSystem: (id: string, decision: string, option: string) =>
       call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/decisions/${encodeURIComponent(decision)}`, { option }),
+    askComponent: (id: string, component: string, question: string, settings: Record<string, string>) =>
+      call<ComponentAnswer>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/${encodeURIComponent(component)}/ask`, { question, settings }),
     listTechProfiles: () => call<TechProfile[]>("GET", "/v1/tech-profiles"),
     getTechProfile: (id: string) => call<TechProfile>("GET", `/v1/tech-profiles/${encodeURIComponent(id)}`),
     saveTechProfileDraft: (id: string, choices: TechChoice[]) => call<TechProfile>("PATCH", `/v1/tech-profiles/${encodeURIComponent(id)}/draft`, { choices }),

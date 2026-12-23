@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/standards"
 )
 
 func main() {
@@ -40,6 +42,10 @@ func run(log *slog.Logger) error {
 	if err := db.Migrate(ctx, pool); err != nil {
 		return err
 	}
+	store := &db.Store{Pool: pool}
+	if err := seedStandards(ctx, store); err != nil {
+		return err
+	}
 	tc, err := client.Dial(client.Options{
 		HostPort: env("TEMPORAL_ADDRESS", "localhost:7233"), Namespace: env("TEMPORAL_NAMESPACE", "default"),
 		Logger: tlog.NewStructuredLogger(log),
@@ -51,7 +57,8 @@ func run(log *slog.Logger) error {
 
 	issuer := env("OIDC_ISSUER", "http://localhost:8080/auth/realms/agentready")
 	s := &api.Server{
-		Store:        &db.Store{Pool: pool},
+		Store:        store,
+		Docs:         store,
 		Orchestrator: &orchestrator.Temporal{Client: tc},
 		Verifier:     auth.NewOIDC(ctx, issuer, env("OIDC_JWKS_URL", issuer+"/protocol/openid-connect/certs"), env("OIDC_CLIENT_ID", "agentready-web")),
 		Log:          log,
@@ -80,4 +87,28 @@ func env(k, def string) string {
 		os.Exit(1)
 	}
 	return def
+}
+
+// seedStandards adds the demo company, its design systems, tech profiles and products on first start.
+// Documents that already exist are kept, so people's changes survive restarts.
+func seedStandards(ctx context.Context, store *db.Store) error {
+	seed, err := standards.LoadSeed()
+	if err != nil {
+		return err
+	}
+	docs := []db.Doc{{Kind: standards.KindCompany, ID: "nova", Doc: seed.Company}}
+	add := func(kind string, items []json.RawMessage) {
+		for _, raw := range items {
+			var v struct {
+				ID string `json:"id"`
+			}
+			if json.Unmarshal(raw, &v) == nil && v.ID != "" {
+				docs = append(docs, db.Doc{Kind: kind, ID: v.ID, Doc: raw})
+			}
+		}
+	}
+	add(standards.KindDesignSystem, seed.DesignSystems)
+	add(standards.KindTechProfile, seed.TechProfiles)
+	add(standards.KindProduct, seed.Products)
+	return store.SeedDocs(ctx, docs)
 }

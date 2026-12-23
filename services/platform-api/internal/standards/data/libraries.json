@@ -1,0 +1,340 @@
+[
+  {
+    "support": "live",
+    "id": "shadcn",
+    "name": "shadcn/ui",
+    "kind": "primary",
+    "url": "https://ui.shadcn.com",
+    "summary": "Customisable components you copy into your own code, built on Radix.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "Tailwind",
+    "license": "MIT",
+    "notes": [
+      "You own the component code, so it's fully rebrandable.",
+      "Needs React and Tailwind."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "mui",
+    "name": "Material UI (MUI)",
+    "kind": "primary",
+    "url": "https://mui.com/material-ui/",
+    "summary": "A large, mature React library based on Material Design.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "CSS-in-JS",
+    "license": "MIT",
+    "notes": [
+      "MUI X advanced data grid and date pickers have paid Pro and Premium tiers.",
+      "Strong Material look; rebranding takes theme work."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "antd",
+    "name": "Ant Design",
+    "kind": "primary",
+    "url": "https://ant.design",
+    "summary": "An enterprise React library with many data-heavy components.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "CSS-in-JS",
+    "license": "MIT",
+    "notes": [
+      "Excellent for admin and data-heavy screens.",
+      "Distinctive default look; harder to make feel consumer-friendly."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "mantine",
+    "name": "Mantine",
+    "kind": "primary",
+    "url": "https://mantine.dev",
+    "summary": "A broad set of React components and hooks, ready to use.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "CSS modules",
+    "license": "MIT",
+    "notes": [
+      "Many components out of the box, including dates and notifications."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "chakra",
+    "name": "Chakra UI",
+    "kind": "primary",
+    "url": "https://chakra-ui.com",
+    "summary": "Themeable React components with a style-props API.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "CSS-in-JS",
+    "license": "MIT",
+    "notes": [
+      "Version 3 changed many APIs; check examples match the version."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "primereact",
+    "name": "PrimeReact",
+    "kind": "primary",
+    "url": "https://primereact.org",
+    "summary": "A very broad React component collection with themes.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "CSS themes",
+    "license": "MIT",
+    "notes": [
+      "Siblings PrimeVue and PrimeNG cover Vue and Angular.",
+      "Some premium themes and templates are paid."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "daisyui",
+    "name": "daisyUI",
+    "kind": "primary",
+    "url": "https://daisyui.com",
+    "summary": "Tailwind component classes and themes, for any framework.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "Tailwind",
+    "license": "MIT",
+    "notes": [
+      "CSS only: menus, dialogs and similar need your own JavaScript.",
+      "Works with React, Vue, Svelte or plain HTML."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "flowbite",
+    "name": "Flowbite",
+    "kind": "primary",
+    "url": "https://flowbite.com",
+    "summary": "Tailwind components and interactive elements for apps and dashboards.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "Tailwind",
+    "license": "MIT",
+    "notes": [
+      "Has React, Vue and Svelte versions.",
+      "Flowbite Pro blocks are paid."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "aggrid",
+    "name": "AG Grid",
+    "kind": "tables",
+    "url": "https://www.ag-grid.com",
+    "summary": "A full-featured data grid: sorting, filtering, editing, huge datasets.",
+    "frameworks": [
+      "React",
+      "Vue",
+      "Angular",
+      "Any"
+    ],
+    "styling": "CSS themes",
+    "license": "MIT (Community)",
+    "notes": [
+      "Row grouping, pivoting and Excel export need the paid Enterprise licence.",
+      "Its own look; theme it to match the brand."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "tanstack-table",
+    "name": "TanStack Table",
+    "kind": "tables",
+    "url": "https://tanstack.com/table",
+    "summary": "Table logic (sorting, filtering, paging) without any styling.",
+    "frameworks": [
+      "React",
+      "Vue",
+      "Svelte",
+      "Solid",
+      "Angular"
+    ],
+    "styling": "Headless",
+    "license": "MIT",
+    "notes": [
+      "Headless: you supply the table markup and styles, so it matches the primary library exactly."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "recharts",
+    "name": "Recharts",
+    "kind": "charts",
+    "url": "https://recharts.github.io",
+    "summary": "React chart components built on SVG.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "Props",
+    "license": "MIT",
+    "notes": [
+      "Easy to style; slows down past tens of thousands of points."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "echarts",
+    "name": "Apache ECharts",
+    "kind": "charts",
+    "url": "https://echarts.apache.org",
+    "summary": "Powerful canvas charts that handle large datasets.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "Options",
+    "license": "Apache-2.0",
+    "notes": [
+      "Larger download; theming is separate from the CSS theme."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "chartjs",
+    "name": "Chart.js",
+    "kind": "charts",
+    "url": "https://www.chartjs.org",
+    "summary": "Simple, popular canvas charts.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "Options",
+    "license": "MIT",
+    "notes": [
+      "Fewer chart types than ECharts."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "tiptap",
+    "name": "Tiptap",
+    "kind": "editor",
+    "url": "https://tiptap.dev",
+    "summary": "A rich-text editor framework built on ProseMirror.",
+    "frameworks": [
+      "React",
+      "Vue",
+      "Any"
+    ],
+    "styling": "Headless",
+    "license": "MIT (core)",
+    "notes": [
+      "Collaboration and some advanced extensions are paid (Tiptap Pro / Cloud)."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "lexical",
+    "name": "Lexical",
+    "kind": "editor",
+    "url": "https://lexical.dev",
+    "summary": "An extensible text-editor framework from Meta.",
+    "frameworks": [
+      "React",
+      "Any"
+    ],
+    "styling": "Headless",
+    "license": "MIT",
+    "notes": [
+      "Fast and flexible; fewer ready-made extensions than Tiptap."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "reactflow",
+    "name": "React Flow",
+    "kind": "diagrams",
+    "url": "https://reactflow.dev",
+    "summary": "Interactive node-based diagrams and workflow editors.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "CSS",
+    "license": "MIT",
+    "notes": [
+      "A paid Pro subscription adds advanced examples and support."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "radix",
+    "name": "Radix UI",
+    "kind": "headless",
+    "url": "https://www.radix-ui.com",
+    "summary": "Unstyled, accessible React primitives for building your own components.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "Headless",
+    "license": "MIT",
+    "notes": [
+      "shadcn/ui is built on it."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "headlessui",
+    "name": "Headless UI",
+    "kind": "headless",
+    "url": "https://headlessui.com",
+    "summary": "Unstyled, accessible components for React and Vue.",
+    "frameworks": [
+      "React",
+      "Vue"
+    ],
+    "styling": "Headless",
+    "license": "MIT",
+    "notes": [
+      "From the Tailwind team; a smaller set of components."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "react-aria",
+    "name": "React Aria",
+    "kind": "headless",
+    "url": "https://react-spectrum.adobe.com/react-aria/",
+    "summary": "Hooks and components for accessible, international interactions.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "Headless",
+    "license": "Apache-2.0",
+    "notes": [
+      "From Adobe; the strongest accessibility and localisation support."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "baseui",
+    "name": "Base UI",
+    "kind": "headless",
+    "url": "https://base-ui.com",
+    "summary": "Unstyled React components for custom interfaces.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "Headless",
+    "license": "MIT",
+    "notes": [
+      "From members of the MUI and Radix teams."
+    ]
+  }
+]

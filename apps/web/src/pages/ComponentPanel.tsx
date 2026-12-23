@@ -4,16 +4,20 @@ import { Check, Eye, EyeOff, MessageSquareText, MousePointerClick, Palette, Rota
 import { useState } from "react";
 import type { ComponentStyles, DomainEdits, DomainPack, DSDomain, Tone } from "../api/standards";
 import { BY_ID, defaultsFor, type ComponentDef } from "../prototype/componentCatalog";
-import { askComponent, type AskResult } from "./componentAsk";
+import { useSession } from "../session";
+import { changesFor, type AskResult } from "./componentAsk";
 
 export interface Pending extends AskResult {
   text: string;
   component: string;
+  reply?: string;
+  model?: string;
 }
 
 const TONES: [Tone, string][] = [["secondary", "Grey"], ["default", "Brand"], ["success", "Green"], ["warning", "Amber"], ["destructive", "Red"], ["outline", "Outline"]];
 
 export function ComponentPanel({
+  dsId,
   selected,
   screen,
   styles,
@@ -30,6 +34,8 @@ export function ComponentPanel({
   onShowBefore,
   onOpenBrand,
 }: {
+  /** the design system, for asking its agent */
+  dsId: string;
   selected: string | null;
   screen: string | null;
   styles: ComponentStyles;
@@ -69,10 +75,11 @@ export function ComponentPanel({
         </div>
       </aside>
     );
-  return <Panel key={def.id} {...{ def, styles, swatch, domains, packs, editable, pending, showBefore, onSelect, onStyles, onDomains, onPending, onShowBefore }} />;
+  return <Panel key={def.id} {...{ dsId, def, styles, swatch, domains, packs, editable, pending, showBefore, onSelect, onStyles, onDomains, onPending, onShowBefore }} />;
 }
 
 function Panel({
+  dsId,
   def,
   styles,
   swatch,
@@ -87,6 +94,7 @@ function Panel({
   onPending,
   onShowBefore,
 }: {
+  dsId: string;
   def: ComponentDef;
   styles: ComponentStyles;
   swatch: (role: string) => string;
@@ -103,24 +111,35 @@ function Panel({
 }) {
   const [text, setText] = useState("");
   const [reply, setReply] = useState<string | null>(null);
+  const [asking, setAsking] = useState(false);
+  const { api } = useSession();
   const values = styles[def.id] ?? {};
   const name = def.title.toLowerCase();
-  const busy = !!pending;
+  const busy = !!pending || asking;
   const defaults = defaultsFor(def);
   const changed = def.opts.some((o) => (values[o.key] ?? o.default) !== o.default);
   const set = (key: string, v: string) => onStyles({ ...styles, [def.id]: { ...values, [key]: v } });
 
-  const ask = (e: React.FormEvent) => {
+  // The Design System agent answers on the configured models (the demo matches the options' words instead).
+  const ask = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!text.trim()) return;
-    const r = askComponent(def.id, text, styles);
-    if (r.changes.length) {
-      onPending({ ...r, text: text.trim(), component: def.id });
-      setReply(null);
-      setText("");
-    } else if (r.outOfScope) setReply(r.outOfScope);
-    else if (r.unknown) setReply(`In the demo I understand requests in the words of the options, like "${def.example}". With the backend connected, the agent understands any wording on your configured models.`);
-    else setReply(`The ${name} already looks like that.`);
+    const q = text.trim();
+    if (!q || asking) return;
+    setAsking(true);
+    setReply(null);
+    try {
+      const a = await api.askComponent(dsId, def.id, q, values);
+      const after = { ...values, ...a.settings };
+      const changes = changesFor(def.id, values, after);
+      if (changes.length) {
+        onPending({ styles: { ...styles, [def.id]: after }, changes, text: q, component: def.id, reply: a.reply, model: a.model });
+        setText("");
+      } else setReply(a.reply);
+    } catch (err) {
+      setReply(err instanceof Error ? `The agent couldn't answer: ${err.message}` : "The agent couldn't answer. Try again.");
+    } finally {
+      setAsking(false);
+    }
   };
 
   return (
@@ -192,6 +211,7 @@ function Panel({
             <div className="cp-pending" role="status">
               <div className="row" style={{ gap: 6 }}><Sparkles size={14} aria-hidden /><b className="small">Suggested change</b></div>
               <p className="tiny muted" style={{ margin: 0 }}>"{pending.text}"</p>
+              {pending.reply && <p className="small" style={{ margin: 0 }}>{pending.reply}{pending.model && <span className="tiny muted"> · {pending.model}</span>}</p>}
               <ul className="cp-changes">
                 {pending.changes.map((c) => (
                   <li key={c.key}><span>{c.label}</span><span className="muted">{c.from}</span><span aria-hidden>→</span><b>{c.to}</b></li>
@@ -212,7 +232,7 @@ function Panel({
                 className="input"
                 rows={2}
                 value={text}
-                disabled={!editable}
+                disabled={!editable || asking}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), e.currentTarget.form?.requestSubmit())}
                 placeholder={`e.g. ${def.example}`}
@@ -220,7 +240,7 @@ function Panel({
               />
               <div className="row" style={{ gap: 8 }}>
                 <span className="grow tiny muted">Only changes this {name}. You'll see it before it's applied.</span>
-                <button type="submit" className="btn btn-sm" disabled={!editable || !text.trim()}>Ask</button>
+                <button type="submit" className="btn btn-sm" disabled={!editable || !text.trim() || asking}>{asking ? "Asking…" : "Ask"}</button>
               </div>
               {reply && <p className="small cp-reply" role="status" style={{ margin: 0 }}>{reply}</p>}
             </form>

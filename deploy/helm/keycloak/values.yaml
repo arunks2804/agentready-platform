@@ -9,6 +9,7 @@ webOrigins: ["http://localhost:8080", "http://localhost:5173"]
 # Test users, one per role. Passwords are set by install-infra.sh from the Keychain item agentready-dev-login.
 users:
   - { username: priya, firstName: Priya, roles: [pm] }
+  - { username: dana, firstName: Dana, roles: [design-lead] }
   - { username: tom, firstName: Tom, roles: [tech-lead] }
   - { username: olga, firstName: Olga, roles: [service-owner] }
   - { username: sara, firstName: Sara, roles: [sre] }

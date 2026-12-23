@@ -53,6 +53,13 @@ function valueFor(o: ComponentOption, t: string): string | null {
   return best?.v ?? null;
 }
 
+/** What changes between two settings of one component, in the options' own words. */
+export function changesFor(id: string, before: Record<string, string>, after: Record<string, string>): StyleChange[] {
+  return BY_ID[id].opts
+    .filter((o) => (after[o.key] ?? before[o.key] ?? o.default) !== (before[o.key] ?? o.default))
+    .map((o) => ({ key: o.key, label: o.label, from: label(o, before[o.key]), to: label(o, after[o.key]) }));
+}
+
 const label = (o: ComponentOption, v: string | undefined) => o.values.find(([x]) => x === (v ?? o.default))?.[1] ?? String(v);
 
 export function askComponent(id: string, text: string, current: ComponentStyles): AskResult {

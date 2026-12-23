@@ -282,3 +282,66 @@ class TechProfileProposal(BaseModel):
 
 
 Prototype.model_rebuild()
+
+
+# ---------- Design brief: the conversation before a design system is created ----------
+BriefArea = Literal["direction", "libraries", "brand", "forms", "tables", "domain", "words"]
+
+
+class BriefFit(BaseModel):
+    """How the new design system fits the company's north star and goals."""
+
+    status: Literal["fits", "unclear", "conflict"]
+    note: str = Field(min_length=3, max_length=400)
+    options: list[str] = Field(default_factory=list, max_length=3, description="Answers the design lead can click")
+
+
+class BriefQuestion(BaseModel):
+    """A question a designer asks before creating a design system, with answers to click."""
+
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,40}$")
+    area: Literal["users", "devices", "feel", "accessibility", "content", "forms", "languages", "constraints", "other"]
+    text: str = Field(min_length=5, max_length=200)
+    why: str = Field(default="", max_length=200)
+    options: list[str] = Field(min_length=2, max_length=5)
+    multi: bool = False
+
+
+class BriefChoice(BaseModel):
+    id: str = Field(pattern=r"^[a-z0-9][a-z0-9_:.-]{0,60}$")
+    label: str = Field(min_length=1, max_length=80)
+    summary: str = Field(default="", max_length=200)
+
+
+class BriefSuggestion(BaseModel):
+    """What the agent suggests for one area, why, and the other choices the design lead can pick instead."""
+
+    area: BriefArea
+    title: str = Field(min_length=2, max_length=80)
+    bullets: list[str] = Field(min_length=1, max_length=4)
+    why: str = Field(min_length=5, max_length=400)
+    choices: list[BriefChoice] = Field(min_length=1, max_length=4)
+    recommended: str
+
+    @model_validator(mode="after")
+    def _recommended_is_a_choice(self) -> BriefSuggestion:
+        if self.recommended not in {c.id for c in self.choices}:
+            raise ValueError("recommended must be one of the choices' ids")
+        return self
+
+
+class DesignBrief(BaseModel):
+    """The agent's understanding, its questions, and (once it knows enough) its suggestion per area."""
+
+    understanding: str = Field(min_length=10, max_length=800)
+    fit: BriefFit
+    questions: list[BriefQuestion] = Field(default_factory=list, max_length=8)
+    suggestions: list[BriefSuggestion] = Field(default_factory=list, max_length=7)
+    reply: str = Field(default="", max_length=600, description="Answer to the design lead's latest chat message")
+
+    @model_validator(mode="after")
+    def _one_per_area(self) -> DesignBrief:
+        areas = [s.area for s in self.suggestions]
+        if len(areas) != len(set(areas)):
+            raise ValueError("at most one suggestion per area")
+        return self

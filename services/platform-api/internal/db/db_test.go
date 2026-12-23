@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/google/uuid"
@@ -104,4 +105,20 @@ func TestStore(t *testing.T) {
 	inbox, err = s.Inbox(ctx)
 	require.NoError(t, err)
 	require.Len(t, inbox, 1)
+
+	// Company standards documents.
+	require.NoError(t, s.SeedDocs(ctx, []Doc{{"design_system", "a", json.RawMessage(`{"id":"a","n":1}`)}, {"design_system", "b", json.RawMessage(`{"id":"b"}`)}}))
+	require.NoError(t, s.SeedDocs(ctx, []Doc{{"design_system", "a", json.RawMessage(`{"id":"a","n":9}`)}}), "seeding keeps existing docs")
+	require.ErrorIs(t, s.CreateDoc(ctx, "design_system", "a", json.RawMessage(`{}`)), ErrConflict)
+	require.NoError(t, s.CreateDoc(ctx, "design_system", "c", json.RawMessage(`{"id":"c"}`)))
+	docs, err := s.ListDocs(ctx, "design_system")
+	require.NoError(t, err)
+	require.Len(t, docs, 3)
+	require.JSONEq(t, `{"id":"c"}`, string(docs[0]), "newest first")
+	require.JSONEq(t, `{"id":"a","n":1}`, string(docs[1]), "then seed order")
+	up, err := s.UpdateDoc(ctx, "design_system", "a", func(json.RawMessage) (json.RawMessage, error) { return json.RawMessage(`{"id":"a","n":2}`), nil })
+	require.NoError(t, err)
+	require.JSONEq(t, `{"id":"a","n":2}`, string(up))
+	_, err = s.GetDoc(ctx, "design_system", "zzz")
+	require.ErrorIs(t, err, ErrNotFound)
 }

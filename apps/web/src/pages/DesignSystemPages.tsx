@@ -1,12 +1,13 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, Lock, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, Lock, MessageCircle, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
-import type { BrandTokens, ComponentStyles, DesignSystem, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import type { BrandTokens, ComponentStyles, DesignSystem, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
 import { ComponentPanel, type Pending } from "./ComponentPanel";
+import { AREA_LABEL } from "../standards/brief";
 import { BY_ID, componentCss, withDefaults } from "../prototype/componentCatalog";
 import { DomainTab, DomainPicker, resolveDomains, type ResolvedDomain } from "./DomainTab";
 import { OptionsDecision, StatusLegend, StatusTag } from "../components/Standards";
@@ -163,12 +164,12 @@ export function DesignSystemsPage() {
         <div className="eyebrow" style={{ marginBottom: 10 }}>What the labels mean</div>
         <StatusLegend />
       </div>
-      {creating && <NewDesignSystem catalog={cat.data ?? []} onClose={() => setCreating(false)} />}
+      {creating && <NewDesignSystem onClose={() => setCreating(false)} />}
     </div>
   );
 }
 
-function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClose: () => void }) {
+function NewDesignSystem({ onClose }: { onClose: () => void }) {
   const { api } = useSession();
   const qc = useQueryClient();
   const nav = useNavigate();
@@ -201,7 +202,10 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
         onSubmit={(e) => {
           e.preventDefault();
           if (!f.name.trim()) return setErr("Give the design system a name, like the product family it's for.");
+          if (f.start === "agent" && !f.description.trim()) return setErr("Tell the agent what it's for, in a sentence. It checks this against your north star.");
           setErr(null);
+          // The agent talks it through first: what it understood, its questions, then suggestions per area.
+          if (f.start === "agent") return nav("/design-systems/new", { state: { name: f.name.trim(), description: f.description.trim() } });
           create.mutate();
         }}
       >
@@ -214,8 +218,8 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
           <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nova Shopper" autoFocus aria-invalid={!!err && !f.name.trim()} />
         </label>
         <label className="stack" style={{ gap: 6 }}>
-          <span className="small" style={{ fontWeight: 500 }}>What it's for <span className="muted">(optional)</span></span>
-          <input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Screens shoppers see: checkout, receipts, loyalty" />
+          <span className="small" style={{ fontWeight: 500 }}>What it's for {f.start !== "agent" && <span className="muted">(optional)</span>}</span>
+          <input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Screens shoppers see: checkout, receipts, loyalty" aria-invalid={!!err && f.start === "agent" && !f.description.trim()} />
         </label>
         <fieldset className="stack" style={{ gap: 8, border: "none", padding: 0, margin: 0 }}>
           <legend className="small" style={{ fontWeight: 500, marginBottom: 6 }}>How to start</legend>
@@ -230,20 +234,11 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
             </label>
           ))}
         </fieldset>
-        <DomainPicker packs={packs.data ?? []} value={f.domains ?? []} agent={f.start !== "manual"} onChange={(domains) => setF({ ...f, domains })} />
+        {f.start !== "agent" && <DomainPicker packs={packs.data ?? []} value={f.domains ?? []} agent={f.start !== "manual"} onChange={(domains) => setF({ ...f, domains })} />}
         {f.start === "agent" && (
-          <div className="stack" style={{ gap: 12 }}>
-            <label className="stack" style={{ gap: 6 }}>
-              <span className="small" style={{ fontWeight: 500 }}>Primary component library</span>
-              <select className="input" value={f.preferences?.library} onChange={(e) => setF({ ...f, preferences: { ...f.preferences, library: e.target.value } })}>
-                <option value="agent">Agent decides (recommended)</option>
-                {catalog.filter((c) => c.kind === "primary").map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </select>
-            </label>
-            <label className="stack" style={{ gap: 6 }}>
-              <span className="small" style={{ fontWeight: 500 }}>How should it feel? <span className="muted">(optional)</span></span>
-              <input className="input" value={f.preferences?.feel} onChange={(e) => setF({ ...f, preferences: { ...f.preferences, feel: e.target.value } })} placeholder="Trustworthy and calm, a little warm" />
-            </label>
+          <div className="notice" role="note" style={{ margin: 0 }}>
+            <MessageCircle size={15} aria-hidden />
+            <span>Next, the agent tells you what it understood, checks it against your north star, and asks a few designer questions. Then it suggests each part with reasons, and you pick or type your own before anything is created.</span>
           </div>
         )}
         {f.start === "import" && (
@@ -255,10 +250,10 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
         )}
         {err && <p className="small rose-ink" role="alert" style={{ margin: 0 }}><CircleAlert size={14} aria-hidden style={{ verticalAlign: -2 }} /> {err}</p>}
         <div className="row" style={{ marginTop: "auto", gap: 8 }}>
-          <span className="grow tiny muted">{f.start === "agent" ? "Runs on your configured models. Takes about a minute." : "You can change everything before publishing."}</span>
+          <span className="grow tiny muted">{f.start === "manual" ? "You can change everything before publishing." : f.start === "agent" ? "Nothing is created yet." : "Runs on your configured models. Can take a few minutes."}</span>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
           <button type="submit" className="btn btn-primary" disabled={create.isPending}>
-            {create.isPending ? (f.start === "agent" ? "The agent is proposing…" : "Creating…") : f.start === "agent" ? "Propose a design system" : "Create draft"}
+            {create.isPending ? (f.start === "import" ? "The agent is reading…" : "Creating…") : f.start === "agent" ? "Next: talk it through" : "Create draft"}
           </button>
         </div>
       </form>
@@ -267,7 +262,7 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
 }
 
 // ---------- Detail ----------
-type Tab = "brand" | "libraries" | "domain" | "components" | "rules" | "versions";
+type Tab = "brief" | "brand" | "libraries" | "domain" | "components" | "rules" | "versions";
 type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles">;
 const pick = (v: DesignSystemVersion): Work =>
   structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [], styles: withDefaults(v.styles) });
@@ -280,7 +275,7 @@ export function DesignSystemPage() {
   const q = useQuery({ queryKey: ["design-system", id], queryFn: () => api.getDesignSystem(id) });
   const cat = useQuery({ queryKey: ["library-catalog"], queryFn: api.libraryCatalog });
   const packsQ = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
-  const [tab, setTab] = useState<Tab>("brand");
+  const [tabSel, setTab] = useState<Tab | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   const [work, setWork] = useState<Work | null>(null);
   const [dirty, setDirty] = useState(false);
@@ -322,7 +317,9 @@ export function DesignSystemPage() {
     ["rules", "Rules and words", Type],
     ["versions", "Versions and usage", Rocket],
   ];
+  if (d.brief) tabs.unshift(["brief", "Agent's brief", MessageCircle]);
   const openDecisions = d.decisions.filter((x) => x.status === "proposed").length;
+  const tab: Tab = tabSel ?? (d.brief ? "brief" : "brand");
 
   return (
     <div className="page page-wide">
@@ -371,6 +368,7 @@ export function DesignSystemPage() {
         ))}
       </div>
 
+      {tab === "brief" && d.brief && <BriefTab brief={d.brief} onOpen={setTab} />}
       {tab === "brand" && <BrandTab work={work} name={d.name} domains={domains} editable={editable} onChange={change} />}
       {tab === "libraries" && (
         <LibrariesTab work={work} catalog={catalog} editable={editable} onChange={change}>
@@ -380,7 +378,7 @@ export function DesignSystemPage() {
         </LibrariesTab>
       )}
       {tab === "domain" && <DomainTab packs={packs} value={work.domains} editable={editable} onChange={(next: DSDomain[]) => change({ domains: next })} onPreview={() => setTab("components")} />}
-      {tab === "components" && <ComponentsTab work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} onOpenBrand={() => setTab("brand")} />}
+      {tab === "components" && <ComponentsTab dsId={d.id} work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} onOpenBrand={() => setTab("brand")} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
@@ -603,6 +601,7 @@ function LibrariesTab({ work, catalog, editable, onChange, children }: { work: W
 
 // ---------- Components ----------
 function ComponentsTab({
+  dsId,
   work,
   name,
   catalog,
@@ -612,6 +611,7 @@ function ComponentsTab({
   onChange,
   onOpenBrand,
 }: {
+  dsId: string;
   work: Work;
   name: string;
   catalog: LibraryEntry[];
@@ -672,6 +672,7 @@ function ComponentsTab({
           <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={780} goTo={goTo} onScreen={onScreen} onSelect={onSelect} liveCss={liveCss} liveData={liveData} highlight={highlight} />
         </div>
         <ComponentPanel
+          dsId={dsId}
           selected={selected}
           screen={screen}
           styles={withDefaults(work.styles)}
@@ -707,6 +708,43 @@ function ComponentsTab({
           </table>
         </div>
       </section>
+    </div>
+  );
+}
+
+// ---------- The brief agreed with the agent before it was created ----------
+const AREA_TAB: Record<string, Tab> = { direction: "brand", libraries: "libraries", brand: "brand", forms: "components", tables: "components", domain: "domain", words: "rules" };
+function BriefTab({ brief, onOpen }: { brief: SavedBrief; onOpen: (t: Tab) => void }) {
+  return (
+    <div className="stack-lg">
+      <section className="card card-pad stack">
+        <SecTitle icon={Sparkles}>What the agent understood</SecTitle>
+        <p style={{ margin: 0, lineHeight: 1.55 }}>{brief.understanding}</p>
+        {brief.fit && <p className="small muted" style={{ margin: 0 }}>{brief.fit.note}</p>}
+      </section>
+      <section className="stack" style={{ gap: 12 }}>
+        <SecTitle icon={MessageCircle}>What was agreed, and why</SecTitle>
+        <div className="two-col" style={{ alignItems: "start" }}>
+          {Object.entries(brief.choices).map(([area, p]) => p && (
+            <article key={area} className="card card-pad brief-s">
+              <div className="eyebrow">{AREA_LABEL[area as keyof typeof AREA_LABEL] ?? area}</div>
+              <h3 className="brief-s-title">{p.custom || p.label || p.title}</h3>
+              {p.custom ? <p className="small muted" style={{ margin: 0 }}>Your own words.</p> : p.bullets?.length ? <ul className="brief-bullets">{p.bullets.map((b) => <li key={b}>{b}</li>)}</ul> : null}
+              {p.why && <p className="small brief-why"><b>Why:</b> {p.why}</p>}
+              {AREA_TAB[area] && <button type="button" className="btn btn-sm" style={{ justifySelf: "start" }} onClick={() => onOpen(AREA_TAB[area])}>See it in {AREA_TAB[area] === "rules" ? "Rules and words" : AREA_TAB[area][0].toUpperCase() + AREA_TAB[area].slice(1)}</button>}
+            </article>
+          ))}
+        </div>
+      </section>
+      {brief.answers.length > 0 && (
+        <section className="card card-pad">
+          <SecTitle icon={Check}>Your answers</SecTitle>
+          <dl className="brief-saved small" style={{ margin: 0 }}>
+            {brief.answers.map((a) => <div key={a.question}><dt>{a.question}</dt><dd>{a.answer}</dd></div>)}
+          </dl>
+        </section>
+      )}
+      <p className="tiny muted">{brief.model ? `Agreed with the Design System agent (${brief.model}). ` : ""}To change a part, use its tab, or Ask on any component.</p>
     </div>
   );
 }

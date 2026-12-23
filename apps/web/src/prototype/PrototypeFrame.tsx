@@ -8,6 +8,8 @@ import wasmUrl from "sql.js/dist/sql-wasm.wasm?url";
 import type { Prototype } from "../api/outputs";
 import { buildSrcdoc } from "./srcdoc";
 
+const DESKTOP_W = 1024;
+
 // ---- tiny IndexedDB store for prototype databases ----
 const DB = "agentready-prototypes";
 function idb(): Promise<IDBDatabase> {
@@ -73,6 +75,8 @@ export function PrototypeFrame({
   highlight?: { id: string | null; scroll: boolean };
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 }); // the stage's size, to scale a desktop preview that doesn't fit
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [full, setFull] = useState(false);
   const [boot, setBoot] = useState(0); // bump to restart with fresh data
@@ -120,6 +124,13 @@ export function PrototypeFrame({
     return () => window.removeEventListener("message", onMsg);
   }, [init, storageKey, onScreen, onSelect, sendLive]);
 
+  useEffect(() => {
+    const el = stage.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setBox({ w: e.contentRect.width, h: e.contentRect.height }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   useEffect(() => void (liveCss !== undefined && send({ type: "proto:css", css: liveCss })), [liveCss, send]);
   useEffect(() => {
     for (const [key, value] of Object.entries(liveData ?? {})) send({ type: "proto:data", key, value });
@@ -146,6 +157,15 @@ export function PrototypeFrame({
     setBoot((b) => b + 1);
   };
 
+  // "Desktop" means a desktop layout: below DESKTOP_W the page would switch to its phone layout, so render it at
+  // DESKTOP_W and scale it down to fit instead. Clicks still land where they look.
+  const scale = device === "desktop" && box.w > 0 && box.w < DESKTOP_W ? box.w / DESKTOP_W : 1;
+  const frameH = full ? box.h : (height ?? 720);
+  const frameStyle: React.CSSProperties | undefined =
+    device !== "desktop" ? undefined
+    : scale < 1 ? { width: DESKTOP_W, height: frameH / scale, transform: `scale(${scale})`, transformOrigin: "top left", flex: "none", transition: "none" }
+    : height && !full ? { height }
+    : undefined;
   return (
     <div className={`proto${full ? " proto-full" : ""}`}>
       <div className="proto-bar">
@@ -174,9 +194,9 @@ export function PrototypeFrame({
           {full ? <Minimize2 size={14} aria-hidden /> : <Maximize2 size={14} aria-hidden />}
         </button>
       </div>
-      <div className={`proto-stage ${device}`}>
+      <div ref={stage} className={`proto-stage ${device}${scale < 1 ? " scaled" : ""}`} style={scale < 1 && !full ? { height: frameH } : undefined}>
         {error && <div className="proto-error">The prototype stopped: {error}</div>}
-        <iframe key={boot} ref={frame} title={`${p.title} prototype`} sandbox="allow-scripts allow-forms" srcDoc={srcdoc} className="proto-frame" style={height && device === "desktop" && !full ? { height } : undefined} />
+        <iframe key={boot} ref={frame} title={`${p.title} prototype`} sandbox="allow-scripts allow-forms" srcDoc={srcdoc} className="proto-frame" style={frameStyle} />
       </div>
       {!full && p.try_this.length > 0 && (
         <div className="proto-try">

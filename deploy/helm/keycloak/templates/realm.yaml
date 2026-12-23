@@ -13,7 +13,7 @@ data:
       "accessTokenLifespan": 900,
       "roles": { "realm": [
         {"name": "pm"}, {"name": "tech-lead"}, {"name": "service-owner"},
-        {"name": "sre"}, {"name": "platform-admin"}, {"name": "viewer"}
+        {"name": "sre"}, {"name": "platform-admin"}, {"name": "viewer"}, {"name": "design-lead"}
       ]},
       "clients": [{
         "clientId": "agentready-web",

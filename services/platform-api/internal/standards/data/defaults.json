@@ -1,0 +1,141 @@
+{
+  "brand": {
+    "primary": "#4f46e5",
+    "neutral": "slate",
+    "font_heading": "system",
+    "font_body": "system",
+    "radius": "soft",
+    "density": "comfortable",
+    "logo_text": "A"
+  },
+  "voice": {
+    "tone": [
+      "Clear",
+      "Calm"
+    ],
+    "use": []
+  },
+  "libraries": [
+    {
+      "kind": "primary",
+      "library": "shadcn",
+      "status": "proposed",
+      "reason": "Platform default: prototypes render it live, and you own the code, so the brand goes all the way down."
+    },
+    {
+      "kind": "tables",
+      "library": "tanstack-table",
+      "status": "proposed",
+      "reason": "Platform default: headless, so tables match the primary library."
+    },
+    {
+      "kind": "charts",
+      "library": "none",
+      "status": "guidance",
+      "reason": "Choose one when a product needs charts."
+    },
+    {
+      "kind": "editor",
+      "library": "none",
+      "status": "guidance",
+      "reason": "Choose one when a product needs rich text."
+    },
+    {
+      "kind": "diagrams",
+      "library": "none",
+      "status": "guidance",
+      "reason": "Choose one when a product needs diagrams."
+    }
+  ],
+  "components": [
+    {
+      "id": "button",
+      "name": "Button",
+      "from": "shadcn",
+      "status": "proposed"
+    },
+    {
+      "id": "input",
+      "name": "Input and Field",
+      "from": "shadcn",
+      "status": "proposed"
+    },
+    {
+      "id": "select",
+      "name": "Select",
+      "from": "shadcn",
+      "status": "proposed"
+    },
+    {
+      "id": "dialog",
+      "name": "Dialog",
+      "from": "shadcn",
+      "status": "proposed"
+    },
+    {
+      "id": "table",
+      "name": "Data table",
+      "from": "tanstack-table",
+      "status": "proposed",
+      "note": "TanStack logic with shadcn/ui table styles."
+    },
+    {
+      "id": "badge",
+      "name": "Status badge",
+      "from": "shadcn",
+      "status": "proposed"
+    },
+    {
+      "id": "empty",
+      "name": "Empty state",
+      "from": "custom",
+      "status": "proposed"
+    },
+    {
+      "id": "stat",
+      "name": "Stat card",
+      "from": "custom",
+      "status": "proposed"
+    }
+  ],
+  "rules": [
+    {
+      "id": "p0",
+      "text": "One primary action per screen, for the screen's main job.",
+      "source": "platform",
+      "status": "guidance"
+    },
+    {
+      "id": "p1",
+      "text": "Design every state: empty, loading, error with the fix, success, and edge cases.",
+      "source": "platform",
+      "status": "guidance"
+    },
+    {
+      "id": "p2",
+      "text": "Status is always a word and an icon, never colour alone.",
+      "source": "platform",
+      "status": "guidance"
+    },
+    {
+      "id": "p3",
+      "text": "Every input has a visible label; errors say how to fix it, next to the field.",
+      "source": "platform",
+      "status": "guidance"
+    },
+    {
+      "id": "p4",
+      "text": "Text and controls meet WCAG 2.2 AA contrast; everything works with a keyboard.",
+      "source": "platform",
+      "status": "guidance"
+    },
+    {
+      "id": "p5",
+      "text": "Lead with the answer (a number, a status), then the detail.",
+      "source": "platform",
+      "status": "guidance"
+    }
+  ],
+  "domains": [],
+  "styles": {}
+}

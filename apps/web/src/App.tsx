@@ -8,6 +8,7 @@ import { HomePage } from "./pages/HomePage";
 import { InboxPage } from "./pages/InboxPage";
 import { NewRunPage } from "./pages/NewRunPage";
 import { DesignSystemPage, DesignSystemsPage } from "./pages/DesignSystemPages";
+import { DesignBriefPage } from "./pages/DesignBriefPage";
 import { CompanyPage, ProductPage, ProductsPage, TechProfilePage, TechProfilesPage } from "./pages/StandardsPages";
 import { AgentsPage, BacklogPage, InsightsPage, ServicesPage, SettingsPage } from "./pages/PlatformPages";
 import { RunDetailPage } from "./pages/RunDetailPage";
@@ -141,6 +142,7 @@ export function App() {
             <Route path="/insights" element={<InsightsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/design-systems" element={<DesignSystemsPage />} />
+            <Route path="/design-systems/new" element={<DesignBriefPage />} />
             <Route path="/design-systems/:id" element={<DesignSystemPage />} />
             <Route path="/products" element={<ProductsPage />} />
             <Route path="/products/:id" element={<ProductPage />} />

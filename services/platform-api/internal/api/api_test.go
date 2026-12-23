@@ -114,6 +114,14 @@ type fakeOrch struct {
 	startErr error
 	sigErr   error
 	askErr   error
+	tasks    []orchestrator.TaskInput
+	taskOut  json.RawMessage
+	taskErr  error
+}
+
+func (f *fakeOrch) Task(_ context.Context, in orchestrator.TaskInput) (orchestrator.TaskResult, error) {
+	f.tasks = append(f.tasks, in)
+	return orchestrator.TaskResult{Output: f.taskOut, Model: "gpt-oss-120b"}, f.taskErr
 }
 
 func (f *fakeOrch) StartRun(_ context.Context, in orchestrator.RunInput) error {
@@ -141,8 +149,9 @@ func setup() (*fakeStore, *fakeOrch, http.Handler) {
 		"tl":     {Name: "tom", Roles: []string{"tech-lead"}},
 		"viewer": {Name: "val", Roles: []string{"viewer"}},
 		"admin":  {Name: "ada", Roles: []string{"platform-admin"}},
+		"dl":     {Name: "dana", Roles: []string{"design-lead"}},
 	}
-	s := &Server{Store: st, Orchestrator: or, Verifier: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s := &Server{Store: st, Orchestrator: or, Docs: seededDocs(), Verifier: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	return st, or, s.Routes()
 }
 

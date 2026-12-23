@@ -1,3 +1,4 @@
+import { PLATFORM_RULES } from "../standards/platform";
 // Demo data for company goals, the component-library catalog, design systems, tech profiles and products.
 import type { DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
 
@@ -5,6 +6,7 @@ const ago = (days: number) => new Date(Date.now() - days * 864e5).toISOString();
 
 export const company = (): CompanyContext => ({
   name: "Nova",
+  north_star: "Small merchants get paid simply, fairly and on time, so they can focus on their business.",
   goals: [
     { id: "portable", title: "Stay cloud-agnostic", why: "EU bank partners ask for an exit plan, and it keeps hosting prices negotiable." },
     { id: "cost", title: "Cut run cost", why: "Margins on small merchants are thin; infrastructure is our second-biggest cost." },
@@ -45,14 +47,6 @@ export const catalog = (): LibraryEntry[] => [
   L({ id: "baseui", name: "Base UI", kind: "headless", url: "https://base-ui.com", summary: "Unstyled React components for custom interfaces.", frameworks: ["React"], styling: "Headless", license: "MIT", notes: ["From members of the MUI and Radix teams."] }),
 ];
 
-const PLATFORM_RULES = [
-  "One primary action per screen, for the screen's main job.",
-  "Design every state: empty, loading, error with the fix, success, and edge cases.",
-  "Status is always a word and an icon, never colour alone.",
-  "Every input has a visible label; errors say how to fix it, next to the field.",
-  "Text and controls meet WCAG 2.2 AA contrast; everything works with a keyboard.",
-  "Lead with the answer (a number, a status), then the detail.",
-];
 const rules = (company: string[]) => [
   ...PLATFORM_RULES.map((text, i) => ({ id: `p${i}`, text, source: "platform" as const, status: "guidance" as const })),
   ...company.map((text, i) => ({ id: `c${i}`, text, source: "company" as const, status: "guidance" as const })),

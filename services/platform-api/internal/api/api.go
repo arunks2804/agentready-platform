@@ -57,6 +57,7 @@ type Store interface {
 type Server struct {
 	Store        Store
 	Orchestrator orchestrator.Orchestrator
+	Docs         DocStore
 	Verifier     auth.Verifier
 	Log          *slog.Logger
 	Ready        func(context.Context) error
@@ -87,6 +88,12 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/runs/{runId}/stages/{stage}/events", s.stageEvent)
 			r.Get("/inbox", s.inbox)
 			r.Post("/approvals/{approvalId}", s.decide)
+			s.standardsRoutes(r)
+		})
+		// Agent tasks wait for a model; see orchestrator.TaskTimeout.
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Timeout(orchestrator.TaskTimeout + time.Minute))
+			s.agentRoutes(r)
 		})
 		// Asking a model can take a couple of minutes.
 		r.With(middleware.Timeout(4*time.Minute)).Post("/runs/{runId}/stages/{stage}/ask", s.ask)

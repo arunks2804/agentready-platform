@@ -12,6 +12,7 @@ export interface Goal {
 }
 export interface CompanyContext {
   name: string;
+  north_star?: string; // one sentence every product must serve, above the goals
   goals: Goal[]; // ranked: index 0 matters most
   constraints: string[]; // "EU data residency", "PCI DSS"
   team: string[]; // "Python and React", "No dedicated platform team"
@@ -177,6 +178,77 @@ export interface DesignSystem {
   versions: DesignSystemVersion[]; // includes a draft if one exists
   decisions: DecisionRecord[];
   used_by: { product: string; name: string; version: number }[];
+  brief?: SavedBrief; // what the design lead agreed with the agent before it was created
+}
+
+// ---------- Design brief: the conversation with the agent before a design system is created ----------
+export type BriefArea = "direction" | "libraries" | "brand" | "forms" | "tables" | "domain" | "words";
+export interface BriefQuestion {
+  id: string;
+  area: string; // users, devices, feel, accessibility, content, forms, languages, constraints, other
+  text: string;
+  why?: string;
+  options: string[];
+  multi?: boolean;
+}
+export interface BriefChoice {
+  id: string;
+  label: string;
+  summary?: string;
+}
+export interface BriefSuggestion {
+  area: BriefArea;
+  title: string;
+  bullets: string[];
+  why: string;
+  choices: BriefChoice[];
+  recommended: string;
+}
+export interface BriefFit {
+  status: "fits" | "unclear" | "conflict";
+  note: string;
+  options?: string[];
+}
+/** One turn of the agent's side of the conversation. */
+export interface DesignBrief {
+  understanding: string;
+  fit: BriefFit;
+  questions: BriefQuestion[];
+  suggestions: BriefSuggestion[];
+  reply?: string;
+  model?: string;
+}
+export interface BriefAnswer {
+  question: string;
+  answer: string;
+}
+/** The design lead's pick for one area: one of the agent's choices, or their own words. */
+export interface BriefPick {
+  label?: string;
+  custom?: string;
+  title?: string; // the agent's suggestion, kept so the saved brief explains itself
+  why?: string;
+  bullets?: string[];
+}
+export interface ChatMessage {
+  role: "user" | "agent";
+  text: string;
+}
+export interface BriefTurn {
+  name: string;
+  description: string;
+  answers: BriefAnswer[];
+  choices: Partial<Record<BriefArea, BriefPick>>;
+  chat: ChatMessage[];
+}
+/** Saved with the design system when it's created from a brief. */
+export interface SavedBrief {
+  understanding: string;
+  fit?: BriefFit;
+  answers: BriefAnswer[];
+  choices: Partial<Record<BriefArea, BriefPick>>;
+  chat: ChatMessage[];
+  model?: string;
 }
 
 // ---------- Technology profiles ----------
@@ -222,6 +294,13 @@ export interface Product {
   runs: number;
 }
 
+/** The Design System agent's answer to "Ask about this component": that component's new settings, previewed first. */
+export interface ComponentAnswer {
+  settings: Record<string, string>;
+  reply: string;
+  model?: string;
+}
+
 /** What a person can change on a design system draft. */
 export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles">>;
 export interface NewDesignSystem {
@@ -231,4 +310,5 @@ export interface NewDesignSystem {
   guidelines?: string; // pasted brand guidelines or a website address, for "import"
   preferences?: { library?: string; feel?: string }; // for "agent"
   domains?: string[]; // domain pack ids, or ["agent"] to let the agent pick from the company context
+  brief?: SavedBrief; // agreed with the agent first (agent start only)
 }

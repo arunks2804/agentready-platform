@@ -1,7 +1,7 @@
 // Products, technology profiles and company goals. A product optionally pins a design system and a tech profile;
 // company goals are what every agent's recommendation is reasoned against.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Boxes, Check, Cpu, Package, Palette, Plus, Rocket, Sparkles, Target, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Boxes, Check, Compass, Cpu, Package, Palette, Plus, Rocket, Sparkles, Target, X } from "lucide-react";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import type { CompanyContext, DesignSystem, Product, TechChoice, TechProfile } from "../api/standards";
@@ -346,6 +346,15 @@ export function CompanyPage() {
         Every agent reads this. Recommendations explain themselves against these goals, in this order, so when two goals pull in different directions the ranking decides.
       </Head>
       {!canEdit && <div className="notice" role="status">Read only: changing company goals needs the PM or tech-lead role.</div>}
+      <section className="card card-pad stack north-star" style={{ marginBottom: 22 }}>
+        <SecTitle icon={Compass}>North star</SecTitle>
+        <p className="small muted" style={{ margin: 0 }}>One sentence every product must serve. Agents check each new product and design system against it first.</p>
+        {canEdit ? (
+          <textarea className="input serif north-star-text" rows={2} value={c.north_star ?? ""} aria-label="North star" placeholder="e.g. Help our customers become emission-free." onChange={(e) => edit({ north_star: e.target.value })} />
+        ) : (
+          <p className="serif north-star-text" style={{ margin: 0 }}>{c.north_star || <span className="muted">Not set yet.</span>}</p>
+        )}
+      </section>
       <section className="card card-pad stack">
         <SecTitle icon={Target} aside={c.updated_at ? <span className="tiny muted">Updated by {c.updated_by} {ago(c.updated_at)}</span> : undefined}>Goals, most important first</SecTitle>
         <ol className="goal-list">
@@ -388,7 +397,7 @@ export function CompanyPage() {
         <div className="save-bar" role="region" aria-label="Unsaved changes">
           <span className="grow small"><b>Unsaved changes.</b> Agents keep using the saved goals until you save.</span>
           <button type="button" className="btn" onClick={() => setDirty(false)}>Undo changes</button>
-          <button type="button" className="btn btn-primary" disabled={save.isPending || c.goals.some((g) => !g.title.trim())} onClick={() => save.mutate({ ...c, goals: c.goals.filter((g) => g.title.trim()) })}>Save goals</button>
+          <button type="button" className="btn btn-primary" disabled={save.isPending || c.goals.some((g) => !g.title.trim())} onClick={() => save.mutate({ name: c.name, north_star: (c.north_star ?? "").trim(), goals: c.goals.filter((g) => g.title.trim()), constraints: c.constraints, team: c.team, scale: c.scale })}>Save goals</button>
         </div>
       )}
     </div>
