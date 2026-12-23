@@ -2,6 +2,7 @@
 // returns a proposal after a few seconds, labelled with the configured model that would have produced it.
 import type { Api } from "../api/client";
 import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Product, TechProfile } from "../api/standards";
+import { allAreas, DOMAIN_PACKS } from "./domains";
 import * as S from "./standards";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -13,7 +14,7 @@ const HEX = /#[0-9a-f]{6}\b/i;
 
 type StandardsApi = Pick<
   Api,
-  | "getCompany" | "updateCompany" | "libraryCatalog" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "saveDesignSystemDraft"
+  | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "saveDesignSystemDraft"
   | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
   | "publishTechProfile" | "listProducts" | "getProduct" | "setProductStandards" | "decideProduct"
 >;
@@ -24,6 +25,18 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
   const systems = S.designSystems();
   const profiles = S.techProfiles();
   const products = S.products();
+
+  // "agent": the Design System agent picks domains from the company context (Nova is a payments company).
+  const pickDomains = (ids: string[] | undefined, start: string): DesignSystemVersion["domains"] => {
+    const agent = !ids?.length || ids.includes("agent");
+    const chosen = agent ? (start === "manual" ? [] : ["payments"]) : ids.filter((i) => DOMAIN_PACKS.some((p) => p.id === i));
+    return chosen.map((pack) => ({
+      pack,
+      areas: allAreas(),
+      status: agent ? "proposed" : "guidance",
+      reason: agent ? "The agent chose this from Nova's goals and products (payments for merchants)." : "Chosen when the design system was created.",
+    }));
+  };
 
   const can = (...need: string[]) => roles().some((r) => need.includes(r) || r === "platform-admin");
   const must = (what: string, ...need: string[]) => {
@@ -59,6 +72,7 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       return clone(company);
     },
     libraryCatalog: async () => (await latency(), clone(catalog)),
+    domainPacks: async () => (await latency(), clone(DOMAIN_PACKS)),
     listDesignSystems: async () => (await latency(), systems.map(out)),
     getDesignSystem: async (id) => (await latency(), out(ds(id))),
     createDesignSystem: async (body) => {
@@ -81,6 +95,7 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
         libraries: base.libraries.map((l) => ({ ...l, status: l.library === "none" ? "guidance" : "proposed", reason: body.start === "manual" ? "Platform default; change it if you prefer another." : l.reason })),
         components: base.components.map((c) => ({ ...c, status: "proposed" })),
         rules: base.rules.filter((r) => r.source === "platform"),
+        domains: pickDomains(body.domains, body.start),
       };
       const decisions = body.start === "agent" ? [{ ...clone(S.designSystems()[0].decisions[1]), id: "d-lib", status: "proposed" as const, chosen: undefined, decided_by: undefined, question: `Which primary component library should ${body.name.trim()} use?` }] : [];
       const d: DesignSystem = { id, name: body.name.trim(), description: body.description.trim(), owner: user(), source: body.start === "agent" ? "agent" : body.start === "import" ? "imported" : "manual", current: 0, versions: [draft], decisions, used_by: [] };

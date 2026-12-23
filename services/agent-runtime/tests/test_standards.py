@@ -170,3 +170,25 @@ def test_lint_kit_rules_unchanged_for_kit_apps():
 def test_prototype_carries_a_theme():
     p = Prototype.model_validate({**proto(SHADCN_APP), "theme": {"primary": "#1f7a5c", "logo_text": "N"}})
     assert p.foundation == "shadcn" and p.theme and p.theme.primary == "#1f7a5c"
+
+
+def test_design_system_proposal_domains():
+    base = {
+        "brand": {"primary": "#1f7a5c", "logo_text": "N"},
+        "tone": ["calm", "plain"],
+        "libraries": [{"kind": "primary", "library": "shadcn", "reason": "Owns the code; matches the React stack."}],
+    }
+    p = DesignSystemProposal.model_validate(
+        {
+            **base,
+            "domains": [{"pack": "payments", "areas": ["tables", "statuses"], "reason": "Merchants see payments."}],
+        }
+    )
+    assert p.domains[0].areas == ["tables", "statuses"]
+    with pytest.raises(ValidationError):
+        DesignSystemProposal.model_validate(
+            {
+                **base,
+                "domains": [{"pack": "payments", "areas": ["buttons"], "reason": "Buttons never change by domain."}],
+            }
+        )

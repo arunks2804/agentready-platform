@@ -1,3 +1,4 @@
+/* eslint-disable react-hooks/rules-of-hooks -- each screen's render() runs inside a React component (ui.screen wraps it) */
 // The component library, rendered by the real foundation in the company's brand. Every component in every state,
 // with when to use it. Runs in the prototype sandbox like any prototype (ui = the shadcn foundation).
 const { html, icons: I, Button, Badge, Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter, Input, Textarea, Label, Field,
@@ -6,9 +7,13 @@ const { html, icons: I, Button, Badge, Card, CardHeader, CardTitle, CardDescript
   DropdownMenuItem, DropdownMenuSeparator, Tooltip, Alert, AlertTitle, AlertDescription, Progress, Skeleton, Separator, Avatar, Table,
   TableHeader, TableBody, TableRow, TableHead, TableCell, Empty, React } = ui;
 
+// DS is set by the host: { title, brand, domains }. Each domain carries only the component groups the designer switched on.
+const CFG = typeof DS !== "undefined" ? DS : { title: "Component library", brand: "◆", domains: [] };
+const DOMAINS = CFG.domains || [];
+
 ui.app({
-  title: "Component library",
-  brand: "◆",
+  title: CFG.title || "Component library",
+  brand: CFG.brand || "◆",
   home: "foundations",
   nav: [
     { id: "foundations", label: "Foundations", icon: "Palette" },
@@ -18,6 +23,7 @@ ui.app({
     { id: "data", label: "Data display", icon: "LayoutDashboard" },
     { id: "overlays", label: "Overlays", icon: "Layers" },
     { id: "patterns", label: "Patterns", icon: "Sparkles" },
+    ...(DOMAINS.length ? [{ id: "domain", label: DOMAINS.length === 1 ? DOMAINS[0].name : "Domain", icon: "Blocks" }] : []),
   ],
 });
 
@@ -193,5 +199,94 @@ ui.screen("patterns", {
       ${Section("Page header", "a title that says what the page is, one sentence of purpose, and the primary action", html`
         <div class="flex flex-wrap items-start justify-between gap-4"><div class="grid gap-1"><h1 class="text-2xl font-semibold tracking-tight">Receipts</h1><p class="text-muted-foreground">Every receipt sent to a customer, newest first.</p></div><${Button}><${I.Zap}/>Settle a test payment<//></div>`)}
     `);
+  },
+});
+
+// ---------- Domain: business-specific parts, built from the basic components above ----------
+const DomainTag = (d) => html`<${Badge} variant="outline" class="font-normal">${d.name}<//>`;
+const DSection = (d, name, when, children) => html`<section class="grid gap-3">
+  <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+    <h2 class="flex items-center gap-2 text-base font-semibold">${name} ${DomainTag(d)}</h2>
+    <p class="text-sm text-muted-foreground">${when}</p>
+  </div>
+  <div class="rounded-xl border border-border bg-background p-6">${children}</div>
+</section>`;
+
+const BarChart = (c) => {
+  const max = Math.max(...c.values) || 1;
+  const fmtv = (v) => (c.unit === "€" ? "€" + v.toLocaleString("en-GB") : v.toLocaleString("en-GB") + (c.unit ? (c.unit === "%" ? "%" : " " + c.unit) : ""));
+  return html`<figure class="grid gap-3">
+    <figcaption class="text-sm font-medium">${c.name}</figcaption>
+    <div class="flex h-32 items-end gap-2" role="img" aria-label=${c.name + ": " + c.labels.map((l, i) => l + " " + fmtv(c.values[i])).join(", ")}>
+      ${c.values.map((v, i) => html`<div class="group relative flex h-full flex-1 flex-col justify-end">
+        <div class="rounded-t bg-primary/85 transition-colors group-hover:bg-primary" style=${{ height: Math.max(4, (v / max) * 100) + "%" }}></div>
+        <span class="pointer-events-none absolute -top-6 left-1/2 hidden -translate-x-1/2 rounded bg-foreground px-1.5 py-0.5 text-xs whitespace-nowrap text-background group-hover:block">${fmtv(v)}</span>
+      </div>`)}
+    </div>
+    <div class="flex gap-2 text-xs text-muted-foreground">${c.labels.map((l) => html`<span class="flex-1 text-center">${l}</span>`)}</div>
+  </figure>`;
+};
+
+const DomainComponent = (c) => {
+  const d = c.data || {};
+  const badge = d.badge ? html`<${Badge} variant=${d.tone || "secondary"}>${d.badge}<//>` : "";
+  if (c.layout === "row")
+    return html`<div class="flex items-center gap-4 rounded-lg border border-border p-4">
+      <div class="grid min-w-0 flex-1 gap-0.5"><span class="truncate font-medium">${d.title}</span><span class="truncate text-sm text-muted-foreground">${d.subtitle}</span></div>
+      <span class="font-medium tabular-nums">${d.value}</span>${badge}</div>`;
+  if (c.layout === "timeline")
+    return html`<ol class="grid gap-4">${(d.steps || []).map((s) => html`<li class="flex items-start gap-3">
+      ${s.done ? html`<${I.CircleCheck} class="mt-0.5 size-5 text-primary" aria-hidden="true"/>` : html`<${I.Circle} class="mt-0.5 size-5 text-muted-foreground" aria-hidden="true"/>`}
+      <div class="grid gap-0.5"><span class=${s.done ? "font-medium" : "font-medium text-muted-foreground"}>${s.label}</span><span class="text-sm text-muted-foreground">${s.time}</span></div>
+      <span class="sr-only">${s.done ? "done" : "not yet"}</span></li>`)}</ol>`;
+  if (c.layout === "summary")
+    return html`<dl class="grid gap-2 text-sm">${(d.lines || []).map((l) => html`<div class="flex justify-between gap-6"><dt class="text-muted-foreground">${l.label}</dt><dd class="tabular-nums">${l.value}</dd></div>`)}
+      ${d.total ? html`<${Separator} class="my-1"/><div class="flex justify-between gap-6 text-base font-semibold"><dt>${d.total.label}</dt><dd class="tabular-nums">${d.total.value}</dd></div>` : ""}</dl>`;
+  if (c.layout === "header")
+    return html`<div class="flex flex-wrap items-center gap-4"><${Avatar} name=${d.name}/><div class="grid gap-0.5"><span class="text-lg font-semibold">${d.name}</span>
+      <div class="flex flex-wrap gap-x-5 gap-y-1 text-sm">${(d.facts || []).map((f) => html`<span><span class="text-muted-foreground">${f.label}</span> ${f.value}</span>`)}</div></div></div>`;
+  if (c.layout === "meter") {
+    const pct = Math.round((d.value / d.max) * 100);
+    return html`<div class="grid gap-2"><div class="flex justify-between text-sm"><span class="font-medium">${d.label}</span><span class="tabular-nums text-muted-foreground">${d.value.toLocaleString("en-GB")} of ${d.max.toLocaleString("en-GB")} ${d.unit}</span></div>
+      <${Progress} value=${pct} aria-label=${d.label}/><span class="text-xs text-muted-foreground">${pct}% used</span></div>`;
+  }
+  return html`<${Card} class="max-w-xs gap-3 py-5"><${CardHeader} class="px-5"><div class="flex items-start justify-between gap-3"><${CardTitle}>${d.title}<//>${badge}</div><${CardDescription}>${d.subtitle}<//><//>
+    <${CardContent} class="px-5 text-lg font-semibold tabular-nums">${d.value}<//><//>`;
+};
+
+const DomainField = (dom, f) => {
+  const id = dom.id + "-" + f.id;
+  if (f.kind === "select") return html`<${Field} id=${id} label=${f.label} hint=${f.hint}><${Select} id=${id} options=${f.options.map((o) => ({ value: o, label: o }))} placeholder="Choose…"/><//>`;
+  if (f.kind === "secure")
+    return html`<${Field} id=${id} label=${f.label} hint=${f.hint}><div class="relative"><${I.Lock} class="absolute top-2.5 left-3 size-4 text-muted-foreground" aria-hidden="true"/><${Input} id=${id} class="pl-9" disabled placeholder=${f.placeholder}/></div><//>`;
+  if (f.kind === "money")
+    return html`<${Field} id=${id} label=${f.label} hint=${f.hint}><div class="relative"><span class="absolute top-2 left-3 text-sm text-muted-foreground">€</span><${Input} id=${id} class="pl-7 text-right tabular-nums" inputmode="decimal" placeholder=${f.placeholder}/></div><//>`;
+  return html`<${Field} id=${id} label=${f.label} hint=${f.hint}><${Input} id=${id} inputmode=${f.kind === "number" ? "numeric" : undefined} placeholder=${f.placeholder}/><//>`;
+};
+
+ui.screen("domain", {
+  title: "Domain",
+  render() {
+    return Page(
+      DOMAINS.length === 1 ? DOMAINS[0].name : "Domain",
+      "Parts made for this business, built from the basic components so they match the brand. Only the groups the designer switched on are shown.",
+      html`${DOMAINS.map((d) => html`
+        ${d.tables ? DSection(d, "Table columns", "numbers and money right-aligned; IDs in monospace", html`
+          <${Table}>
+            <${TableHeader}><${TableRow}>${d.tables.map((t) => html`<${TableHead} class=${t.align === "right" ? "text-right" : ""}>${t.name}<//>`)}${d.statuses ? html`<${TableHead}>Status<//>` : ""}<//><//>
+            <${TableBody}>${[0, 1, 2].map((i) => html`<${TableRow}>
+              ${d.tables.map((t) => html`<${TableCell} class=${(t.align === "right" ? "text-right tabular-nums " : "") + (t.mono ? "font-mono text-xs" : "")}>${t.samples[i] || ""}<//>`)}
+              ${d.statuses ? html`<${TableCell}><${Badge} variant=${d.statuses[i % d.statuses.length].tone}>${d.statuses[i % d.statuses.length].label}<//><//>` : ""}<//>`)}<//>
+          <//>
+          <p class="mt-4 grid gap-1 text-xs text-muted-foreground">${d.tables.map((t) => html`<span><b class="font-medium text-foreground">${t.name}:</b> ${t.format}</span>`)}</p>`) : ""}
+        ${d.forms ? DSection(d, "Form fields", "labels above, a hint that says what's expected", html`<div class="grid max-w-md gap-5">${d.forms.map((f) => DomainField(d, f))}</div>`) : ""}
+        ${d.statuses ? DSection(d, "Status badges", "a word and a colour, never colour alone", html`<div class="grid gap-3">${d.statuses.map((st) => html`<div class="flex items-center gap-3"><span class="w-40 shrink-0"><${Badge} variant=${st.tone}>${st.label}<//></span><span class="text-sm text-muted-foreground">${st.meaning}</span></div>`)}</div>`) : ""}
+        ${d.charts ? DSection(d, "Charts", "one measure per chart, with units", html`<div class="grid gap-8 md:grid-cols-2">${d.charts.map(BarChart)}</div>
+          <p class="mt-4 text-xs text-muted-foreground">A simple stand-in drawn in your brand; the chosen charts library is used at the Build stage.</p>`) : ""}
+        ${d.components ? DSection(d, "Domain components", "made from the basic components, so a brand change updates them too", html`<div class="grid gap-8">${d.components.map((c) => html`<div class="grid gap-2"><div class="flex flex-wrap items-baseline gap-x-3"><h3 class="text-sm font-semibold">${c.name}</h3><span class="text-sm text-muted-foreground">${c.purpose}</span></div><div class="max-w-xl">${DomainComponent(c)}</div></div>`)}</div>`) : ""}
+        ${d.rules ? DSection(d, "Rules and words", "agents follow these when they design for this domain", html`<ul class="grid list-disc gap-1.5 pl-5 text-sm">${d.rules.map((r) => html`<li>${r}</li>`)}</ul>
+          <div class="mt-4 flex flex-wrap gap-2">${(d.words || []).map((w) => html`<span class="rounded-md bg-muted px-2 py-1 text-xs">Say <b class="font-medium">${w.say}</b>, not ${w.avoid}</span>`)}</div>`) : ""}
+      `)}`,
+    );
   },
 });

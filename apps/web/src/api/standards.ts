@@ -70,6 +70,42 @@ export interface LibraryEntry {
   support: Support; // live: prototypes render with the real library
 }
 
+// ---------- Domain packs ----------
+/** The component groups a domain can change. Basic elements (buttons, inputs, dialogs) never change by domain. */
+export type DomainArea = "tables" | "forms" | "statuses" | "charts" | "components" | "rules";
+export type Tone = "default" | "secondary" | "outline" | "success" | "warning" | "destructive";
+export interface ColumnType { id: string; name: string; align: "left" | "right"; format: string; samples: string[]; mono?: boolean }
+export interface DomainField { id: string; label: string; kind: "text" | "number" | "money" | "select" | "secure"; placeholder?: string; hint: string; options?: string[] }
+export interface DomainStatus { id: string; label: string; tone: Tone; meaning: string }
+export interface DomainChart { id: string; name: string; unit: string; labels: string[]; values: number[] }
+export interface DomainComponent {
+  id: string;
+  name: string;
+  purpose: string;
+  layout: "row" | "timeline" | "summary" | "header" | "meter" | "card"; // built from the foundation's basic components
+  data: Record<string, unknown>;
+}
+export interface DomainPack {
+  id: string;
+  name: string;
+  icon: string;
+  summary: string;
+  tables: ColumnType[];
+  forms: DomainField[];
+  statuses: DomainStatus[];
+  charts: DomainChart[];
+  components: DomainComponent[];
+  rules: string[];
+  words: { say: string; avoid: string }[];
+}
+/** A domain added to a design system, and which component groups it applies to. */
+export interface DSDomain {
+  pack: string;
+  areas: Record<DomainArea, boolean>;
+  status: ItemStatus;
+  reason: string;
+}
+
 // ---------- Design systems ----------
 export interface BrandTokens {
   primary: string; // hex; accessible shades are derived from it
@@ -116,6 +152,7 @@ export interface DesignSystemVersion {
   libraries: DSLibraryChoice[];
   components: DSComponent[];
   rules: DSRule[];
+  domains: DSDomain[];
 }
 export interface DesignSystem {
   id: string;
@@ -173,11 +210,12 @@ export interface Product {
 }
 
 /** What a person can change on a design system draft. */
-export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components">>;
+export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains">>;
 export interface NewDesignSystem {
   name: string;
   description: string;
   start: "agent" | "import" | "manual";
   guidelines?: string; // pasted brand guidelines or a website address, for "import"
   preferences?: { library?: string; feel?: string }; // for "agent"
+  domains?: string[]; // domain pack ids, or ["agent"] to let the agent pick from the company context
 }

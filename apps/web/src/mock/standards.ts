@@ -1,5 +1,5 @@
 // Demo data for company goals, the component-library catalog, design systems, tech profiles and products.
-import type { CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
+import type { DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
 
 const ago = (days: number) => new Date(Date.now() - days * 864e5).toISOString();
 
@@ -58,7 +58,7 @@ const rules = (company: string[]) => [
   ...company.map((text, i) => ({ id: `c${i}`, text, source: "company" as const, status: "guidance" as const })),
 ];
 
-const merchantV1: DesignSystemVersion = {
+const merchantV1: BaseVersion = {
   version: 1,
   state: "published",
   published_at: ago(240),
@@ -95,7 +95,7 @@ const merchantV1: DesignSystemVersion = {
   ],
   rules: rules(["Money always shows the currency and two decimals.", "Never show a full card number: last 4 digits only.", "Dates in the merchant's locale; times in their time zone."]),
 };
-const merchantV2: DesignSystemVersion = {
+const merchantV2: BaseVersion = {
   ...structuredClone(merchantV1),
   version: 2,
   published_at: ago(14),
@@ -190,7 +190,8 @@ const chartsDecision: DecisionRecord = {
   others: [{ id: "none", title: "No charts", reason: "R2 asks for a trend over time, which a table can't show at a glance." }],
 };
 
-export const designSystems = (): DesignSystem[] => [
+type BaseVersion = Omit<DesignSystemVersion, "domains">;
+const baseDesignSystems = (): (Omit<DesignSystem, "versions"> & { versions: BaseVersion[] })[] => [
   {
     id: "nova-merchant",
     name: "Nova Merchant",
@@ -361,3 +362,21 @@ export const products = (): Product[] => [
   { id: "ops-console", name: "Ops Console", description: "Internal tool for support and operations.", kind: "existing", repos: ["nova-ops-console"], design_system: { id: "nova-internal", version: 1 }, tech_profile: null, stack: { source: "repos", items: ["React + TypeScript", "MUI", "Python + FastAPI"], note: "Read from nova-ops-console: package.json and pyproject.toml." }, decisions: [], runs: 1 },
   { id: "loyalty", name: "Nova Loyalty", description: "Stamp cards and rewards merchants offer their regular customers.", kind: "new", repos: [], design_system: null, tech_profile: null, stack: { source: "company", items: ["React + TypeScript", "Python + FastAPI", "PostgreSQL", "AWS EKS"], note: "No code yet. Inferred from how Nova's 7 other services are built; the Architect will propose options at the Design stage." }, decisions: [loyaltyDecision], runs: 0 },
 ];
+
+const on = (except: DomainArea[] = []) =>
+  Object.fromEntries((["tables", "forms", "statuses", "charts", "components", "rules"] as DomainArea[]).map((a) => [a, !except.includes(a)])) as Record<DomainArea, boolean>;
+
+/** Demo design systems with their domains: Nova Merchant added Payments in v2; Internal Tools uses parts of B2B SaaS. */
+export const designSystems = (): DesignSystem[] =>
+  baseDesignSystems().map((d) => ({
+    ...d,
+    versions: d.versions.map((v) => ({
+      ...v,
+      domains:
+        d.id === "nova-merchant"
+          ? v.version >= 2
+            ? [{ pack: "payments", areas: on(["charts"]), status: "guidance" as const, reason: "Nova is a payments company. Charts are off until the charts library is chosen." }]
+            : []
+          : [{ pack: "saas", areas: on(["forms", "charts"]), status: "guidance" as const, reason: "Internal tools manage merchant accounts and plans; the team uses its own forms." }],
+    })),
+  }));

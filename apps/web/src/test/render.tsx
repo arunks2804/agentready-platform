@@ -29,6 +29,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     getCompany: vi.fn(),
     updateCompany: vi.fn(),
     libraryCatalog: vi.fn(),
+    domainPacks: vi.fn(),
     listDesignSystems: vi.fn(),
     getDesignSystem: vi.fn(),
     createDesignSystem: vi.fn(),

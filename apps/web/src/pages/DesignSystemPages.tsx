@@ -1,11 +1,12 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Boxes, Check, CircleAlert, Layers, Lock, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, Lock, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
-import type { BrandTokens, DesignSystem, DesignSystemVersion, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import type { BrandTokens, DesignSystem, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import { DomainTab, DomainPicker, resolveDomains, type ResolvedDomain } from "./DomainTab";
 import { OptionsDecision, StatusLegend, StatusTag } from "../components/Standards";
 import { Empty, ErrorBox, Skeleton } from "../components/ui";
 import { SecTitle } from "../components/views/common";
@@ -56,7 +57,9 @@ export function libraryWarnings(cat: LibraryEntry[], choice: DSLibraryChoice, al
   return w;
 }
 
-export function galleryPrototype(brand: BrandTokens, name: string): Prototype {
+/** The component library preview. Domain data is handed to the gallery as a constant it reads (see shadcn.gallery.js). */
+export function galleryPrototype(brand: BrandTokens, name: string, domains: ResolvedDomain[] = []): Prototype {
+  const ds = { title: `${name} library`, brand: brand.logo_text, domains };
   return {
     foundation: "shadcn",
     theme: brand,
@@ -64,7 +67,7 @@ export function galleryPrototype(brand: BrandTokens, name: string): Prototype {
     brand: brand.logo_text,
     schema_sql: "",
     seed_sql: "",
-    app_js: gallery,
+    app_js: `const DS = ${JSON.stringify(ds)};\n${gallery}`,
     screens: [],
     try_this: [],
     principles: [],
@@ -167,7 +170,8 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
   const qc = useQueryClient();
   const nav = useNavigate();
   const toast = useToast();
-  const [f, setF] = useState<NewDesignSystem>({ name: "", description: "", start: "agent", guidelines: "", preferences: { library: "agent", feel: "" } });
+  const [f, setF] = useState<NewDesignSystem>({ name: "", description: "", start: "agent", guidelines: "", preferences: { library: "agent", feel: "" }, domains: ["agent"] });
+  const packs = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
   const [err, setErr] = useState<string | null>(null);
   const create = useMutation({
     mutationFn: () => api.createDesignSystem(f),
@@ -223,6 +227,7 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
             </label>
           ))}
         </fieldset>
+        <DomainPicker packs={packs.data ?? []} value={f.domains ?? []} agent={f.start !== "manual"} onChange={(domains) => setF({ ...f, domains })} />
         {f.start === "agent" && (
           <div className="stack" style={{ gap: 12 }}>
             <label className="stack" style={{ gap: 6 }}>
@@ -259,9 +264,10 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
 }
 
 // ---------- Detail ----------
-type Tab = "brand" | "libraries" | "components" | "rules" | "versions";
-type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components">;
-const pick = (v: DesignSystemVersion): Work => structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components });
+type Tab = "brand" | "libraries" | "domain" | "components" | "rules" | "versions";
+type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains">;
+const pick = (v: DesignSystemVersion): Work =>
+  structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [] });
 
 export function DesignSystemPage() {
   const { id = "" } = useParams();
@@ -270,6 +276,7 @@ export function DesignSystemPage() {
   const toast = useToast();
   const q = useQuery({ queryKey: ["design-system", id], queryFn: () => api.getDesignSystem(id) });
   const cat = useQuery({ queryKey: ["library-catalog"], queryFn: api.libraryCatalog });
+  const packsQ = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
   const [tab, setTab] = useState<Tab>("brand");
   const [viewing, setViewing] = useState<number | null>(null);
   const [work, setWork] = useState<Work | null>(null);
@@ -302,9 +309,12 @@ export function DesignSystemPage() {
   };
   const nextVersion = draft ? draft.version : d.current + 1;
   const catalog = cat.data ?? [];
+  const packs: DomainPack[] = packsQ.data ?? [];
+  const domains = resolveDomains(packs, work.domains);
   const tabs: [Tab, string, typeof Palette][] = [
     ["brand", "Brand", Palette],
     ["libraries", "Libraries", Layers],
+    ["domain", "Domain", Blocks],
     ["components", "Components", Shapes],
     ["rules", "Rules and words", Type],
     ["versions", "Versions and usage", Rocket],
@@ -353,11 +363,12 @@ export function DesignSystemPage() {
           <button key={k} role="tab" type="button" className="tab" aria-selected={tab === k} onClick={() => setTab(k)}>
             <Icon size={15} aria-hidden /> {label}
             {k === "libraries" && openDecisions > 0 && <span className="badge warn">{openDecisions} to decide</span>}
+            {k === "domain" && work.domains.length > 0 && <span className="badge">{work.domains.length}</span>}
           </button>
         ))}
       </div>
 
-      {tab === "brand" && <BrandTab work={work} name={d.name} editable={editable} onChange={change} />}
+      {tab === "brand" && <BrandTab work={work} name={d.name} domains={domains} editable={editable} onChange={change} />}
       {tab === "libraries" && (
         <LibrariesTab work={work} catalog={catalog} editable={editable} onChange={change}>
           {d.decisions.map((rec) => (
@@ -365,7 +376,8 @@ export function DesignSystemPage() {
           ))}
         </LibrariesTab>
       )}
-      {tab === "components" && <ComponentsTab work={work} name={d.name} catalog={catalog} />}
+      {tab === "domain" && <DomainTab packs={packs} value={work.domains} editable={editable} onChange={(next: DSDomain[]) => change({ domains: next })} onPreview={() => setTab("components")} />}
+      {tab === "components" && <ComponentsTab work={work} name={d.name} catalog={catalog} domains={domains} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
@@ -411,14 +423,16 @@ function useDebounced<T>(v: T, ms: number) {
   return out;
 }
 
-function BrandTab({ work, name, editable, onChange }: { work: Work; name: string; editable: boolean; onChange: (p: Partial<Work>) => void }) {
+function BrandTab({ work, name, domains, editable, onChange }: { work: Work; name: string; domains: ResolvedDomain[]; editable: boolean; onChange: (p: Partial<Work>) => void }) {
   const b = work.brand;
   const [hex, setHex] = useState(b.primary);
   useEffect(() => setHex(b.primary), [b.primary]);
   const set = (p: Partial<BrandTokens>) => onChange({ brand: { ...b, ...p } });
   const theme = brandTheme(b);
   const preview = useDebounced(b, 400);
-  const proto = useMemo(() => galleryPrototype(preview, name), [preview, name]);
+  const domainKey = JSON.stringify(domains);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- domainKey stands in for domains
+  const proto = useMemo(() => galleryPrototype(preview, name, domains), [preview, name, domainKey]);
   const onBrand = contrast(theme.vars.primary, theme.vars["primary-foreground"]);
   const asText = contrast(theme.vars.link, "#ffffff");
   return (
@@ -585,10 +599,12 @@ function LibrariesTab({ work, catalog, editable, onChange, children }: { work: W
 }
 
 // ---------- Components ----------
-function ComponentsTab({ work, name, catalog }: { work: Work; name: string; catalog: LibraryEntry[] }) {
+function ComponentsTab({ work, name, catalog, domains }: { work: Work; name: string; catalog: LibraryEntry[]; domains: ResolvedDomain[] }) {
   const primary = work.libraries.find((l) => l.kind === "primary");
   const lib = catalog.find((c) => c.id === primary?.library);
-  const proto = useMemo(() => galleryPrototype(work.brand, name), [work.brand, name]);
+  const domainKey = JSON.stringify(domains);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- domainKey stands in for domains
+  const proto = useMemo(() => galleryPrototype(work.brand, name, domains), [work.brand, name, domainKey]);
   return (
     <div className="stack-lg">
       {lib && lib.support !== "live" && (

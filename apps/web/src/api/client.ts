@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { CompanyContext, DesignSystem, DesignSystemDraft, LibraryEntry, NewDesignSystem, Pin, Product, TechChoice, TechProfile } from "./standards";
+import type { CompanyContext, DesignSystem, DesignSystemDraft, DomainPack, LibraryEntry, NewDesignSystem, Pin, Product, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -83,6 +83,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
     getCompany: () => call<CompanyContext>("GET", "/v1/company"),
     updateCompany: (body: Partial<CompanyContext>) => call<CompanyContext>("PATCH", "/v1/company", body),
     libraryCatalog: () => call<LibraryEntry[]>("GET", "/v1/libraries"),
+    domainPacks: () => call<DomainPack[]>("GET", "/v1/domain-packs"),
     listDesignSystems: () => call<DesignSystem[]>("GET", "/v1/design-systems"),
     getDesignSystem: (id: string) => call<DesignSystem>("GET", `/v1/design-systems/${encodeURIComponent(id)}`),
     createDesignSystem: (body: NewDesignSystem) => call<DesignSystem>("POST", "/v1/design-systems", body),

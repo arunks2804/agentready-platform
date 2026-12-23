@@ -175,6 +175,17 @@ class LibraryChoice(BaseModel):
     reason: str = Field(min_length=5, max_length=240)
 
 
+DomainArea = Literal["tables", "forms", "statuses", "charts", "components", "rules"]
+
+
+class DomainChoice(BaseModel):
+    """A domain pack added to a design system, and the component groups it should change."""
+
+    pack: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,30}$", description="A domain pack id from <domains>")
+    areas: list[DomainArea] = Field(min_length=1, max_length=6)
+    reason: str = Field(min_length=5, max_length=240)
+
+
 class DesignSystemProposal(BaseModel):
     """What the Design System agent proposes. Everything in it is 'proposed' until a design lead saves it."""
 
@@ -183,6 +194,7 @@ class DesignSystemProposal(BaseModel):
     words: list[WordChoice] = Field(default_factory=list, max_length=12)
     libraries: list[LibraryChoice] = Field(min_length=1, max_length=5)
     rules: list[str] = Field(default_factory=list, max_length=10, description="Company rules, beyond the platform's")
+    domains: list[DomainChoice] = Field(default_factory=list, max_length=3)
     decisions: list[Decision] = Field(default_factory=list, max_length=4)
     notes: list[str] = Field(default_factory=list, max_length=6)
 
