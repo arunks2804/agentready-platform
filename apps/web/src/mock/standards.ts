@@ -1,4 +1,5 @@
 // Demo data for company goals, the component-library catalog, design systems, tech profiles and products.
+import { withDefaults } from "../prototype/theme";
 import type { DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
 
 const ago = (days: number) => new Date(Date.now() - days * 864e5).toISOString();
@@ -190,7 +191,7 @@ const chartsDecision: DecisionRecord = {
   others: [{ id: "none", title: "No charts", reason: "R2 asks for a trend over time, which a table can't show at a glance." }],
 };
 
-type BaseVersion = Omit<DesignSystemVersion, "domains">;
+type BaseVersion = Omit<DesignSystemVersion, "domains" | "styles">;
 const baseDesignSystems = (): (Omit<DesignSystem, "versions"> & { versions: BaseVersion[] })[] => [
   {
     id: "nova-merchant",
@@ -372,6 +373,11 @@ export const designSystems = (): DesignSystem[] =>
     ...d,
     versions: d.versions.map((v) => ({
       ...v,
+      // Internal Tools is dense: compact tables with every border, square buttons, flat cards.
+      styles:
+        d.id === "nova-internal"
+          ? withDefaults({ button: { shape: "square", weight: "medium", size: "compact" }, table: { density: "compact", stripes: true, borders: "all", header: "shaded" }, card: { style: "border", padding: "compact" } })
+          : withDefaults(v.version >= 2 ? { badge: { shape: "pill", case: "normal" } } : {}),
       domains:
         d.id === "nova-merchant"
           ? v.version >= 2

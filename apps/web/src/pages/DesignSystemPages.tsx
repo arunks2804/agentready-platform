@@ -5,14 +5,16 @@ import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, Lock, Palette, Plu
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
-import type { BrandTokens, DesignSystem, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import type { BrandTokens, ComponentKey, ComponentStyles, DesignSystem, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import { ComponentPanel, type Pending } from "./ComponentPanel";
+import { OPTIONS } from "./componentAsk";
 import { DomainTab, DomainPicker, resolveDomains, type ResolvedDomain } from "./DomainTab";
 import { OptionsDecision, StatusLegend, StatusTag } from "../components/Standards";
 import { Empty, ErrorBox, Skeleton } from "../components/ui";
 import { SecTitle } from "../components/views/common";
 import { ago, plural } from "../format";
 import gallery from "../prototype/gallery/shadcn.gallery.js?raw";
-import { brandTheme, contrast, FONTS, isHex } from "../prototype/theme";
+import { brandTheme, contrast, FONTS, isHex, withDefaults } from "../prototype/theme";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -58,9 +60,10 @@ export function libraryWarnings(cat: LibraryEntry[], choice: DSLibraryChoice, al
 }
 
 /** The component library preview. Domain data is handed to the gallery as a constant it reads (see shadcn.gallery.js). */
-export function galleryPrototype(brand: BrandTokens, name: string, domains: ResolvedDomain[] = []): Prototype {
-  const ds = { title: `${name} library`, brand: brand.logo_text, domains };
+export function galleryPrototype(brand: BrandTokens, name: string, domains: ResolvedDomain[] = [], styles?: ComponentStyles, editable = false): Prototype {
+  const ds = { title: `${name} library`, brand: brand.logo_text, domains, editable };
   return {
+    component_styles: styles,
     foundation: "shadcn",
     theme: brand,
     title: `${name} library`,
@@ -265,9 +268,9 @@ function NewDesignSystem({ catalog, onClose }: { catalog: LibraryEntry[]; onClos
 
 // ---------- Detail ----------
 type Tab = "brand" | "libraries" | "domain" | "components" | "rules" | "versions";
-type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains">;
+type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles">;
 const pick = (v: DesignSystemVersion): Work =>
-  structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [] });
+  structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [], styles: withDefaults(v.styles) });
 
 export function DesignSystemPage() {
   const { id = "" } = useParams();
@@ -377,7 +380,7 @@ export function DesignSystemPage() {
         </LibrariesTab>
       )}
       {tab === "domain" && <DomainTab packs={packs} value={work.domains} editable={editable} onChange={(next: DSDomain[]) => change({ domains: next })} onPreview={() => setTab("components")} />}
-      {tab === "components" && <ComponentsTab work={work} name={d.name} catalog={catalog} domains={domains} />}
+      {tab === "components" && <ComponentsTab work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
@@ -432,7 +435,7 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
   const preview = useDebounced(b, 400);
   const domainKey = JSON.stringify(domains);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- domainKey stands in for domains
-  const proto = useMemo(() => galleryPrototype(preview, name, domains), [preview, name, domainKey]);
+  const proto = useMemo(() => galleryPrototype(preview, name, domains, work.styles), [preview, name, domainKey, work.styles]);
   const onBrand = contrast(theme.vars.primary, theme.vars["primary-foreground"]);
   const asText = contrast(theme.vars.link, "#ffffff");
   return (
@@ -599,18 +602,62 @@ function LibrariesTab({ work, catalog, editable, onChange, children }: { work: W
 }
 
 // ---------- Components ----------
-function ComponentsTab({ work, name, catalog, domains }: { work: Work; name: string; catalog: LibraryEntry[]; domains: ResolvedDomain[] }) {
+function ComponentsTab({
+  work,
+  name,
+  catalog,
+  domains,
+  packs,
+  editable,
+  onChange,
+}: {
+  work: Work;
+  name: string;
+  catalog: LibraryEntry[];
+  domains: ResolvedDomain[];
+  packs: DomainPack[];
+  editable: boolean;
+  onChange: (p: Partial<Work>) => void;
+}) {
   const primary = work.libraries.find((l) => l.kind === "primary");
   const lib = catalog.find((c) => c.id === primary?.library);
+  const [selected, setSelected] = useState<ComponentKey>("table");
+  const [goTo, setGoTo] = useState<{ id: string; n: number }>({ id: OPTIONS.table.screen, n: 0 }); // open where the selected component is
+  const [pending, setPending] = useState<Pending | null>(null);
+  const [showBefore, setShowBefore] = useState(false);
+  // The preview shows an Ask suggestion until it's accepted or undone; "Show before" compares with how it is now.
+  const shown = pending && !showBefore ? pending.styles : work.styles;
   const domainKey = JSON.stringify(domains);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- domainKey stands in for domains
-  const proto = useMemo(() => galleryPrototype(work.brand, name, domains), [work.brand, name, domainKey]);
+  const proto = useMemo(() => galleryPrototype(work.brand, name, domains, shown, editable), [work.brand, name, domainKey, shown, editable]);
+  const pick = (c: ComponentKey) => {
+    setSelected(c);
+    setGoTo((g) => ({ id: OPTIONS[c].screen, n: g.n + 1 }));
+  };
   return (
     <div className="stack-lg">
       {lib && lib.support !== "live" && (
         <div className="notice" role="status"><CircleAlert size={15} aria-hidden /> {lib.name} has guidance-only support. This preview shows your brand on shadcn/ui components as a stand-in; agents write real {lib.name} code at the Build stage.</div>
       )}
-      <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={760} />
+      <div className="cp-split">
+        <div style={{ minWidth: 0 }}>
+          <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={760} goTo={goTo} onSelect={(id) => id in OPTIONS && !pending && setSelected(id as ComponentKey)} />
+        </div>
+        <ComponentPanel
+          selected={selected}
+          onSelect={pick}
+          styles={work.styles}
+          domains={work.domains}
+          packs={packs}
+          editable={editable}
+          pending={pending}
+          showBefore={showBefore}
+          onStyles={(styles) => onChange({ styles })}
+          onDomains={(next) => onChange({ domains: next })}
+          onPending={setPending}
+          onShowBefore={setShowBefore}
+        />
+      </div>
       <section>
         <SecTitle icon={Shapes} aside={<span className="tiny muted">{plural(work.components.filter((c) => c.status === "implemented").length, "component")} implemented</span>}>Component inventory</SecTitle>
         <div className="card" style={{ overflow: "hidden" }}>

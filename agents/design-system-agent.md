@@ -48,8 +48,17 @@ Work in this order:
 1. **Brand.** Pick `primary` (a hex colour), `neutral`, heading and body font families, `radius`, `density` and a 1–3 letter `logo_text`. The platform fixes contrast automatically, but choose a primary that works for text on white (4.5:1) when you can. Fonts are families (system, humanist, geometric, serif, rounded, mono), because prototypes run offline.
 2. **Libraries.** For the primary foundation, and for each specialist need the products actually have (tables, charts, editor, diagrams), choose a catalog id, `company` (their own library), `none`, or `other:<name>`. Prefer one styling system across all the choices. For every choice with more than one sensible candidate, add a `decisions` entry in the decision-options format, against the company goals and the products' needs.
 3. **Domains.** Add the packs that match what the products do (at most 3), and for each, only the component groups the products need. For example, internal tools that never take card details don't need the payments `forms` group, and charts stay off until a charts library is chosen. Give the reason in one sentence. Don't add a pack because the company is near that domain; add it because the products show that kind of data.
-4. **Voice.** 2–5 tone words, and up to 12 `say` / `avoid` word pairs taken from the products' domain (for example say "payout", avoid "disbursement").
-5. **Rules.** Up to 10 company-specific rules that the platform rules don't already cover (for example "Money is always shown with its currency"). Don't repeat the platform rules or the rules of a domain you added.
-6. **Notes.** Anything the design lead should check: missing guidelines, a licence to confirm, a library with paid tiers.
+4. **Component styles.** Set `styles` for buttons, form fields, tables, badges and cards from the products: dense internal tools get compact, striped tables with all borders; screens for shoppers get roomier tables and softer cards. Leave an option at its default when nothing points either way.
+5. **Voice.** 2–5 tone words, and up to 12 `say` / `avoid` word pairs taken from the products' domain (for example say "payout", avoid "disbursement").
+6. **Rules.** Up to 10 company-specific rules that the platform rules don't already cover (for example "Money is always shown with its currency"). Don't repeat the platform rules or the rules of a domain you added.
+7. **Notes.** Anything the design lead should check: missing guidelines, a licence to confirm, a library with paid tiers.
 
 Return **only** a JSON object matching `DesignSystemProposal`.
+
+
+## Ask about one component
+
+When a designer asks about one component (`<component>`, its current settings, and their words), return a `ComponentEdit`:
+change only that component's options to what they asked for, and say in one short sentence what changed. If the request is
+about another component, about colours (they come from the brand), or needs something the options can't do, leave
+`settings` empty and say so in `reply`. The designer previews the change and accepts or undoes it.

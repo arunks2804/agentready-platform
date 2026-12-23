@@ -44,7 +44,25 @@ async function store(key: string, bytes: Uint8Array | null) {
 let wasmCache: Promise<ArrayBuffer> | null = null;
 const wasm = () => (wasmCache ??= fetch(wasmUrl).then((r) => r.arrayBuffer()));
 
-export function PrototypeFrame({ p, storageKey, onScreen, height, noData }: { p: Prototype; storageKey: string; onScreen?: (screen: { id: string; title: string }) => void; height?: number; noData?: boolean }) {
+export function PrototypeFrame({
+  p,
+  storageKey,
+  onScreen,
+  height,
+  noData,
+  goTo,
+  onSelect,
+}: {
+  p: Prototype;
+  storageKey: string;
+  onScreen?: (screen: { id: string; title: string }) => void;
+  height?: number;
+  noData?: boolean;
+  /** Open this screen in the prototype (the component library uses it to show the component being edited). */
+  goTo?: { id: string; n: number };
+  /** The component library's Edit buttons report which component to edit. */
+  onSelect?: (id: string) => void;
+}) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
   const [full, setFull] = useState(false);
@@ -74,11 +92,18 @@ export function PrototypeFrame({ p, storageKey, onScreen, height, noData }: { p:
         lastScreen.current = s.id;
         setScreen(s);
         onScreen?.(s);
-      } else if (d.type === "proto:error") setError(String(d.message));
+      } else if (d.type === "proto:select" && d.id) onSelect?.(d.id);
+      else if (d.type === "proto:error") setError(String(d.message));
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [init, storageKey, onScreen]);
+  }, [init, storageKey, onScreen, onSelect]);
+
+  useEffect(() => {
+    if (!goTo) return;
+    lastScreen.current = goTo.id; // also where the next restart lands
+    frame.current?.contentWindow?.postMessage({ type: "proto:go", id: goTo.id }, "*");
+  }, [goTo]);
 
   useEffect(() => {
     if (!full) return;

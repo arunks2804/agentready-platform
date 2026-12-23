@@ -70,6 +70,16 @@ export interface LibraryEntry {
   support: Support; // live: prototypes render with the real library
 }
 
+// ---------- Component styles: how each component looks, set per design system ----------
+export interface ComponentStyles {
+  button: { shape: "square" | "rounded" | "pill"; weight: "medium" | "bold"; size: "compact" | "default" | "large" };
+  input: { style: "outlined" | "filled" | "underlined"; size: "compact" | "default" | "large" };
+  table: { density: "compact" | "normal" | "spacious"; stripes: boolean; borders: "none" | "rows" | "all"; header: "plain" | "shaded" | "bold" };
+  badge: { shape: "rounded" | "pill"; case: "normal" | "upper" };
+  card: { style: "border" | "shadow" | "both"; padding: "compact" | "normal" | "spacious" };
+}
+export type ComponentKey = keyof ComponentStyles;
+
 // ---------- Domain packs ----------
 /** The component groups a domain can change. Basic elements (buttons, inputs, dialogs) never change by domain. */
 export type DomainArea = "tables" | "forms" | "statuses" | "charts" | "components" | "rules";
@@ -153,6 +163,7 @@ export interface DesignSystemVersion {
   components: DSComponent[];
   rules: DSRule[];
   domains: DSDomain[];
+  styles: ComponentStyles;
 }
 export interface DesignSystem {
   id: string;
@@ -210,7 +221,7 @@ export interface Product {
 }
 
 /** What a person can change on a design system draft. */
-export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains">>;
+export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles">>;
 export interface NewDesignSystem {
   name: string;
   description: string;

@@ -105,7 +105,7 @@ export function Select({ options, placeholder, className, ...p }: P<typeof Selec
   const { id, "aria-label": aria, ...root } = p as typeof p & { id?: string };
   return (
     <SelectP.Root {...root}>
-      <SelectP.Trigger id={id} aria-label={aria} className={cn(field, "flex items-center justify-between gap-2 data-[placeholder]:text-muted-foreground", className)}>
+      <SelectP.Trigger data-slot="select-trigger" id={id} aria-label={aria} className={cn(field, "flex items-center justify-between gap-2 data-[placeholder]:text-muted-foreground", className)}>
         <SelectP.Value placeholder={placeholder} />
         <SelectP.Icon>
           <ChevronDown className="size-4 opacity-50" />
@@ -225,14 +225,14 @@ export function Avatar({ name, src, className }: { name: string; src?: string; c
 // ---------- Table ----------
 export const Table = ({ className, ...p }: P<"table">) => (
   <div className="relative w-full overflow-x-auto">
-    <table className={cn("w-full caption-bottom text-sm", className)} {...p} />
+    <table data-slot="table" className={cn("w-full caption-bottom text-sm", className)} {...p} />
   </div>
 );
-export const TableHeader = ({ className, ...p }: P<"thead">) => <thead className={cn("[&_tr]:border-b", className)} {...p} />;
-export const TableBody = ({ className, ...p }: P<"tbody">) => <tbody className={cn("[&_tr:last-child]:border-0", className)} {...p} />;
-export const TableRow = ({ className, ...p }: P<"tr">) => <tr className={cn("border-b border-border transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted", className)} {...p} />;
-export const TableHead = ({ className, ...p }: P<"th">) => <th className={cn("h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-muted-foreground", className)} {...p} />;
-export const TableCell = ({ className, ...p }: P<"td">) => <td className={cn("p-2 align-middle whitespace-nowrap", className)} {...p} />;
+export const TableHeader = ({ className, ...p }: P<"thead">) => <thead data-slot="table-header" className={cn("[&_tr]:border-b", className)} {...p} />;
+export const TableBody = ({ className, ...p }: P<"tbody">) => <tbody data-slot="table-body" className={cn("[&_tr:last-child]:border-0", className)} {...p} />;
+export const TableRow = ({ className, ...p }: P<"tr">) => <tr data-slot="table-row" className={cn("border-b border-border transition-colors hover:bg-muted/50 data-[state=selected]:bg-muted", className)} {...p} />;
+export const TableHead = ({ className, ...p }: P<"th">) => <th data-slot="table-head" className={cn("h-10 px-2 text-left align-middle font-medium whitespace-nowrap text-muted-foreground", className)} {...p} />;
+export const TableCell = ({ className, ...p }: P<"td">) => <td data-slot="table-cell" className={cn("p-2 align-middle whitespace-nowrap", className)} {...p} />;
 
 // ---------- Empty state (a pattern, not in shadcn's core set) ----------
 export function Empty({ icon, title, body, action }: { icon?: React.ReactNode; title: string; body?: string; action?: React.ReactNode }) {

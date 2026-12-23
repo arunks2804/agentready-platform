@@ -192,3 +192,16 @@ def test_design_system_proposal_domains():
                 "domains": [{"pack": "payments", "areas": ["buttons"], "reason": "Buttons never change by domain."}],
             }
         )
+
+
+def test_component_edit_only_takes_the_components_own_options():
+    from agent_runtime.schemas import ComponentEdit, ComponentStyles
+
+    ok = ComponentEdit(component="table", settings={"density": "compact", "stripes": True}, reply="Compact, striped.")
+    assert ok.settings["stripes"] is True
+    with pytest.raises(ValidationError):  # buttons have no density
+        ComponentEdit(component="button", settings={"density": "compact"}, reply="Done.")
+    with pytest.raises(ValidationError):  # not one of the option's values
+        ComponentEdit(component="table", settings={"borders": "thick"}, reply="Done.")
+    assert ComponentEdit(component="card", reply="Colours come from the brand.").settings == {}
+    assert ComponentStyles().table.borders == "rows"

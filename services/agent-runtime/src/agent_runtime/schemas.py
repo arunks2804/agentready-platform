@@ -95,6 +95,9 @@ class Prototype(BaseModel):
     principles: list[Principle] = Field(min_length=3, max_length=8)
     foundation: Literal["kit", "shadcn"] = "kit"
     theme: BrandTokens | None = Field(default=None, description="The pinned design system's brand, copied as given")
+    component_styles: ComponentStyles | None = Field(
+        default=None, description="The pinned design system's component styles, copied as given"
+    )
 
 
 # ---------- Options decisions (skills/decision-options.md) ----------
@@ -186,6 +189,69 @@ class DomainChoice(BaseModel):
     reason: str = Field(min_length=5, max_length=240)
 
 
+class ButtonStyle(BaseModel):
+    shape: Literal["square", "rounded", "pill"] = "rounded"
+    weight: Literal["medium", "bold"] = "medium"
+    size: Literal["compact", "default", "large"] = "default"
+
+
+class InputStyle(BaseModel):
+    style: Literal["outlined", "filled", "underlined"] = "outlined"
+    size: Literal["compact", "default", "large"] = "default"
+
+
+class TableStyle(BaseModel):
+    density: Literal["compact", "normal", "spacious"] = "normal"
+    stripes: bool = False
+    borders: Literal["none", "rows", "all"] = "rows"
+    header: Literal["plain", "shaded", "bold"] = "plain"
+
+
+class BadgeStyle(BaseModel):
+    shape: Literal["rounded", "pill"] = "rounded"
+    case: Literal["normal", "upper"] = "normal"
+
+
+class CardStyle(BaseModel):
+    style: Literal["border", "shadow", "both"] = "both"
+    padding: Literal["compact", "normal", "spacious"] = "normal"
+
+
+class ComponentStyles(BaseModel):
+    """How each component looks in a design system. Colours come from the brand, never from here."""
+
+    button: ButtonStyle = Field(default_factory=ButtonStyle)
+    input: InputStyle = Field(default_factory=InputStyle)
+    table: TableStyle = Field(default_factory=TableStyle)
+    badge: BadgeStyle = Field(default_factory=BadgeStyle)
+    card: CardStyle = Field(default_factory=CardStyle)
+
+
+ComponentKey = Literal["button", "input", "table", "badge", "card"]
+
+
+class ComponentEdit(BaseModel):
+    """The agent's answer to "Ask about this component": new settings for that one component, previewed before accept.
+
+    If the request can't be met with the component's options (another component, colours, something new), the agent
+    leaves `settings` empty and explains in `reply`.
+    """
+
+    component: ComponentKey
+    settings: dict[str, str | bool] = Field(default_factory=dict, max_length=6)
+    reply: str = Field(min_length=3, max_length=300)
+
+    @model_validator(mode="after")
+    def _settings_belong_to_component(self) -> ComponentEdit:
+        model = ComponentStyles.model_fields[self.component].annotation
+        current = model().model_dump()  # type: ignore[misc, union-attr]
+        unknown = set(self.settings) - set(current)
+        if unknown:
+            raise ValueError(f"{self.component} has no option {sorted(unknown)}")
+        model(**{**current, **self.settings})  # type: ignore[misc]  # raises on a value the option doesn't have
+        return self
+
+
 class DesignSystemProposal(BaseModel):
     """What the Design System agent proposes. Everything in it is 'proposed' until a design lead saves it."""
 
@@ -195,6 +261,7 @@ class DesignSystemProposal(BaseModel):
     libraries: list[LibraryChoice] = Field(min_length=1, max_length=5)
     rules: list[str] = Field(default_factory=list, max_length=10, description="Company rules, beyond the platform's")
     domains: list[DomainChoice] = Field(default_factory=list, max_length=3)
+    styles: ComponentStyles = Field(default_factory=ComponentStyles)
     decisions: list[Decision] = Field(default_factory=list, max_length=4)
     notes: list[str] = Field(default_factory=list, max_length=6)
 

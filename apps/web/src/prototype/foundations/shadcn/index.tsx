@@ -199,6 +199,8 @@ const ui = {
   fmt,
   toast,
   go,
+  /** Gallery only: tell the host which component the designer wants to edit. */
+  select: (id: string) => post({ type: "proto:select", id }),
   now: () => new Date().toISOString(),
   sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)),
   /** Defines the app shell and its navigation. */

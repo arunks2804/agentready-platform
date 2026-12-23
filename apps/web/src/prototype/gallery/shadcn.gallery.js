@@ -31,9 +31,15 @@ const Page = (title, sub, children) => html`<div class="grid gap-8">
   <header class="grid gap-1.5"><h1 class="text-2xl font-semibold tracking-tight">${title}</h1><p class="max-w-2xl text-muted-foreground">${sub}</p></header>
   ${children}
 </div>`;
+// Components a designer can restyle; their sections get an Edit button that opens the host's panel.
+const EDITABLE = { Button: "button", "Text input": "input", Table: "table", Badge: "badge", "Stat card": "card", "Table columns": "table", "Form fields": "input", "Status badges": "badge", "Domain components": "card" };
+const EditBtn = (name) =>
+  CFG.editable && EDITABLE[name]
+    ? html`<${Button} variant="outline" size="sm" class="h-7 gap-1 rounded-md px-2 text-xs font-medium" onClick=${() => ui.select(EDITABLE[name])} aria-label=${"Edit " + name}><${I.Pencil}/>Edit<//>`
+    : "";
 const Section = (name, when, children, dont) => html`<section class="grid gap-3">
   <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-    <h2 class="text-base font-semibold">${name}</h2>
+    <h2 class="flex items-center gap-2 text-base font-semibold">${name} ${EditBtn(name)}</h2>
     <p class="text-sm text-muted-foreground"><b class="font-medium text-foreground">Use</b> ${when}${dont ? html` · <b class="font-medium text-foreground">Don't</b> ${dont}` : ""}</p>
   </div>
   <div class="rounded-xl border border-border bg-background p-6">${children}</div>
@@ -206,7 +212,7 @@ ui.screen("patterns", {
 const DomainTag = (d) => html`<${Badge} variant="outline" class="font-normal">${d.name}<//>`;
 const DSection = (d, name, when, children) => html`<section class="grid gap-3">
   <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-    <h2 class="flex items-center gap-2 text-base font-semibold">${name} ${DomainTag(d)}</h2>
+    <h2 class="flex items-center gap-2 text-base font-semibold">${name} ${DomainTag(d)} ${EditBtn(name)}</h2>
     <p class="text-sm text-muted-foreground">${when}</p>
   </div>
   <div class="rounded-xl border border-border bg-background p-6">${children}</div>
