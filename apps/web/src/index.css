@@ -852,7 +852,6 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--sunk); padd
 /* component panel */
 .cp-split { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 18px; align-items: start; }
 .cp { position: sticky; top: 16px; padding: 0; overflow: hidden; }
-.cp-pick { display: flex; flex-wrap: wrap; gap: 6px; padding: 14px 16px; border-bottom: 1px solid var(--line-2); background: var(--surface-2); }
 .cp-body { display: flex; flex-direction: column; gap: 18px; padding: 16px; }
 .cp-title { margin: 0; font: 400 22px/1.15 var(--serif); }
 .cp-opts { border: none; margin: 0; padding: 0; display: grid; gap: 10px; }
@@ -869,3 +868,19 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--sunk); padd
 .cp-changes li { display: grid; grid-template-columns: 1fr auto auto auto; gap: 8px; align-items: baseline; }
 .cp-reply { padding: 8px 10px; border-radius: 10px; background: var(--surface-2); color: var(--ink-2); }
 @media (max-width: 1100px) { .cp-split { grid-template-columns: 1fr; } .cp { position: static; } }
+.cp-empty { align-items: flex-start; color: var(--ink-2); padding: 28px 20px; }
+.cp-empty p { margin: 0; }
+.cp-swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+.cp-swatch { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px 5px 6px; border-radius: 999px; border: 1px solid var(--line); background: var(--surface); font: 500 12.5px/1 var(--sans); color: var(--ink-2); cursor: pointer; }
+.cp-swatch[aria-checked="true"] { border-color: var(--ink); color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.cp-swatch:disabled { cursor: not-allowed; }
+.cp-dot { width: 16px; height: 16px; border-radius: 999px; border: 1px solid rgb(0 0 0 / .12); }
+.cp-domain { display: grid; gap: 8px; }
+.cp-items { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.cp-items li { display: grid; gap: 4px; padding: 8px; border-radius: 10px; background: var(--surface-2); }
+.cp-items li.off { opacity: .55; }
+.cp-show { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.cp .input-sm { height: 30px; padding: 4px 8px; font-size: 13px; }
+.cp select.input-sm { padding-right: 4px; }
+.link-btn { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: none; background: none; color: var(--violet); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:hover { color: var(--ink); }

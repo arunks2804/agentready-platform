@@ -2,19 +2,19 @@
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, Lock, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
-import type { BrandTokens, ComponentKey, ComponentStyles, DesignSystem, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import type { BrandTokens, ComponentStyles, DesignSystem, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
 import { ComponentPanel, type Pending } from "./ComponentPanel";
-import { OPTIONS } from "./componentAsk";
+import { BY_ID, componentCss, withDefaults } from "../prototype/componentCatalog";
 import { DomainTab, DomainPicker, resolveDomains, type ResolvedDomain } from "./DomainTab";
 import { OptionsDecision, StatusLegend, StatusTag } from "../components/Standards";
 import { Empty, ErrorBox, Skeleton } from "../components/ui";
 import { SecTitle } from "../components/views/common";
 import { ago, plural } from "../format";
 import gallery from "../prototype/gallery/shadcn.gallery.js?raw";
-import { brandTheme, contrast, FONTS, isHex, withDefaults } from "../prototype/theme";
+import { brandTheme, contrast, FONTS, isHex } from "../prototype/theme";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -380,7 +380,7 @@ export function DesignSystemPage() {
         </LibrariesTab>
       )}
       {tab === "domain" && <DomainTab packs={packs} value={work.domains} editable={editable} onChange={(next: DSDomain[]) => change({ domains: next })} onPreview={() => setTab("components")} />}
-      {tab === "components" && <ComponentsTab work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} />}
+      {tab === "components" && <ComponentsTab work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} onOpenBrand={() => setTab("brand")} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
@@ -610,6 +610,7 @@ function ComponentsTab({
   packs,
   editable,
   onChange,
+  onOpenBrand,
 }: {
   work: Work;
   name: string;
@@ -618,22 +619,49 @@ function ComponentsTab({
   packs: DomainPack[];
   editable: boolean;
   onChange: (p: Partial<Work>) => void;
+  onOpenBrand: () => void;
 }) {
   const primary = work.libraries.find((l) => l.kind === "primary");
   const lib = catalog.find((c) => c.id === primary?.library);
-  const [selected, setSelected] = useState<ComponentKey>("table");
-  const [goTo, setGoTo] = useState<{ id: string; n: number }>({ id: OPTIONS.table.screen, n: 0 }); // open where the selected component is
+  // One menu: the preview's own. The designer opens a page there and clicks a component; its options show here.
+  const [selected, setSelected] = useState<string | null>(null);
+  const [screen, setScreen] = useState<string | null>(null);
+  const [goTo, setGoTo] = useState<{ id: string; n: number } | undefined>(undefined);
+  const [highlight, setHighlight] = useState<{ id: string | null; scroll: boolean }>({ id: null, scroll: false });
   const [pending, setPending] = useState<Pending | null>(null);
   const [showBefore, setShowBefore] = useState(false);
-  // The preview shows an Ask suggestion until it's accepted or undone; "Show before" compares with how it is now.
+  // An Ask suggestion shows in the preview until it's accepted or undone; "Show before" compares with how it is now.
   const shown = pending && !showBefore ? pending.styles : work.styles;
-  const domainKey = JSON.stringify(domains);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- domainKey stands in for domains
-  const proto = useMemo(() => galleryPrototype(work.brand, name, domains, shown, editable), [work.brand, name, domainKey, shown, editable]);
-  const pick = (c: ComponentKey) => {
-    setSelected(c);
-    setGoTo((g) => ({ id: OPTIONS[c].screen, n: g.n + 1 }));
+  const liveCss = useMemo(() => componentCss(shown), [shown]);
+  const liveData = useMemo(() => ({ domains }), [domains]);
+  // The page itself only rebuilds when the brand or which domain groups are on change; styles and item edits go in live.
+  const shape = JSON.stringify([work.brand, name, editable, domains.map((d) => [d.id, d.name, !!d.tables, !!d.forms, !!d.statuses, !!d.charts, !!d.components, !!d.rules])]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- shape stands in for what the page is built from
+  const proto = useMemo(() => galleryPrototype(work.brand, name, domains, work.styles, editable), [shape]);
+  const vars = useMemo(() => brandTheme(work.brand).vars, [work.brand]);
+  const swatch = (role: string) => vars[{ brand: "primary", dark: "foreground", soft: "accent", grey: "muted", success: "success", warning: "warning", danger: "destructive" }[role] ?? "primary"];
+
+  const select = (id: string, fromPreview: boolean) => {
+    if (pending || !BY_ID[id]) return;
+    setSelected(id);
+    setHighlight({ id, scroll: !fromPreview });
+    // Picked from the panel (an "Also follows" link): open the page that shows it.
+    if (!fromPreview && BY_ID[id].screen !== screen) setGoTo((g) => ({ id: BY_ID[id].screen, n: (g?.n ?? 0) + 1 }));
   };
+  const onScreen = useCallback(
+    (s: { id: string }) => {
+      setScreen(s.id);
+      // A new page: keep the selection only if that component is on it.
+      setSelected((cur) => {
+        const keep = cur && (BY_ID[cur].screen === s.id || (s.id === "domain" && BY_ID[cur].domain));
+        if (!keep) setHighlight({ id: null, scroll: false });
+        return keep ? cur : null;
+      });
+    },
+    [],
+  );
+  const onSelect = useCallback((id: string) => select(id, true), [pending]); // eslint-disable-line react-hooks/exhaustive-deps
+
   return (
     <div className="stack-lg">
       {lib && lib.support !== "live" && (
@@ -641,21 +669,24 @@ function ComponentsTab({
       )}
       <div className="cp-split">
         <div style={{ minWidth: 0 }}>
-          <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={760} goTo={goTo} onSelect={(id) => id in OPTIONS && !pending && setSelected(id as ComponentKey)} />
+          <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={780} goTo={goTo} onScreen={onScreen} onSelect={onSelect} liveCss={liveCss} liveData={liveData} highlight={highlight} />
         </div>
         <ComponentPanel
           selected={selected}
-          onSelect={pick}
-          styles={work.styles}
+          screen={screen}
+          styles={withDefaults(work.styles)}
+          swatch={swatch}
           domains={work.domains}
           packs={packs}
           editable={editable}
           pending={pending}
           showBefore={showBefore}
+          onSelect={(id) => select(id, false)}
           onStyles={(styles) => onChange({ styles })}
           onDomains={(next) => onChange({ domains: next })}
           onPending={setPending}
           onShowBefore={setShowBefore}
+          onOpenBrand={onOpenBrand}
         />
       </div>
       <section>

@@ -52,6 +52,9 @@ export function PrototypeFrame({
   noData,
   goTo,
   onSelect,
+  liveCss,
+  liveData,
+  highlight,
 }: {
   p: Prototype;
   storageKey: string;
@@ -62,6 +65,12 @@ export function PrototypeFrame({
   goTo?: { id: string; n: number };
   /** The component library's Edit buttons report which component to edit. */
   onSelect?: (id: string) => void;
+  /** Component styles applied to the running page without a reload, so the designer keeps their place. */
+  liveCss?: string;
+  /** Data the gallery reads live (ui.useHost), e.g. edited domain items. */
+  liveData?: Record<string, unknown>;
+  /** The component to outline in the gallery; scroll brings it into view. */
+  highlight?: { id: string | null; scroll: boolean };
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [device, setDevice] = useState<"desktop" | "mobile">("desktop");
@@ -72,6 +81,15 @@ export function PrototypeFrame({
   const [done, setDone] = useState<Set<number>>(new Set());
   const srcdoc = useMemo(() => buildSrcdoc(p), [p]);
   const lastScreen = useRef<string | undefined>(undefined);
+  const live = useRef({ liveCss, liveData, highlight });
+  live.current = { liveCss, liveData, highlight };
+  const send = useCallback((msg: unknown) => frame.current?.contentWindow?.postMessage(msg, "*"), []);
+  const sendLive = useCallback(() => {
+    const { liveCss: css, liveData: data, highlight: hl } = live.current;
+    if (css !== undefined) send({ type: "proto:css", css });
+    for (const [key, value] of Object.entries(data ?? {})) send({ type: "proto:data", key, value });
+    if (hl) send({ type: "proto:highlight", id: hl.id, scroll: true }); // after a restart, bring the selected component back into view
+  }, [send]);
 
   const init = useCallback(async () => {
     const win = frame.current?.contentWindow;
@@ -85,7 +103,10 @@ export function PrototypeFrame({
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || !e.data || typeof e.data.type !== "string") return;
       const d = e.data as { type: string; id?: string; title?: string; bytes?: Uint8Array; message?: string };
-      if (d.type === "proto:ready") void init();
+      if (d.type === "proto:ready") {
+        sendLive();
+        void init();
+      }
       else if (d.type === "proto:save" && d.bytes instanceof Uint8Array) void store(storageKey, d.bytes);
       else if (d.type === "proto:screen" && d.id) {
         const s = { id: d.id, title: String(d.title ?? d.id) };
@@ -97,7 +118,13 @@ export function PrototypeFrame({
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [init, storageKey, onScreen, onSelect]);
+  }, [init, storageKey, onScreen, onSelect, sendLive]);
+
+  useEffect(() => void (liveCss !== undefined && send({ type: "proto:css", css: liveCss })), [liveCss, send]);
+  useEffect(() => {
+    for (const [key, value] of Object.entries(liveData ?? {})) send({ type: "proto:data", key, value });
+  }, [liveData, send]);
+  useEffect(() => void (highlight && send({ type: "proto:highlight", id: highlight.id, scroll: highlight.scroll })), [highlight, send]);
 
   useEffect(() => {
     if (!goTo) return;

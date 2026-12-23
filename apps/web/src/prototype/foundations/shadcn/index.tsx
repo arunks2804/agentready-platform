@@ -111,9 +111,9 @@ function toast(text: string, opts: { tone?: Toast["tone"] } = {}) {
 function Toaster() {
   const list = React.useSyncExternalStore((cb) => (toastListeners.add(cb), () => toastListeners.delete(cb)), () => toasts);
   return (
-    <div className="pointer-events-none fixed right-4 bottom-4 z-[60] flex flex-col gap-2 max-md:right-3 max-md:bottom-20 max-md:left-3" role="status" aria-live="polite">
+    <div data-slot="toaster" className="pointer-events-none fixed right-4 bottom-4 z-[60] flex flex-col gap-2 max-md:right-3 max-md:bottom-20 max-md:left-3" role="status" aria-live="polite">
       {list.map((t) => (
-        <div key={t.id} className={C.cn("pointer-events-auto flex items-center gap-2 rounded-lg border px-4 py-3 text-sm shadow-lg", t.tone === "destructive" ? "border-destructive/30 bg-destructive-soft text-destructive" : t.tone === "success" ? "border-success/30 bg-success-soft text-success" : "border-border bg-popover text-popover-foreground")}>
+        <div key={t.id} data-slot="toast" data-tone={t.tone} className={C.cn("pointer-events-auto flex items-center gap-2 rounded-lg border px-4 py-3 text-sm shadow-lg", t.tone === "destructive" ? "border-destructive/30 bg-destructive-soft text-destructive" : t.tone === "success" ? "border-success/30 bg-success-soft text-success" : "border-border bg-popover text-popover-foreground")}>
           {t.tone === "destructive" ? <Icons.CircleAlert className="size-4" /> : <Icons.CircleCheck className="size-4" />}
           {t.text}
         </div>
@@ -201,6 +201,8 @@ const ui = {
   go,
   /** Gallery only: tell the host which component the designer wants to edit. */
   select: (id: string) => post({ type: "proto:select", id }),
+  /** Gallery only: data the host updates live (e.g. edited domain items), with a fallback until it arrives. */
+  useHost,
   now: () => new Date().toISOString(),
   sleep: (ms: number) => new Promise((r) => setTimeout(r, ms)),
   /** Defines the app shell and its navigation. */
@@ -217,9 +219,47 @@ function Render({ s, p }: { s: Screen; p: Params }) {
   return <>{s.render(p)}</>;
 }
 
+// ---------- host updates for the component library: live styles, data and the selected component ----------
+// These change the running page without a reload, so the designer keeps their place while editing.
+const host: Record<string, unknown> = {};
+const hostListeners = new Set<() => void>();
+function useHost<T>(key: string, fallback: T): T {
+  const v = React.useSyncExternalStore((cb) => (hostListeners.add(cb), () => hostListeners.delete(cb)), () => host[key]);
+  return (v as T) ?? fallback;
+}
+function styleTag(id: string) {
+  let el = document.getElementById(id) as HTMLStyleElement | null;
+  if (!el) {
+    el = document.createElement("style");
+    el.id = id;
+    document.head.appendChild(el);
+  }
+  return el;
+}
+function highlight(id: string | null, scroll: boolean) {
+  const safe = id && /^[a-z][a-z0-9-]*$/.test(id) ? id : null;
+  styleTag("ds-selected").textContent = safe
+    ? `[data-component="${safe}"]>.ds-demo{outline:2px solid var(--ds-ring);outline-offset:3px}[data-component="${safe}"] .ds-name{color:var(--ds-link)}`
+    : "";
+  if (!safe || !scroll) return;
+  let tries = 0;
+  const find = () => {
+    const el = document.querySelector(`[data-component="${safe}"]`);
+    if (el) el.scrollIntoView({ block: "start" });
+    else if (tries++ < 180) requestAnimationFrame(find); // the app may still be starting
+  };
+  requestAnimationFrame(find);
+}
+
 window.addEventListener("message", async (e) => {
   if (e.source !== parent || !e.data) return;
   if (e.data.type === "proto:go") return go(e.data.id);
+  if (e.data.type === "proto:css") return void (styleTag("ds-components").textContent = String(e.data.css ?? ""));
+  if (e.data.type === "proto:highlight") return highlight(e.data.id ?? null, !!e.data.scroll);
+  if (e.data.type === "proto:data" && e.data.key) {
+    host[String(e.data.key)] = e.data.value;
+    return hostListeners.forEach((l) => l());
+  }
   if (e.data.type !== "proto:init") return;
   const { wasm, bytes, schema, seed, screen } = e.data;
   try {

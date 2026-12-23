@@ -1,6 +1,6 @@
 // Turns a company's brand tokens into the CSS variables a foundation reads (shadcn/ui's names), and
 // makes them accessible: text on the brand colour and brand-coloured text both meet WCAG AA (4.5:1).
-import type { ComponentStyles, BrandTokens } from "../api/standards";
+import type { BrandTokens } from "../api/standards";
 
 export const FONTS: Record<string, { label: string; stack: string }> = {
   system: { label: "System sans", stack: `-apple-system, BlinkMacSystemFont, "Segoe UI", Inter, system-ui, sans-serif` },
@@ -112,64 +112,4 @@ ${colours.map((k) => `  --color-${k}: var(--ds-${k});`).join("\n")}
   :focus-visible { outline-color: var(--ds-ring); }
 }`;
   return { css, vars, notes };
-}
-
-// ---------- Component styles ----------
-export const DEFAULT_STYLES: ComponentStyles = {
-  button: { shape: "rounded", weight: "medium", size: "default" },
-  input: { style: "outlined", size: "default" },
-  table: { density: "normal", stripes: false, borders: "rows", header: "plain" },
-  badge: { shape: "rounded", case: "normal" },
-  card: { style: "both", padding: "normal" },
-};
-
-/** Merge saved styles over the defaults, so older design systems without a setting still render. */
-export const withDefaults = (s?: Partial<ComponentStyles>): ComponentStyles => ({
-  button: { ...DEFAULT_STYLES.button, ...s?.button },
-  input: { ...DEFAULT_STYLES.input, ...s?.input },
-  table: { ...DEFAULT_STYLES.table, ...s?.table },
-  badge: { ...DEFAULT_STYLES.badge, ...s?.badge },
-  card: { ...DEFAULT_STYLES.card, ...s?.card },
-});
-
-/**
- * Plain CSS on the foundation's data-slot markers. It sits outside Tailwind's layers, so it wins over utility classes;
- * the brand theme still supplies every colour, so a brand change carries through.
- */
-export function componentCss(input?: Partial<ComponentStyles>): string {
-  const s = withDefaults(input);
-  const out: string[] = [];
-  const r = (sel: string, body: string) => out.push(`${sel}{${body}}`);
-  const { button: b, input: i, table: t, badge: g, card: c } = s;
-  if (b.shape === "pill") r('[data-slot="button"]', "border-radius:9999px");
-  if (b.shape === "square") r('[data-slot="button"]', "border-radius:calc(var(--radius) * .35)");
-  if (b.weight === "bold") r('[data-slot="button"]', "font-weight:650");
-  if (b.size === "compact") r('[data-slot="button"]:not([class*="size-9"])', "height:2rem;padding-inline:.75rem");
-  if (b.size === "large") r('[data-slot="button"]:not([class*="size-9"])', "height:2.75rem;padding-inline:1.5rem;font-size:.9375rem");
-  const field = '[data-slot="input"],[data-slot="textarea"],[data-slot="select-trigger"]';
-  if (i.style === "filled") r(field, "background:var(--ds-muted);border-color:transparent");
-  if (i.style === "underlined") r(field, "border-width:0 0 1px 0;border-radius:0;box-shadow:none;padding-inline:0;background:transparent");
-  if (i.size === "compact") r('[data-slot="input"],[data-slot="select-trigger"]', "height:2rem");
-  if (i.size === "large") r('[data-slot="input"],[data-slot="select-trigger"]', "height:2.75rem;font-size:.9375rem");
-  const pad = { compact: ".3rem .5rem", normal: ".5rem .5rem", spacious: ".85rem .75rem" }[t.density];
-  r('[data-slot="table-cell"]', `padding:${pad}`);
-  if (t.density !== "normal") r('[data-slot="table-head"]', `height:auto;padding:${pad}`);
-  if (t.stripes) r('[data-slot="table-body"] [data-slot="table-row"]:nth-child(even)', "background:color-mix(in oklab,var(--ds-muted) 70%,transparent)");
-  if (t.borders === "none") r('[data-slot="table-row"]', "border-bottom-width:0");
-  if (t.borders === "all") {
-    r('[data-slot="table"]', "border:1px solid var(--ds-border)");
-    r('[data-slot="table-cell"],[data-slot="table-head"]', "border:1px solid var(--ds-border)");
-  }
-  if (t.header === "shaded") r('[data-slot="table-header"]', "background:var(--ds-muted)");
-  if (t.header === "bold") r('[data-slot="table-head"]', "color:var(--ds-foreground);font-weight:650");
-  if (g.shape === "pill") r('[data-slot="badge"]', "border-radius:9999px;padding-inline:.6rem");
-  if (g.case === "upper") r('[data-slot="badge"]', "text-transform:uppercase;letter-spacing:.04em;font-size:.6875rem");
-  if (c.style === "border") r('[data-slot="card"]', "box-shadow:none");
-  if (c.style === "shadow") r('[data-slot="card"]', "border-color:transparent;box-shadow:0 1px 3px rgb(0 0 0 / .08),0 6px 16px -4px rgb(0 0 0 / .1)");
-  if (c.padding !== "normal") {
-    const v = c.padding === "compact" ? "1rem" : "2rem";
-    r('[data-slot="card"]', `padding-block:${v}`);
-    r('[data-slot="card"] > div', `padding-inline:${v}`);
-  }
-  return out.join("\n");
 }

@@ -1,44 +1,101 @@
-// Edit one component: its style options, whether a domain applies to it, and an Ask box scoped to it.
+// Edit the component selected in the preview: its options, its business-specific items, and an Ask box scoped to it.
 // Options apply straight to the draft; an Ask suggestion is previewed first and needs Accept.
-import { Check, Eye, EyeOff, MessageSquareText, Sparkles, Undo2 } from "lucide-react";
+import { Check, Eye, EyeOff, MessageSquareText, MousePointerClick, Palette, RotateCcw, Sparkles, Undo2 } from "lucide-react";
 import { useState } from "react";
-import type { ComponentKey, ComponentStyles, DomainArea, DomainPack, DSDomain } from "../api/standards";
-import { askComponent, OPTIONS, type AskResult } from "./componentAsk";
-
-const DOMAIN_AREA: Partial<Record<ComponentKey, { area: DomainArea; what: (p: DomainPack) => string }>> = {
-  table: { area: "tables", what: (p) => `${p.tables.map((t) => t.name).join(", ")} columns` },
-  input: { area: "forms", what: (p) => `${p.forms.map((f) => f.label).join(", ")} fields` },
-  badge: { area: "statuses", what: (p) => `${p.statuses.map((s) => s.label).join(", ")}` },
-  card: { area: "components", what: (p) => `${p.components.map((c) => c.name).join(", ")}` },
-};
+import type { ComponentStyles, DomainEdits, DomainPack, DSDomain, Tone } from "../api/standards";
+import { BY_ID, defaultsFor, type ComponentDef } from "../prototype/componentCatalog";
+import { askComponent, type AskResult } from "./componentAsk";
 
 export interface Pending extends AskResult {
   text: string;
-  component: ComponentKey;
+  component: string;
 }
+
+const TONES: [Tone, string][] = [["secondary", "Grey"], ["default", "Brand"], ["success", "Green"], ["warning", "Amber"], ["destructive", "Red"], ["outline", "Outline"]];
 
 export function ComponentPanel({
   selected,
-  onSelect,
+  screen,
   styles,
+  swatch,
   domains,
   packs,
   editable,
   pending,
   showBefore,
+  onSelect,
   onStyles,
   onDomains,
   onPending,
   onShowBefore,
+  onOpenBrand,
 }: {
-  selected: ComponentKey;
-  onSelect: (c: ComponentKey) => void;
+  selected: string | null;
+  screen: string | null;
   styles: ComponentStyles;
+  /** colour role -> hex, for swatches */
+  swatch: (role: string) => string;
   domains: DSDomain[];
   packs: DomainPack[];
   editable: boolean;
   pending: Pending | null;
   showBefore: boolean;
+  onSelect: (id: string) => void;
+  onStyles: (s: ComponentStyles) => void;
+  onDomains: (d: DSDomain[]) => void;
+  onPending: (p: Pending | null) => void;
+  onShowBefore: (v: boolean) => void;
+  onOpenBrand: () => void;
+}) {
+  const def = selected ? BY_ID[selected] : null;
+  if (!def)
+    return (
+      <aside className="card cp" aria-label="Edit a component">
+        <div className="cp-body cp-empty">
+          {screen === "foundations" ? (
+            <>
+              <Palette size={22} aria-hidden />
+              <h3 className="cp-title">Foundations</h3>
+              <p className="small muted">Colours, fonts, corners and spacing come from the brand, so every component stays in step.</p>
+              <button type="button" className="btn btn-sm" onClick={onOpenBrand}>Open the Brand tab</button>
+            </>
+          ) : (
+            <>
+              <MousePointerClick size={22} aria-hidden />
+              <h3 className="cp-title">Click a component</h3>
+              <p className="small muted">Click any component in the preview to change how it looks. {screen === "patterns" ? "Patterns are made of components, so they follow the component settings." : ""}</p>
+            </>
+          )}
+        </div>
+      </aside>
+    );
+  return <Panel key={def.id} {...{ def, styles, swatch, domains, packs, editable, pending, showBefore, onSelect, onStyles, onDomains, onPending, onShowBefore }} />;
+}
+
+function Panel({
+  def,
+  styles,
+  swatch,
+  domains,
+  packs,
+  editable,
+  pending,
+  showBefore,
+  onSelect,
+  onStyles,
+  onDomains,
+  onPending,
+  onShowBefore,
+}: {
+  def: ComponentDef;
+  styles: ComponentStyles;
+  swatch: (role: string) => string;
+  domains: DSDomain[];
+  packs: DomainPack[];
+  editable: boolean;
+  pending: Pending | null;
+  showBefore: boolean;
+  onSelect: (id: string) => void;
   onStyles: (s: ComponentStyles) => void;
   onDomains: (d: DSDomain[]) => void;
   onPending: (p: Pending | null) => void;
@@ -46,93 +103,91 @@ export function ComponentPanel({
 }) {
   const [text, setText] = useState("");
   const [reply, setReply] = useState<string | null>(null);
-  const spec = OPTIONS[selected];
-  const values = styles[selected] as Record<string, string | boolean>;
-  const dom = DOMAIN_AREA[selected];
+  const values = styles[def.id] ?? {};
+  const name = def.title.toLowerCase();
   const busy = !!pending;
+  const defaults = defaultsFor(def);
+  const changed = def.opts.some((o) => (values[o.key] ?? o.default) !== o.default);
+  const set = (key: string, v: string) => onStyles({ ...styles, [def.id]: { ...values, [key]: v } });
 
   const ask = (e: React.FormEvent) => {
     e.preventDefault();
     if (!text.trim()) return;
-    const r = askComponent(selected, text, styles);
+    const r = askComponent(def.id, text, styles);
     if (r.changes.length) {
-      onPending({ ...r, text: text.trim(), component: selected });
+      onPending({ ...r, text: text.trim(), component: def.id });
       setReply(null);
       setText("");
     } else if (r.outOfScope) setReply(r.outOfScope);
-    else if (r.unknown) setReply(`In the demo I understand style requests like "${spec.example}". With the backend connected, the agent understands any wording on your configured models.`);
-    else setReply(`The ${spec.title.toLowerCase()} already looks like that.`);
+    else if (r.unknown) setReply(`In the demo I understand requests in the words of the options, like "${def.example}". With the backend connected, the agent understands any wording on your configured models.`);
+    else setReply(`The ${name} already looks like that.`);
   };
 
   return (
-    <aside className="card cp" aria-label="Edit a component">
-      <div className="cp-pick" role="tablist" aria-label="Component">
-        {(Object.keys(OPTIONS) as ComponentKey[]).map((k) => (
-          <button key={k} type="button" role="tab" aria-selected={selected === k} className={`chip chip-btn${selected === k ? " on" : ""}`} disabled={busy && k !== selected} onClick={() => (onSelect(k), setReply(null))}>
-            {OPTIONS[k].title}
-          </button>
-        ))}
-      </div>
-
+    <aside className="card cp" aria-label={`Edit ${name}`}>
       <div className="cp-body">
-        <div className="stack" style={{ gap: 2 }}>
-          <h3 className="cp-title">{spec.title}</h3>
-          <span className="tiny muted">Changes every {spec.title.toLowerCase()} in every product using this design system, once published.</span>
+        <div className="stack" style={{ gap: 4 }}>
+          <span className="cp-legend" style={{ margin: 0 }}>{def.group}</span>
+          <h3 className="cp-title">{def.title}</h3>
+          <span className="small muted">{def.about}</span>
+          <span className="tiny muted">Changes every {name} in every product using this design system, once published.</span>
+          {def.follows && (
+            <span className="tiny muted">
+              Also follows{" "}
+              {def.follows.map((f, i) => (
+                <span key={f}>
+                  {i > 0 && " and "}
+                  <button type="button" className="link-btn" onClick={() => onSelect(f)}>{BY_ID[f].title}</button>
+                </span>
+              ))}
+              .
+            </span>
+          )}
         </div>
 
         <fieldset className="cp-opts" disabled={!editable || busy}>
-          <legend className="cp-legend">Options</legend>
-          {spec.opts.map((o) => (
-            <div key={o.key} className="cp-opt">
-              <span className="small" id={`cp-${selected}-${o.key}`}>{o.label}</span>
-              <div className="seg seg-sm" role="group" aria-labelledby={`cp-${selected}-${o.key}`}>
-                {Object.entries(o.values).map(([v, label]) => {
-                  const cur = String(values[o.key]) === v;
-                  return (
-                    <button
-                      key={v}
-                      type="button"
-                      aria-pressed={cur}
-                      onClick={() => onStyles({ ...styles, [selected]: { ...values, [o.key]: v === "true" ? true : v === "false" ? false : v } } as ComponentStyles)}
-                    >
-                      {label}
-                    </button>
-                  );
-                })}
+          <div className="row" style={{ justifyContent: "space-between" }}>
+            <legend className="cp-legend">Options</legend>
+            {changed && (
+              <button type="button" className="link-btn tiny" onClick={() => onStyles({ ...styles, [def.id]: defaults })}>
+                <RotateCcw size={12} aria-hidden /> Reset
+              </button>
+            )}
+          </div>
+          {def.opts.map((o) => {
+            const cur = values[o.key] ?? o.default;
+            const id = `cp-${def.id}-${o.key}`;
+            return (
+              <div key={o.key} className="cp-opt">
+                <span className="small" id={id}>{o.label}</span>
+                {o.kind === "colour" ? (
+                  <div className="cp-swatches" role="radiogroup" aria-labelledby={id}>
+                    {o.values.map(([v, label]) => (
+                      <button key={v} type="button" role="radio" aria-checked={cur === v} className="cp-swatch" onClick={() => set(o.key, v)}>
+                        <span className="cp-dot" style={{ background: swatch(v) }} aria-hidden />
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="seg seg-sm" role="group" aria-labelledby={id}>
+                    {o.values.map(([v, label]) => (
+                      <button key={v} type="button" aria-pressed={cur === v} onClick={() => set(o.key, v)}>
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            </div>
-          ))}
+            );
+          })}
+          {def.opts.some((o) => o.kind === "colour") && <span className="tiny muted">Colours are the brand's own, so a brand change carries through.</span>}
         </fieldset>
 
-        {dom && (
-          <fieldset className="cp-opts" disabled={!editable || busy}>
-            <legend className="cp-legend">Domain</legend>
-            {domains.length === 0 ? (
-              <span className="small muted">No domain yet. Add one in the Domain tab to get {spec.title.toLowerCase()}s made for your business.</span>
-            ) : (
-              domains.map((d) => {
-                const p = packs.find((x) => x.id === d.pack);
-                if (!p) return null;
-                return (
-                  <label key={d.pack} className="cp-dom">
-                    <input
-                      type="checkbox"
-                      checked={d.areas[dom.area]}
-                      onChange={(e) => onDomains(domains.map((x) => (x.pack === d.pack ? { ...x, areas: { ...x.areas, [dom.area]: e.target.checked }, status: "guidance" } : x)))}
-                    />
-                    <span className="stack" style={{ gap: 2 }}>
-                      <span className="small"><b>Use {p.name}</b></span>
-                      <span className="tiny muted">{dom.what(p)}</span>
-                    </span>
-                  </label>
-                );
-              })
-            )}
-          </fieldset>
-        )}
+        {def.domain && <DomainItems def={def} domains={domains} packs={packs} disabled={!editable || busy} onDomains={onDomains} />}
 
         <div className="cp-ask">
-          <div className="cp-legend"><MessageSquareText size={14} aria-hidden /> Ask about this {spec.title.toLowerCase()}</div>
+          <div className="cp-legend"><MessageSquareText size={14} aria-hidden /> Ask about this {name}</div>
           {pending ? (
             <div className="cp-pending" role="status">
               <div className="row" style={{ gap: 6 }}><Sparkles size={14} aria-hidden /><b className="small">Suggested change</b></div>
@@ -160,11 +215,11 @@ export function ComponentPanel({
                 disabled={!editable}
                 onChange={(e) => setText(e.target.value)}
                 onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), e.currentTarget.form?.requestSubmit())}
-                placeholder={`e.g. ${spec.example}`}
-                aria-label={`Ask about this ${spec.title.toLowerCase()}`}
+                placeholder={`e.g. ${def.example}`}
+                aria-label={`Ask about this ${name}`}
               />
               <div className="row" style={{ gap: 8 }}>
-                <span className="grow tiny muted">Only changes this {spec.title.toLowerCase()}. You'll see it before it's applied.</span>
+                <span className="grow tiny muted">Only changes this {name}. You'll see it before it's applied.</span>
                 <button type="submit" className="btn btn-sm" disabled={!editable || !text.trim()}>Ask</button>
               </div>
               {reply && <p className="small cp-reply" role="status" style={{ margin: 0 }}>{reply}</p>}
@@ -175,3 +230,123 @@ export function ComponentPanel({
     </aside>
   );
 }
+
+/** The business-specific versions of this component, from each domain, with their items editable. */
+function DomainItems({ def, domains, packs, disabled, onDomains }: { def: ComponentDef; domains: DSDomain[]; packs: DomainPack[]; disabled: boolean; onDomains: (d: DSDomain[]) => void }) {
+  const area = def.domain!;
+  const update = (pack: string, f: (d: DSDomain) => DSDomain) => onDomains(domains.map((d) => (d.pack === pack ? { ...f(d), status: "guidance" } : d)));
+  const edit = <K extends keyof DomainEdits>(d: DSDomain, group: K, item: string, patch: Record<string, unknown>) =>
+    update(d.pack, (x) => {
+      const e = x.edits ?? {};
+      const g = { ...(e[group] ?? {}) } as Record<string, Record<string, unknown>>;
+      g[item] = { ...(g[item] ?? {}), ...patch };
+      return { ...x, edits: { ...e, [group]: g } };
+    });
+  const reset = (d: DSDomain, group: keyof DomainEdits) => update(d.pack, (x) => ({ ...x, edits: { ...(x.edits ?? {}), [group]: undefined } }));
+  const groupName = { tables: "columns", forms: "fields", statuses: "statuses", components: "components", charts: "charts", rules: "rules" }[area];
+
+  return (
+    <fieldset className="cp-opts" disabled={disabled}>
+      <legend className="cp-legend">Business {groupName}</legend>
+      {domains.length === 0 && <span className="small muted">No business domain yet. Add one in the Domain tab to get {groupName} made for your business, like Amount or IBAN.</span>}
+      {domains.map((d) => {
+        const p = packs.find((x) => x.id === d.pack);
+        if (!p) return null;
+        const on = d.areas[area];
+        const e = d.edits ?? {};
+        return (
+          <div key={d.pack} className="cp-domain">
+            <label className="cp-dom">
+              <input type="checkbox" checked={on} onChange={(ev) => update(d.pack, (x) => ({ ...x, areas: { ...x.areas, [area]: ev.target.checked } }))} />
+              <span className="small"><b>Use {p.name} {groupName}</b></span>
+            </label>
+            {on && area === "forms" && (
+              <ul className="cp-items">
+                {p.forms.map((f) => {
+                  const ed = e.forms?.[f.id] ?? {};
+                  return (
+                    <li key={f.id} className={ed.hidden ? "off" : ""}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <input className="input input-sm grow" aria-label={`${f.label}: label`} value={ed.label ?? f.label} onChange={(ev) => edit(d, "forms", f.id, { label: ev.target.value })} />
+                        {f.kind === "money" && (
+                          <select className="input input-sm" style={{ width: 64 }} aria-label={`${f.label}: currency`} value={ed.prefix ?? f.prefix ?? "€"} onChange={(ev) => edit(d, "forms", f.id, { prefix: ev.target.value })}>
+                            {["€", "£", "$", "CHF", "kr", "zł"].map((c) => <option key={c}>{c}</option>)}
+                          </select>
+                        )}
+                        <Show on={!ed.hidden} label={f.label} toggle={(v) => edit(d, "forms", f.id, { hidden: !v })} />
+                      </div>
+                      <input className="input input-sm" aria-label={`${f.label}: hint`} value={ed.hint ?? f.hint} placeholder="Hint below the field" onChange={(ev) => edit(d, "forms", f.id, { hint: ev.target.value })} />
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {on && area === "tables" && (
+              <ul className="cp-items">
+                {p.tables.map((c) => {
+                  const ed = e.tables?.[c.id] ?? {};
+                  return (
+                    <li key={c.id} className={ed.hidden ? "off" : ""}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <input className="input input-sm grow" aria-label={`${c.name}: column name`} value={ed.name ?? c.name} onChange={(ev) => edit(d, "tables", c.id, { name: ev.target.value })} />
+                        <Show on={!ed.hidden} label={c.name} toggle={(v) => edit(d, "tables", c.id, { hidden: !v })} />
+                      </div>
+                      <span className="tiny muted">{c.format}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {on && area === "statuses" && (
+              <ul className="cp-items">
+                {p.statuses.map((st) => {
+                  const ed = e.statuses?.[st.id] ?? {};
+                  return (
+                    <li key={st.id} className={ed.hidden ? "off" : ""}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <input className="input input-sm grow" aria-label={`${st.label}: label`} value={ed.label ?? st.label} onChange={(ev) => edit(d, "statuses", st.id, { label: ev.target.value })} />
+                        <select className="input input-sm" style={{ width: 96 }} aria-label={`${st.label}: colour`} value={ed.tone ?? st.tone} onChange={(ev) => edit(d, "statuses", st.id, { tone: ev.target.value })}>
+                          {TONES.map(([t, l]) => <option key={t} value={t}>{l}</option>)}
+                        </select>
+                        <Show on={!ed.hidden} label={st.label} toggle={(v) => edit(d, "statuses", st.id, { hidden: !v })} />
+                      </div>
+                      <span className="tiny muted">{ed.meaning ?? st.meaning}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {on && area === "components" && (
+              <ul className="cp-items">
+                {p.components.map((c) => {
+                  const ed = e.components?.[c.id] ?? {};
+                  return (
+                    <li key={c.id} className={ed.hidden ? "off" : ""}>
+                      <div className="row" style={{ gap: 8 }}>
+                        <span className="small grow"><b>{c.name}</b> <span className="muted">· {c.purpose}</span></span>
+                        <Show on={!ed.hidden} label={c.name} toggle={(v) => edit(d, "components", c.id, { hidden: !v })} />
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {on && e[area as keyof DomainEdits] && (
+              <button type="button" className="link-btn tiny" onClick={() => reset(d, area as keyof DomainEdits)}>
+                <RotateCcw size={12} aria-hidden /> Back to the {p.name} originals
+              </button>
+            )}
+          </div>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+const Show = ({ on, label, toggle }: { on: boolean; label: string; toggle: (v: boolean) => void }) => (
+  <label className="cp-show tiny">
+    <input type="checkbox" checked={on} onChange={(e) => toggle(e.target.checked)} aria-label={`Show ${label}`} />
+    Show
+  </label>
+);
+

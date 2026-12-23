@@ -195,13 +195,23 @@ def test_design_system_proposal_domains():
 
 
 def test_component_edit_only_takes_the_components_own_options():
-    from agent_runtime.schemas import ComponentEdit, ComponentStyles
+    from agent_runtime.schemas import ComponentEdit, component_catalog
 
-    ok = ComponentEdit(component="table", settings={"density": "compact", "stripes": True}, reply="Compact, striped.")
-    assert ok.settings["stripes"] is True
+    ok = ComponentEdit(component="table", settings={"density": "compact", "stripes": "on"}, reply="Compact, striped.")
+    assert ok.settings["stripes"] == "on"
     with pytest.raises(ValidationError):  # buttons have no density
         ComponentEdit(component="button", settings={"density": "compact"}, reply="Done.")
     with pytest.raises(ValidationError):  # not one of the option's values
         ComponentEdit(component="table", settings={"borders": "thick"}, reply="Done.")
+    with pytest.raises(ValidationError):  # not a component
+        ComponentEdit(component="carousel", settings={}, reply="Done.")
     assert ComponentEdit(component="card", reply="Colours come from the brand.").settings == {}
-    assert ComponentStyles().table.borders == "rows"
+    assert len(component_catalog()) >= 29
+
+
+def test_proposal_and_prototype_styles_are_checked_against_the_catalog():
+    from agent_runtime.schemas import check_component_styles
+
+    assert check_component_styles({"toast": {"position": "top-center"}}) == {"toast": {"position": "top-center"}}
+    with pytest.raises(ValueError, match="choose one of"):
+        check_component_styles({"toast": {"position": "left"}})

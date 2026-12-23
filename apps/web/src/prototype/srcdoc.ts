@@ -6,7 +6,8 @@ import type { Prototype } from "../api/outputs";
 import shadcnJs from "./foundations/dist/shadcn.js?raw";
 import kitCss from "./kit.css?raw";
 import kitJs from "./kit.js?raw";
-import { brandTheme, componentCss } from "./theme";
+import { componentCss } from "./componentCatalog";
+import { brandTheme } from "./theme";
 
 const CSP = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'";
 const safe = (js: string) => js.replace(/<\/script/gi, "<\\/script").replace(/<!--/g, "<\\!--");
@@ -20,7 +21,7 @@ export function buildSrcdoc(p: Prototype) {
   if (p.foundation === "shadcn") {
     const css = (theme ?? brandTheme(DEFAULT_BRAND)).css;
     // Component styles are plain CSS after the Tailwind theme, so they override utility classes.
-    return `${head(p, `<style type="text/tailwindcss">${safeCss(css)}</style><style>${safeCss(componentCss(p.component_styles))}</style>`)}
+    return `${head(p, `<style type="text/tailwindcss">${safeCss(css)}</style><style id="ds-components">${safeCss(componentCss(p.component_styles))}</style>`)}
 <body><div id="app"></div><script>${safe(tailwindBrowser)}</script><script>${safe(sqlJs)}</script>
 <script>window.__APP__ = function (ui) { "use strict";\n${safe(p.app_js)}\n};</script><script>${safe(shadcnJs)}</script></body></html>`;
   }

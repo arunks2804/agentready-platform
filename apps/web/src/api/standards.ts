@@ -71,21 +71,15 @@ export interface LibraryEntry {
 }
 
 // ---------- Component styles: how each component looks, set per design system ----------
-export interface ComponentStyles {
-  button: { shape: "square" | "rounded" | "pill"; weight: "medium" | "bold"; size: "compact" | "default" | "large" };
-  input: { style: "outlined" | "filled" | "underlined"; size: "compact" | "default" | "large" };
-  table: { density: "compact" | "normal" | "spacious"; stripes: boolean; borders: "none" | "rows" | "all"; header: "plain" | "shaded" | "bold" };
-  badge: { shape: "rounded" | "pill"; case: "normal" | "upper" };
-  card: { style: "border" | "shadow" | "both"; padding: "compact" | "normal" | "spacious" };
-}
-export type ComponentKey = keyof ComponentStyles;
+/** Component id -> option key -> value (see prototype/componentCatalog.ts for the options). Missing means default. */
+export type ComponentStyles = Record<string, Record<string, string>>;
 
 // ---------- Domain packs ----------
 /** The component groups a domain can change. Basic elements (buttons, inputs, dialogs) never change by domain. */
 export type DomainArea = "tables" | "forms" | "statuses" | "charts" | "components" | "rules";
 export type Tone = "default" | "secondary" | "outline" | "success" | "warning" | "destructive";
 export interface ColumnType { id: string; name: string; align: "left" | "right"; format: string; samples: string[]; mono?: boolean }
-export interface DomainField { id: string; label: string; kind: "text" | "number" | "money" | "select" | "secure"; placeholder?: string; hint: string; options?: string[] }
+export interface DomainField { id: string; label: string; kind: "text" | "number" | "money" | "select" | "secure"; placeholder?: string; hint: string; options?: string[]; prefix?: string }
 export interface DomainStatus { id: string; label: string; tone: Tone; meaning: string }
 export interface DomainChart { id: string; name: string; unit: string; labels: string[]; values: number[] }
 export interface DomainComponent {
@@ -108,12 +102,20 @@ export interface DomainPack {
   rules: string[];
   words: { say: string; avoid: string }[];
 }
+/** The designer's changes to a domain's items, kept apart from the pack so "Reset" can bring the original back. */
+export interface DomainEdits {
+  tables?: Record<string, { name?: string; hidden?: boolean }>;
+  forms?: Record<string, { label?: string; hint?: string; prefix?: string; hidden?: boolean }>;
+  statuses?: Record<string, { label?: string; tone?: Tone; meaning?: string; hidden?: boolean }>;
+  components?: Record<string, { hidden?: boolean }>;
+}
 /** A domain added to a design system, and which component groups it applies to. */
 export interface DSDomain {
   pack: string;
   areas: Record<DomainArea, boolean>;
   status: ItemStatus;
   reason: string;
+  edits?: DomainEdits;
 }
 
 // ---------- Design systems ----------

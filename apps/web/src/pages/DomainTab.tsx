@@ -29,12 +29,21 @@ export function resolveDomains(packs: DomainPack[], chosen: DSDomain[]): Resolve
   return chosen.flatMap((c) => {
     const p = packs.find((x) => x.id === c.pack);
     if (!p) return [];
+    const e = c.edits ?? {};
+    // Apply the designer's edits, and leave out hidden items.
+    const apply = <T extends { id: string }>(items: T[], edits?: Record<string, Partial<T> & { hidden?: boolean }>) =>
+      items.flatMap((it) => {
+        const ed = edits?.[it.id];
+        if (ed?.hidden) return [];
+        const { hidden: _h, ...rest } = ed ?? {};
+        return [{ ...it, ...rest } as T];
+      });
     const r: ResolvedDomain = { id: p.id, name: p.name };
-    if (c.areas.tables) r.tables = p.tables;
-    if (c.areas.forms) r.forms = p.forms;
-    if (c.areas.statuses) r.statuses = p.statuses;
+    if (c.areas.tables) r.tables = apply(p.tables, e.tables as never);
+    if (c.areas.forms) r.forms = apply(p.forms, e.forms as never);
+    if (c.areas.statuses) r.statuses = apply(p.statuses, e.statuses as never);
     if (c.areas.charts) r.charts = p.charts;
-    if (c.areas.components) r.components = p.components;
+    if (c.areas.components) r.components = apply(p.components, e.components as never);
     if (c.areas.rules) (r.rules = p.rules), (r.words = p.words);
     return [r];
   });

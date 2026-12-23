@@ -1,5 +1,4 @@
 // Demo data for company goals, the component-library catalog, design systems, tech profiles and products.
-import { withDefaults } from "../prototype/theme";
 import type { DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
 
 const ago = (days: number) => new Date(Date.now() - days * 864e5).toISOString();
@@ -376,8 +375,10 @@ export const designSystems = (): DesignSystem[] =>
       // Internal Tools is dense: compact tables with every border, square buttons, flat cards.
       styles:
         d.id === "nova-internal"
-          ? withDefaults({ button: { shape: "square", weight: "medium", size: "compact" }, table: { density: "compact", stripes: true, borders: "all", header: "shaded" }, card: { style: "border", padding: "compact" } })
-          : withDefaults(v.version >= 2 ? { badge: { shape: "pill", case: "normal" } } : {}),
+          ? { button: { shape: "square", size: "compact" }, table: { density: "compact", stripes: "on", borders: "all", header: "shaded" }, card: { edge: "border", padding: "compact" }, input: { size: "compact", label: "beside" } }
+          : v.version >= 2
+            ? { badge: { shape: "pill" }, button: { shape: "pill" }, tabs: { style: "underline" } }
+            : {},
       domains:
         d.id === "nova-merchant"
           ? v.version >= 2
