@@ -194,6 +194,16 @@ function Brief({ draft }: { draft: Draft }) {
                     })}
                   </div>
                 )}
+                <OwnAnswer
+                  label={b.fit.status === "fits" ? "Anything to add about how it fits?" : "Or say it in your own words"}
+                  placeholder={b.fit.status === "conflict" ? "e.g. Nova is moving into health payments for clinics" : "e.g. It's for our merchants' customers"}
+                  current={(() => {
+                    const a = st.answered.find((x) => x.question === FIT_QUESTION)?.answer;
+                    return a && !b.fit.options?.includes(a) ? a : "";
+                  })()}
+                  disabled={busy}
+                  onUse={answerFit}
+                />
               </div>
             </section>
           )}
@@ -286,6 +296,24 @@ function Thinking({ elapsed, what }: { elapsed: number; what: string }) {
         <span className="small muted">{elapsed}s · runs on your configured models; free models can take a minute or two.</span>
       </div>
     </div>
+  );
+}
+
+// A free-text answer next to clickable ones: the design lead can always say it their own way.
+function OwnAnswer({ label, placeholder, current, disabled, onUse }: { label: string; placeholder: string; current: string; disabled: boolean; onUse: (text: string) => void }) {
+  const [text, setText] = useState(current);
+  return (
+    <form
+      className="row"
+      style={{ gap: 6 }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (text.trim()) onUse(text.trim());
+      }}
+    >
+      <input className="input input-sm" value={text} aria-label={label} placeholder={placeholder} disabled={disabled} onChange={(e) => setText(e.target.value)} />
+      <button type="submit" className={`btn btn-sm${current && current === text.trim() ? " on" : ""}`} disabled={disabled || !text.trim()}>{current && current === text.trim() ? <><Check size={13} aria-hidden /> Used</> : "Use this"}</button>
+    </form>
   );
 }
 

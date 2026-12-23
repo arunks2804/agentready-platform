@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Bot, Boxes, ChartNoAxesColumn, Home, Inbox, Cpu, Layers, Package, Palette, Plus, Target, Search, Settings, Workflow } from "lucide-react";
+import { Bot, Boxes, ChartNoAxesColumn, Home, Inbox, Cpu, Layers, LogOut, Package, Palette, Plus, Target, Search, Settings, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { CommandPalette } from "./components/CommandPalette";
@@ -18,7 +18,9 @@ import { useSession } from "./session";
 import { ToastProvider } from "./toast";
 
 export function App() {
-  const { api, user, roles, has, demo } = useSession();
+  const { api, user, roles, has, demo, logout } = useSession();
+  // Keycloak adds its own roles to every user; show only the platform's.
+  const shownRoles = roles.filter((r) => !r.startsWith("default-roles-") && r !== "offline_access" && r !== "uma_authorization");
   const nav = useNavigate();
   const [palette, setPalette] = useState(false);
   const inbox = useQuery({ queryKey: ["inbox"], queryFn: api.inbox, refetchInterval: 4000 });
@@ -114,7 +116,7 @@ export function App() {
               <Avatar name={user} ring />
               <div className="grow">
                 <div style={{ fontWeight: 600, textTransform: "capitalize" }}>{user}</div>
-                <div className="tiny muted">{roles.join(", ") || "no role"}</div>
+                <div className="tiny muted">{shownRoles.join(", ") || "no role"}</div>
               </div>
               {demo && (
                 <select className="input" style={{ width: 92, padding: "4px 6px", fontSize: 12 }} aria-label="View as" value={user} onChange={(e) => demo.switchUser(e.target.value)}>
@@ -124,6 +126,11 @@ export function App() {
                     </option>
                   ))}
                 </select>
+              )}
+              {!demo && (
+                <button type="button" className="tb" aria-label="Log out" title="Log out" onClick={logout}>
+                  <LogOut size={16} />
+                </button>
               )}
             </div>
             {demo && <div className="tiny muted" style={{ padding: "0 6px" }}>Demo mode: agents are simulated.</div>}
