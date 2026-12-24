@@ -1,8 +1,10 @@
 openapi: 3.1.0
 info:
   title: AgentReady platform API
-  version: 0.1.0
-  description: Runs, stages, the approval inbox and decisions. Phase 0 covers stage 1 (PRD review) end to end.
+  version: 0.2.0
+  description: >-
+    Runs, stages, versions, readiness reports, change requests and the inbox. Every stage runs a readiness check
+    before its agent; people can ask about, change, edit and approve any stage.
   license: { name: Apache-2.0, identifier: Apache-2.0 }
 servers:
   - url: http://localhost:8080/api
@@ -10,8 +12,11 @@ security:
   - oidc: []
 tags:
   - { name: health, description: Liveness }
-  - { name: runs, description: Pipeline runs and their stages }
+  - { name: runs, description: Pipeline runs and how they proceed }
+  - { name: stages, description: "Stage outputs, versions, readiness and discussion" }
   - { name: inbox, description: Human checkpoints }
+  - { name: standards, description: "Company goals, design systems, tech profiles and products (shapes in apps/web/src/api/standards.ts)" }
+  - { name: settings, description: "Connections: keys the platform uses, write-only" }
 paths:
   /healthz:
     get:
@@ -32,7 +37,7 @@ paths:
     post:
       tags: [runs]
       operationId: createRun
-      summary: Start a run from a PRD
+      summary: Start a run from an idea or a PRD
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/CreateRun" } } }
@@ -40,6 +45,7 @@ paths:
         "201": { description: Started, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
   /v1/runs/{runId}:
     get:
       tags: [runs]
@@ -50,11 +56,79 @@ paths:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunDetail" } } } }
         "401": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/control:
+    post:
+      tags: [runs]
+      operationId: controlRun
+      summary: Pause, resume, or change how the run proceeds
+      parameters: [ { $ref: "#/components/parameters/RunId" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Control" } } }
+      responses:
+        "202": { description: Sent, content: { application/json: { schema: { $ref: "#/components/schemas/StageEvent" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}:
+    get:
+      tags: [stages]
+      operationId: getStage
+      summary: One stage with its versions, readiness reports, discussion and inbox items
+      parameters: [ { $ref: "#/components/parameters/RunId" }, { $ref: "#/components/parameters/Stage" }, { $ref: "#/components/parameters/StoryId" } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/StageDetail" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}/versions/{version}:
+    get:
+      tags: [stages]
+      operationId: getVersion
+      summary: One version of a stage's output
+      parameters:
+        - { $ref: "#/components/parameters/RunId" }
+        - { $ref: "#/components/parameters/Stage" }
+        - { name: version, in: path, required: true, schema: { type: integer, minimum: 1 } }
+        - { $ref: "#/components/parameters/StoryId" }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Version" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}/events:
+    post:
+      tags: [stages]
+      operationId: stageEvent
+      summary: Request a change, answer questions, edit the output, resolve a readiness block, or retry
+      parameters: [ { $ref: "#/components/parameters/RunId" }, { $ref: "#/components/parameters/Stage" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/StageEventIn" } } }
+      responses:
+        "202": { description: Sent to the pipeline, content: { application/json: { schema: { $ref: "#/components/schemas/StageEvent" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}/ask:
+    post:
+      tags: [stages]
+      operationId: askStage
+      summary: Ask a question about a stage's output without changing it
+      parameters: [ { $ref: "#/components/parameters/RunId" }, { $ref: "#/components/parameters/Stage" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/AskIn" } } }
+      responses:
+        "200": { description: Answered, content: { application/json: { schema: { $ref: "#/components/schemas/StageEvent" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
   /v1/inbox:
     get:
       tags: [inbox]
       operationId: listInbox
-      summary: Approvals waiting on a decision
+      summary: Inbox items waiting on a person
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Approval" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
@@ -75,6 +149,423 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+  /v1/company:
+    get:
+      tags: [standards]
+      operationId: getCompany
+      summary: "The company context: north star, ranked goals, constraints, team, scale"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [standards]
+      operationId: updateCompany
+      summary: "Change the company context (pm or tech-lead): name, north_star, goals, constraints, team, scale"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+  /v1/libraries:
+    get:
+      tags: [standards]
+      operationId: listLibraries
+      summary: The component-library catalog
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Doc" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/domain-packs:
+    get:
+      tags: [standards]
+      operationId: listDomainPacks
+      summary: Domain packs a design system can add
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Doc" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/component-options:
+    get:
+      tags: [standards]
+      operationId: listComponentOptions
+      summary: Every component with its options, values and defaults
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Doc" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/map-providers:
+    get:
+      tags: [standards]
+      operationId: listMapProviders
+      summary: "Map tile providers the platform can fetch from, and whether each has its key set; keys are never returned"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/MapProvider" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/connections:
+    get:
+      tags: [settings]
+      operationId: listConnections
+      summary: "Keys the platform uses and where each comes from (added in the app, the Keychain, or none). Keys are never returned; the change log is for platform admins only"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Connections" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/connections/{id}:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string, enum: [nvidia, groq, anthropic, openai, maptiler, stadia, mapbox, esri, thunderforest, github] } } ]
+    put:
+      tags: [settings]
+      operationId: setConnection
+      summary: "Add or replace a key (platform-admin). It's checked with one call to the provider, written to a cluster secret only the service using it mounts, and never returned"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [key], properties: { key: { type: string, minLength: 8, maxLength: 512, writeOnly: true } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Connections" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [settings]
+      operationId: removeConnection
+      summary: "Remove a key added in the app (platform-admin); a Keychain key, if any, is used again"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Connections" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/map-tiles/{provider}/{z}/{x}/{y}:
+    get:
+      tags: [standards]
+      operationId: getMapTile
+      summary: "One map tile from a provider, for the sandboxed previews (which have no network); cached"
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [osm, maptiler-streets, maptiler-satellite, stadia-light, esri-imagery, thunderforest-atlas, mapbox-streets] } }
+        - { name: z, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 20 } }
+        - { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
+        - { name: y, in: path, required: true, schema: { type: integer, minimum: 0 } }
+      responses:
+        "200": { description: "The tile image", content: { image/png: {}, image/jpeg: {}, image/webp: {} } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems:
+    get:
+      tags: [standards]
+      operationId: listDesignSystems
+      summary: Design systems, with the products that use them
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Doc" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [standards]
+      operationId: createDesignSystem
+      summary: "Create a design system from the defaults, or have the Design System agent propose or import one (design-lead; waits for the agent)"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/NewDesignSystem" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}:
+    get:
+      tags: [standards]
+      operationId: getDesignSystem
+      summary: One design system with all its versions
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}/draft:
+    patch:
+      tags: [standards]
+      operationId: saveDesignSystemDraft
+      summary: "Change the draft (creates it from the current version); styles are checked against the component options, components need a known stage (later, planned, proposed, approved, built), and maps (up to 12 sources: builtin, provider or upload; uploads are PNG, JPEG, WebP, SVG or GeoJSON of about 600 KB at most) are checked"
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [standards]
+      operationId: discardDesignSystemDraft
+      summary: Drop unpublished changes
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}/publish:
+    post:
+      tags: [standards]
+      operationId: publishDesignSystem
+      summary: Publish the draft as the next version
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [changelog], properties: { changelog: { type: array, items: { type: string } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}/decisions/{decision}:
+    post:
+      tags: [standards]
+      operationId: decideDesignSystem
+      summary: "Choose an option; a library choice goes into the draft"
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: decision, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/OptionIn" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}/components/{component}/ask:
+    post:
+      tags: [standards]
+      operationId: askComponent
+      summary: "Ask the Design System agent to change one component's options; nothing is saved"
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: component, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [question], properties: { question: { type: string, maxLength: 1000 }, settings: { type: object, additionalProperties: { type: string } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [settings, reply], properties: { settings: { type: object, additionalProperties: { type: string } }, reply: { type: string }, model: { type: string } } } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}/components/spec:
+    post:
+      tags: [standards]
+      operationId: draftComponentSpec
+      summary: "Ask the Design System agent to draft a spec for a component the team described; nothing is saved"
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, family, about]
+              properties:
+                name: { type: string, maxLength: 80 }
+                family: { type: string, enum: [core, charts, maps, live, media, other] }
+                about: { type: string, maxLength: 1500 }
+                products: { type: array, maxItems: 50, items: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ComponentSpec" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}/gap-check:
+    post:
+      tags: [standards]
+      operationId: checkComponentGaps
+      summary: "Ask the Design System agent which components the products need that this design system doesn't have; nothing is saved"
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [components]
+              properties:
+                components:
+                  type: array
+                  maxItems: 200
+                  items: { type: object, properties: { id: { type: string }, name: { type: string }, stage: { type: string }, custom: { type: boolean }, family: { type: string }, about: { type: string } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/GapCheck" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/brief:
+    post:
+      tags: [standards]
+      operationId: designBrief
+      summary: "One turn of the talk before creating: what the agent understood, its questions, its suggestions per area; nothing is saved"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BriefTurn" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/DesignBrief" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /v1/tech-profiles:
+    get:
+      tags: [standards]
+      operationId: listTechProfiles
+      summary: Technology profiles
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Doc" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/tech-profiles/{id}:
+    get:
+      tags: [standards]
+      operationId: getTechProfile
+      summary: One tech profile
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/tech-profiles/{id}/draft:
+    patch:
+      tags: [standards]
+      operationId: saveTechProfileDraft
+      summary: Change the draft choices (tech-lead)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [choices], properties: { choices: { type: array, items: { type: object } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/tech-profiles/{id}/publish:
+    post:
+      tags: [standards]
+      operationId: publishTechProfile
+      summary: Publish the draft
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [changelog], properties: { changelog: { type: array, items: { type: string } } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products:
+    get:
+      tags: [standards]
+      operationId: listProducts
+      summary: Products and the standards they pin
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Doc" } } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}:
+    get:
+      tags: [standards]
+      operationId: getProduct
+      summary: One product
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+    patch:
+      tags: [standards]
+      operationId: setProductStandards
+      summary: Pin a design system or tech profile version (pm or tech-lead), or set add-ons and adjustments (also design-lead)
+      description: |
+        Add-ons bring component families from other design systems; brand, rules and words stay the main one's.
+        Adjustments change one component's options for this product; a design lead's are approved at once, anyone else's
+        wait for a design lead. An unchanged adjustment keeps its approval.
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                design_system: { $ref: "#/components/schemas/Pin" }
+                tech_profile: { $ref: "#/components/schemas/Pin" }
+                addons: { type: array, maxItems: 4, items: { $ref: "#/components/schemas/Addon" } }
+                adjustments: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Adjustment" } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/look:
+    get:
+      tags: [standards]
+      operationId: productLook
+      summary: The product's combined design system, as its prototypes are designed with
+      description: The main design system, the families add-ons bring (the main one wins on conflicts) and approved adjustments, each part with where it comes from.
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/adjustments/{component}/approve:
+    post:
+      tags: [standards]
+      operationId: approveAdjustment
+      summary: Approve a product's adjustment (design-lead)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: component, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/requests:
+    post:
+      tags: [standards]
+      operationId: addComponentRequest
+      summary: Ask the product's design team for a component (pm, tech-lead or design-lead)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                component: { type: string, description: A catalog component id; empty for one the catalog doesn't have }
+                name: { type: string, maxLength: 80 }
+                about: { type: string, maxLength: 1500 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/requests/{request}:
+    delete:
+      tags: [standards]
+      operationId: removeComponentRequest
+      summary: Remove a component request
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: request, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/decisions/{decision}:
+    post:
+      tags: [standards]
+      operationId: decideProduct
+      summary: Choose an option on a product decision
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: decision, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/OptionIn" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
 components:
   securitySchemes:
     oidc:
@@ -82,66 +573,331 @@ components:
       openIdConnectUrl: http://localhost:8080/auth/realms/agentready/.well-known/openid-configuration
   parameters:
     RunId: { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
+    Stage: { name: stage, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 13 } }
+    StoryId: { name: story_id, in: query, required: false, schema: { type: string }, description: For stages 5 to 13 }
   responses:
     Problem:
       description: Error
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    Connections:
+      type: object
+      required: [connections, log, can_change, managed]
+      properties:
+        connections:
+          type: array
+          items:
+            type: object
+            required: [id, name, group, used_by, keychain, source]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              group: { type: string, enum: [models, maps, code] }
+              used_by: { type: string }
+              keychain: { type: string, description: "The Keychain entry make secrets reads instead" }
+              get_key: { type: string }
+              free: { type: string }
+              source: { type: string, enum: [app, keychain, none] }
+              set_by: { type: string }
+              set_at: { type: string, format: date-time }
+              check: { type: object, properties: { ok: { type: boolean }, checked: { type: boolean }, note: { type: string }, at: { type: string, format: date-time } } }
+        log:
+          type: array
+          items: { type: object, properties: { at: { type: string, format: date-time }, by: { type: string }, action: { type: string, enum: [added, replaced, removed] }, connection: { type: string }, note: { type: string } } }
+        can_change: { type: boolean }
+        managed: { type: boolean, description: "False outside the cluster: keys come only from the Keychain" }
+    MapProvider:
+      type: object
+      required: [id, name, kind, needs_key, ready, attribution]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        kind: { type: string, enum: [streets, satellite, light] }
+        needs_key: { type: boolean }
+        ready: { type: boolean, description: "Usable now: no key needed, or its key is set" }
+        keychain: { type: string, description: "The macOS Keychain entry make secrets reads the key from" }
+        attribution: { type: string }
+        note: { type: string }
+    ComponentSpec:
+      type: object
+      required: [purpose, parts, states, accessibility]
+      properties:
+        purpose: { type: string }
+        parts: { type: array, items: { type: string } }
+        states: { type: array, items: { type: string } }
+        data: { type: array, items: { type: string } }
+        interactions: { type: array, items: { type: string } }
+        accessibility: { type: array, items: { type: string } }
+        mobile: { type: array, items: { type: string } }
+        options: { type: array, items: { type: object, properties: { name: { type: string }, values: { type: array, items: { type: string } } } } }
+        similar: { type: string, description: "A catalog component it builds on" }
+        notes: { type: string }
+        model: { type: string }
+    GapCheck:
+      type: object
+      required: [summary, gaps]
+      properties:
+        summary: { type: string }
+        gaps:
+          type: array
+          items:
+            type: object
+            required: [why, when]
+            properties:
+              component: { type: string, description: "A catalog component id" }
+              custom: { type: object, properties: { name: { type: string }, family: { type: string }, about: { type: string } } }
+              products: { type: array, items: { type: string } }
+              why: { type: string }
+              when: { type: string, enum: [now, later] }
+        reply: { type: string }
+        model: { type: string }
+    Doc:
+      type: object
+      description: A company-standards document; its shape is in apps/web/src/api/standards.ts.
+      additionalProperties: true
+    Pin:
+      type: [object, "null"]
+      required: [id, version]
+      properties: { id: { type: string }, version: { type: integer, minimum: 1 } }
+    OptionIn:
+      type: object
+      required: [option]
+      properties: { option: { type: string } }
+    Addon:
+      type: object
+      required: [id, version, families]
+      properties:
+        id: { type: string, description: Another design system }
+        version: { type: integer, description: A published version of it }
+        families: { type: array, minItems: 1, items: { type: string, enum: [core, charts, maps, live, media] } }
+    Adjustment:
+      type: object
+      required: [component, options, why]
+      properties:
+        component: { type: string }
+        options: { type: object, additionalProperties: { type: string } }
+        why: { type: string, minLength: 5, maxLength: 500 }
+        by: { type: string, readOnly: true }
+        at: { type: string, format: date-time, readOnly: true }
+        approved_by: { type: string, readOnly: true }
+    NewDesignSystem:
+      type: object
+      required: [name, start]
+      properties:
+        name: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 5000 }
+        start: { type: string, enum: [agent, import, manual, copy] }
+        from: { type: string, description: "For copy: the design system whose latest version to copy" }
+        guidelines: { type: string, maxLength: 20000, description: Pasted brand guidelines; required for import }
+        preferences: { type: object, properties: { library: { type: string }, feel: { type: string } } }
+        domains: { type: array, items: { type: string }, description: 'Domain pack ids, or ["agent"] to let the agent pick' }
+        brief: { type: object, additionalProperties: true, description: "The brief agreed with the agent (agent start only): understanding, fit, answers, choices per area, chat. Saved with the design system." }
+    BriefTurn:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, maxLength: 200 }
+        description: { type: string, maxLength: 5000 }
+        answers: { type: array, items: { type: object, properties: { question: { type: string }, answer: { type: string } } } }
+        choices: { type: object, description: "Per area (direction, libraries, brand, forms, tables, domain, words): the label picked or custom words", additionalProperties: { type: object, properties: { label: { type: string }, custom: { type: string } } } }
+        chat: { type: array, items: { type: object, properties: { role: { type: string, enum: [user, agent] }, text: { type: string } } } }
+    DesignBrief:
+      type: object
+      required: [understanding, fit]
+      properties:
+        understanding: { type: string }
+        fit: { type: object, properties: { status: { type: string, enum: [fits, unclear, conflict] }, note: { type: string }, options: { type: array, items: { type: string } } } }
+        questions: { type: array, items: { type: object, additionalProperties: true } }
+        suggestions: { type: array, items: { type: object, additionalProperties: true } }
+        reply: { type: string }
+        model: { type: string }
     Health:
       type: object
       required: [status]
       properties: { status: { type: string, enum: [ok] } }
+    Mode:
+      type: string
+      enum: [review, autopilot, custom]
+      description: "review pauses after every stage; autopilot never pauses except for missing information; custom pauses after the stages in pause_after"
     CreateRun:
       type: object
-      required: [title, prd]
+      required: [title]
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
-        prd: { type: string, minLength: 1, maxLength: 200000, description: PRD in Markdown }
+        start_from: { type: string, enum: [idea, prd], default: prd }
+        brief: { type: string, maxLength: 5000, description: "The idea, when start_from is idea" }
+        prd: { type: string, maxLength: 200000, description: "PRD in Markdown, when start_from is prd" }
+        mode: { $ref: "#/components/schemas/Mode" }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
+        product_id: { type: string, description: "The product it's for. The run keeps a snapshot of the product and its combined design system." }
+    Control:
+      type: object
+      required: [action]
+      properties:
+        action: { type: string, enum: [pause, resume, mode] }
+        mode: { $ref: "#/components/schemas/Mode" }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
     RunStatus:
       type: string
-      enum: [running, waiting, completed, rejected, failed]
+      enum: [running, waiting, needs_input, completed, rejected, failed]
     Run:
       type: object
-      required: [id, title, status, current_stage, created_by, created_at]
+      required: [id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd]
       properties:
         id: { type: string, format: uuid }
         title: { type: string }
         status: { $ref: "#/components/schemas/RunStatus" }
-        current_stage: { type: integer, minimum: 1, maximum: 13 }
+        current_stage: { type: integer, minimum: 0, maximum: 13 }
+        start_from: { type: string, enum: [idea, prd] }
+        mode: { $ref: "#/components/schemas/Mode" }
+        pause_after: { type: array, items: { type: integer } }
+        paused: { type: boolean }
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         cost_usd: { type: number }
+        product_id: { type: string, description: Empty for a run without a product }
+    StageStatus:
+      type: string
+      enum: [pending, checking, needs_input, running, waiting, done, stale, rejected, failed, skipped]
     Stage:
       type: object
-      required: [number, name, status]
+      required: [number, story_id, name, status, current_version, approved_version, cost_usd]
       properties:
-        number: { type: integer, minimum: 1, maximum: 13 }
+        number: { type: integer, minimum: 0, maximum: 13 }
+        story_id: { type: string }
         name: { type: string }
-        status: { type: string, enum: [pending, running, waiting, done, rejected, failed] }
+        status: { $ref: "#/components/schemas/StageStatus" }
         agent: { type: string }
         model: { type: string }
-        version: { type: string }
-        output: { type: object, additionalProperties: true, description: "The agent's validated output" }
+        version: { type: string, description: The model version that produced the current output }
+        current_version: { type: integer }
+        approved_version: { type: integer }
+        summary: { type: string }
+        output: { type: object, additionalProperties: true, description: The current version's output }
         error: { type: string }
+        cost_usd: { type: number }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
     RunDetail:
       allOf:
         - $ref: "#/components/schemas/Run"
         - type: object
-          required: [prd, stages]
+          required: [prd, brief, stages]
           properties:
             prd: { type: string }
+            brief: { type: string }
             stages: { type: array, items: { $ref: "#/components/schemas/Stage" } }
+            product:
+              type: object
+              additionalProperties: true
+              description: "Snapshot when the run started: id, name, description, kind, repos, and look (the product's combined design system)"
+    VersionMeta:
+      type: object
+      required: [version, source, cost_usd, latency_ms, created_by, created_at]
+      properties:
+        version: { type: integer }
+        source: { type: string, enum: [agent, human] }
+        summary: { type: string }
+        agent: { type: string }
+        model: { type: string }
+        cost_usd: { type: number }
+        latency_ms: { type: integer }
+        reason: { type: string, description: The change request or edit note that produced this version }
+        created_by: { type: string }
+        created_at: { type: string, format: date-time }
+    Version:
+      allOf:
+        - $ref: "#/components/schemas/VersionMeta"
+        - type: object
+          required: [output]
+          properties:
+            output: { type: object, additionalProperties: true }
+            input_versions: { type: object, additionalProperties: { type: integer } }
+    ReadinessItem:
+      type: object
+      required: [id, kind, title, status, blocking, owner_role]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [artifact, content, repo, access, semantic] }
+        title: { type: string }
+        status: { type: string, enum: [pass, fail, warn, resolved, accepted] }
+        blocking: { type: boolean }
+        owner_role: { type: string }
+        evidence: { type: string }
+        question: { type: string }
+        answer: { type: string }
+        resolutions: { type: array, items: { type: string } }
+    Readiness:
+      type: object
+      required: [id, agent, ready, items, cost_usd, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        agent: { type: string }
+        ready: { type: boolean }
+        items: { type: array, items: { $ref: "#/components/schemas/ReadinessItem" } }
+        cost_usd: { type: number }
+        created_at: { type: string, format: date-time }
+    StageEvent:
+      type: object
+      required: [id, kind, actor, created_at]
+      properties:
+        id: { type: integer }
+        kind: { type: string, enum: [ask, change, answer, edit, resolve, retry, approve, reject, pause, resume, mode] }
+        text: { type: string }
+        payload: { type: object, additionalProperties: true }
+        actor: { type: string }
+        created_at: { type: string, format: date-time }
+    StageDetail:
+      allOf:
+        - $ref: "#/components/schemas/Stage"
+        - type: object
+          required: [versions, readiness, events, approvals]
+          properties:
+            versions: { type: array, items: { $ref: "#/components/schemas/VersionMeta" } }
+            readiness: { type: array, items: { $ref: "#/components/schemas/Readiness" }, description: Newest first }
+            events: { type: array, items: { $ref: "#/components/schemas/StageEvent" } }
+            approvals: { type: array, items: { $ref: "#/components/schemas/Approval" }, description: Newest first }
+    StageEventIn:
+      type: object
+      required: [kind]
+      properties:
+        story_id: { type: string }
+        kind: { type: string, enum: [change, answer, edit, resolve, retry] }
+        text: { type: string, maxLength: 5000 }
+        answers:
+          type: array
+          items:
+            type: object
+            properties:
+              item_id: { type: string, description: "A readiness item, when resolving" }
+              question: { type: string }
+              answer: { type: string }
+        accepted_risks:
+          type: array
+          items:
+            type: object
+            required: [item_id, reason]
+            properties: { item_id: { type: string }, reason: { type: string } }
+        output: { type: object, additionalProperties: true, description: "The edited output, for kind edit" }
+    AskIn:
+      type: object
+      required: [question]
+      properties:
+        story_id: { type: string }
+        question: { type: string, minLength: 1, maxLength: 5000 }
     Approval:
       type: object
-      required: [id, run_id, run_title, stage, status, created_at]
+      required: [id, run_id, run_title, story_id, stage, kind, role, version, status, created_at]
       properties:
         id: { type: string, format: uuid }
         run_id: { type: string, format: uuid }
         run_title: { type: string }
+        story_id: { type: string }
         stage: { type: integer }
-        status: { type: string, enum: [waiting, approved, rejected] }
+        kind: { type: string, enum: [approval, needs_input, failed, merge, promote] }
+        role: { type: string, description: The role that decides or resolves this item }
+        version: { type: integer }
+        status: { type: string, enum: [waiting, approved, rejected, resolved, superseded] }
         summary: { type: string }
         decided_by: { type: string }
         reason: { type: string }
@@ -152,7 +908,7 @@ components:
       required: [decision]
       properties:
         decision: { type: string, enum: [approve, reject] }
-        reason: { type: string, maxLength: 2000, description: Required when rejecting }
+        reason: { type: string, maxLength: 5000, description: Required when rejecting }
     Problem:
       type: object
       required: [title, status]

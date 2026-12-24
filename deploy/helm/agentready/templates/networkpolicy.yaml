@@ -13,3 +13,35 @@ spec:
             matchLabels: { app.kubernetes.io/name: agent-runtime }
       ports:
         - { port: 8000 }
+---
+# Only agent-runtime may call web-research.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web-research-ingress
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: web-research }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: agent-runtime }
+      ports:
+        - { port: 8010 }
+  # web-research reaches the public internet only: never the cluster, the host or other private networks.
+  # The service also checks every address itself (SSRF protection); this is the second layer.
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8, 100.64.0.0/10]
+      ports:
+        - { port: 80, protocol: TCP }
+        - { port: 443, protocol: TCP }

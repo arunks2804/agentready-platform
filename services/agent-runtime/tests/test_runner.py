@@ -1,5 +1,3 @@
-import json
-
 import pytest
 from pydantic import BaseModel
 
@@ -63,11 +61,21 @@ async def test_fails_after_two_bad_outputs():
     assert gw.feedback_calls == [("c1", False), ("c2", False)]
 
 
-def test_prd_review_schema_example_in_spec_is_valid():
-    """The JSON example inside the spec must itself pass the schema."""
+@pytest.mark.parametrize(
+    ("agent", "schema"),
+    [
+        ("prd-reviewer", "PRDReview"),
+        ("research-agent", "MRD"),
+        ("prd-writer", "PRDDraft"),
+        ("research-planner", "ResearchPlan"),
+        ("readiness-judge", "Judgement"),
+    ],
+)
+def test_json_examples_in_specs_are_valid(agent, schema):
+    """The example in each spec must match its output schema, or models will copy an invalid shape."""
     from pathlib import Path
 
-    from agent_runtime.schemas import PRDReview
+    from agent_runtime import schemas
 
-    text = (Path(__file__).resolve().parents[3] / "agents" / "prd-reviewer.md").read_text()
-    PRDReview.model_validate(json.loads(text.split("```json")[1].split("```")[0]))
+    text = (Path(__file__).resolve().parents[3] / "agents" / f"{agent}.md").read_text()
+    getattr(schemas, schema).model_validate(extract_json(text.split("```json", 1)[1]))

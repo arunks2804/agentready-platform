@@ -22,6 +22,7 @@ jobs:
           - { name: pipeline-worker, context: services/pipeline-worker, file: services/pipeline-worker/Dockerfile }
           - { name: agent-runtime, context: ., file: services/agent-runtime/Dockerfile }
           - { name: model-gateway, context: services/model-gateway, file: services/model-gateway/Dockerfile }
+          - { name: web-research, context: services/web-research, file: services/web-research/Dockerfile }
     env:
       IMAGE: ghcr.io/${{ github.repository }}/${{ matrix.name }}
     steps:

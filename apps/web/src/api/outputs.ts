@@ -1,0 +1,258 @@
+import type { BrandTokens, ComponentStyles, MapSource } from "./standards";
+// Output shapes for stages 2 to 13, and the platform-wide pages (services, agents, insights, settings).
+// The UI is designed first; agents/*.md schemas and contracts/openapi follow these shapes.
+
+export interface PR {
+  number: number;
+  title: string;
+  url: string;
+  repo: string;
+  branch: string;
+  status: "draft" | "open" | "merged" | "closed";
+  checks: "passing" | "failing" | "pending";
+  additions: number;
+  deletions: number;
+  files: number;
+}
+
+/** One step of an agent's tool loop, for the Trace tab. */
+export interface TraceStep {
+  t: number; // seconds since the agent started
+  tool: string; // read_file, search, write_file, run, plan, think…
+  input: string;
+  result: string;
+  ok: boolean;
+}
+
+export interface StoryRef {
+  id: string;
+  title: string;
+  service: string;
+}
+
+// ---------- 2 Design ----------
+export interface ArchNode {
+  id: string;
+  label: string;
+  kind: "client" | "service" | "store" | "external" | "queue";
+  change: "new" | "changed" | "same";
+  note?: string;
+}
+/** A working prototype built from the prototype kit, with its own SQLite database. */
+export interface Prototype {
+  foundation?: "kit" | "shadcn"; // which component library renders it; "kit" is the built-in stand-in
+  theme?: BrandTokens;
+  component_styles?: ComponentStyles; // the design system's component styles, applied on top of the theme // the design system's brand; omitted means the platform's default look
+  map_sources?: MapSource[]; // what the prototype's maps and floor plans are drawn on (the design system's map sources)
+  title: string; // the product's name in the prototype's navigation
+  brand: string; // one or two letters for the logo mark
+  accent?: string; // one of the kit swatches
+  schema_sql: string; // CREATE TABLE statements
+  seed_sql: string; // realistic sample data
+  app_js: string; // registers screens and actions with the kit: function body that receives `kit`
+  screens: { id: string; title: string; job: string }[]; // each screen's one primary job
+  try_this: string[]; // 3-5 steps a reviewer follows to see the top tasks work
+  principles: { rule: string; how: string }[]; // how the design applies design-principles
+  critique?: { score: number; passed: string[]; issues: { rule: string; detail: string; severity: "high" | "medium" | "low" }[] };
+}
+
+export interface DesignOutput {
+  prototype?: Prototype;
+  /** The product's design system the prototype was designed with (real runs). */
+  design_system?: { id?: string; design_system?: string; name: string; version: number } | null;
+  /** The automatic design checks (real runs). */
+  lint?: { ok: boolean; passed: string[]; issues: { rule: string; detail: string; severity: "high" | "medium" | "low" }[] };
+  doc: string; // Markdown: approach, scope, risks. Edited in the WYSIWYG editor.
+  architecture: { nodes: ArchNode[]; edges: { from: string; to: string; label?: string; change?: "new" | "same" }[] };
+  decisions: { id: string; title: string; status: "proposed" | "accepted"; context: string; decision: string; consequences: string[] }[];
+  api_changes: { service: string; method: string; path: string; summary: string; change: "new" | "changed" | "removed" }[];
+  ux: {
+    screens: {
+      id: string;
+      title: string;
+      purpose: string;
+      device: "desktop" | "mobile" | "email";
+      elements: { kind: "heading" | "text" | "field" | "button" | "toggle" | "table" | "image" | "list"; label: string }[];
+    }[];
+    flow: { from: string; to: string; label?: string }[];
+  };
+}
+
+// ---------- 3 Breakdown ----------
+export interface Story {
+  id: string;
+  title: string;
+  user_story: string;
+  acceptance: string[];
+  size: "S" | "M" | "L";
+  requirement_refs: string[];
+  depends_on: string[];
+}
+export interface BreakdownOutput {
+  stories: Story[];
+  notes?: string;
+}
+
+// ---------- 4 Service discovery ----------
+export interface ServiceCard {
+  name: string;
+  repo: string;
+  owner: string;
+  language: string;
+  description: string;
+  readiness: number;
+  has_openapi: boolean;
+  has_agents_md: boolean;
+}
+export interface DiscoveryOutput {
+  services: ServiceCard[];
+  mapping: { story_id: string; services: string[]; reason: string; confidence: "high" | "medium" | "low" }[];
+  issues: { story_id: string; service: string; number: number; url: string }[];
+}
+
+// ---------- 5 Readiness (per story) ----------
+export interface RepoCheck {
+  id: string;
+  title: string;
+  category: "docs" | "tests" | "api" | "ci" | "security" | "structure";
+  kind: "script" | "semantic";
+  status: "pass" | "fail" | "warn";
+  evidence: string;
+  fixable: boolean;
+  blocking: boolean;
+}
+export interface RepoReadinessOutput {
+  story: StoryRef;
+  repo: string;
+  score: number;
+  previous?: number;
+  checks: RepoCheck[];
+}
+
+// ---------- 6 Fix gaps ----------
+export interface FixOutput {
+  story: StoryRef;
+  prs: (PR & { fixes: string[] })[];
+  before: number;
+  after: number;
+  rechecked: { id: string; title: string; status: "pass" | "fail" | "warn" }[];
+  trace: TraceStep[];
+}
+
+// ---------- 7 Build ----------
+export interface BuildOutput {
+  story: StoryRef;
+  pr: PR;
+  plan: string[];
+  files: { path: string; status: "added" | "modified" | "deleted"; additions: number; deletions: number }[];
+  diff: string; // unified diff of the most important file
+  trace: TraceStep[];
+}
+
+// ---------- 8 Unit tests ----------
+export interface TestsOutput {
+  story: StoryRef;
+  pr: PR;
+  added: { file: string; name: string; status: "passed" | "failed" | "skipped" }[];
+  totals: { passed: number; failed: number; skipped: number; seconds: number };
+  coverage: { pct: number; threshold: number; covered: number; changed: number; files: { path: string; pct: number }[] };
+  trace: TraceStep[];
+}
+
+// ---------- 9 QA ----------
+export interface QAOutput {
+  story: StoryRef;
+  preview: { url: string; namespace: string; image: string; ready: boolean };
+  checks: { criterion: string; test: string; status: "passed" | "failed"; ms: number; evidence: string }[];
+  trace: TraceStep[];
+}
+
+// ---------- 10 Security and review ----------
+export interface SecurityOutput {
+  story: StoryRef;
+  pr: PR;
+  scanners: { name: string; what: string; status: "clean" | "findings"; findings: { severity: "high" | "medium" | "low"; rule: string; file: string; line: number; message: string }[] }[];
+  review: { verdict: "approve" | "request_changes" | "comment"; summary: string; comments: { file: string; line: number; body: string; severity: "blocker" | "suggestion" | "nit" }[] };
+  blocking: boolean;
+}
+
+// ---------- 11 CI and merge ----------
+export interface CIOutput {
+  story: StoryRef;
+  pr: PR;
+  checks: { name: string; status: "passed" | "failed" | "running" | "queued"; seconds: number }[];
+  workflow_added: boolean;
+  merge: { state: "ready" | "blocked" | "merged"; sha?: string; by?: string; at?: string };
+}
+
+// ---------- 12 Deploy ----------
+export interface DeployOutput {
+  story: StoryRef;
+  release: { name: string; chart: string; image: string; version: string };
+  envs: { name: "staging" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number } }[];
+  changes: string[];
+}
+
+// ---------- 13 Verify and operate ----------
+export interface VerifyOutput {
+  story: StoryRef;
+  verdict: "healthy" | "degraded" | "rolled_back";
+  smoke: { name: string; status: "passed" | "failed"; ms: number }[];
+  window_minutes: number;
+  series: { label: string; unit: string; values: number[]; baseline: number; threshold: number; better: "lower" | "higher" }[];
+  findings: string[];
+  rollback?: { from: string; to: string; at: string; reason: string };
+}
+
+// ---------- platform pages ----------
+export interface StoryItem {
+  id: string;
+  run_id: string;
+  run_title: string;
+  title: string;
+  service: string;
+  size: "S" | "M" | "L";
+  stage: number;
+  status: string;
+  pr?: { number: number; url: string };
+  updated_at: string;
+}
+
+export interface ServiceInfo extends ServiceCard {
+  system: string;
+  lifecycle: string;
+  checks: RepoCheck[];
+  history: number[]; // readiness score, oldest first
+  open_prs: { number: number; title: string; url: string; by: string }[];
+  deploys: { env: "staging" | "production"; version: string; at: string; status: "healthy" | "rolled_back" }[];
+  stories_in_flight: number;
+}
+
+export interface AgentInfo {
+  name: string;
+  title: string;
+  stage: number;
+  description: string;
+  model: string;
+  fallback: string[];
+  tools: string[];
+  requires: { id: string; title: string; kind: string; blocking: boolean }[];
+  stats: { runs: number; ok: number; blocked: number; failed: number; avg_cost: number; avg_seconds: number };
+  blockers: { item: string; count: number }[];
+}
+
+export interface Insights {
+  kpis: { label: string; value: string; delta: string; good: boolean; hint: string }[];
+  runs_per_day: { day: string; completed: number; running: number; blocked: number }[];
+  time_by_stage: { stage: number; agent_minutes: number; waiting_minutes: number }[];
+  blockers: { item: string; agent: string; count: number; owner: string }[];
+  cost_by_model: { model: string; usd: number }[];
+  readiness_trend: { week: string; avg: number }[];
+}
+
+export interface Settings {
+  providers: { name: string; models: string[]; status: "connected" | "missing" | "degraded"; secret: string; latency_ms?: number }[];
+  github: { connected: boolean; account: string; repos: string[]; scopes: string[]; secret: string };
+  defaults: { mode: "review" | "autopilot" | "custom"; autopilot_promotes: boolean; autopilot_merges: boolean; budget_usd: number; sandbox_minutes: number };
+  people: { name: string; email: string; roles: string[] }[];
+}

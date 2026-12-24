@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,114 +17,349 @@ import (
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/activities"
 )
 
-const reviewJSON = `{"summary":"s","ready_for_design":false,"missing_sections":["Non-goals"],
- "questions":[{"section":"G","question":"q1","blocking":true},{"section":"G","question":"q2","blocking":false}],
- "suggested_edits":[{"section":"M","suggested":"x"}]}`
-
 type harness struct {
-	env      *testsuite.TestWorkflowEnvironment
-	finished []activities.FinishRunInput
-	approval activities.CreateApprovalInput
+	t   *testing.T
+	env *testsuite.TestWorkflowEnvironment
+	mu  sync.Mutex
+
+	ready     map[int][]bool // per stage: readiness answers in order; default ready
+	failAgent map[int]int    // per stage: fail this many agent runs first
+	agentRuns map[int][]activities.RunStageInput
+	versions  []activities.SaveVersionInput
+	approvals []activities.CreateApprovalInput
+	closed    map[string]string
+	approved  []activities.ApproveVersionInput
+	statuses  []activities.SetStageStatusInput
+	finished  []string
 }
 
-func newHarness(t *testing.T, reviewErr error) *harness {
+// newHarness runs the engine over the MRD and PRD stages: the engine's behaviour doesn't depend on which stage it is.
+// fullHarness runs every stage the pipeline has.
+func newHarness(t *testing.T) *harness {
+	orig := RunStages
+	RunStages = RunStages[:2]
+	t.Cleanup(func() { RunStages = orig })
+	return harnessFor(t)
+}
+
+func fullHarness(t *testing.T) *harness { return harnessFor(t) }
+
+func harnessFor(t *testing.T) *harness {
 	var s testsuite.WorkflowTestSuite
-	h := &harness{env: s.NewTestWorkflowEnvironment()}
+	h := &harness{t: t, env: s.NewTestWorkflowEnvironment(), ready: map[int][]bool{}, failAgent: map[int]int{},
+		agentRuns: map[int][]activities.RunStageInput{}, closed: map[string]string{}}
 	var a *activities.Activities
 	h.env.RegisterActivity(a)
-	h.env.RegisterActivityWithOptions(func(context.Context, RunInput) (ReviewResult, error) { return ReviewResult{}, nil },
-		activity.RegisterOptions{Name: ActReviewPRD})
-	h.env.OnActivity(a.StageStarted, mock.Anything, mock.Anything).Return(nil)
-	h.env.OnActivity(a.StageFinished, mock.Anything, mock.Anything).Return(nil)
-	h.env.OnActivity(a.CreateApproval, mock.Anything, mock.Anything).Return(
-		func(_ context.Context, in activities.CreateApprovalInput) error { h.approval = in; return nil })
-	h.env.OnActivity(a.FinishRun, mock.Anything, mock.Anything).Return(
-		func(_ context.Context, in activities.FinishRunInput) error {
-			h.finished = append(h.finished, in)
-			return nil
-		})
-	if reviewErr != nil {
-		h.env.OnActivity(ActReviewPRD, mock.Anything, mock.Anything).Return(ReviewResult{}, reviewErr)
-	} else {
-		h.env.OnActivity(ActReviewPRD, mock.Anything, mock.Anything).Return(ReviewResult{
-			Agent: "prd-reviewer", Output: json.RawMessage(reviewJSON), Model: "m", Version: "v", CostUSD: 0.01,
-		}, nil)
-	}
+	h.env.RegisterActivityWithOptions(func(context.Context, activities.PreflightInput) (activities.ReadinessReport, error) {
+		return activities.ReadinessReport{}, nil
+	}, activity.RegisterOptions{Name: ActPreflight})
+	h.env.RegisterActivityWithOptions(func(context.Context, activities.RunStageInput) (activities.AgentResult, error) {
+		return activities.AgentResult{}, nil
+	}, activity.RegisterOptions{Name: ActRunStage})
+
+	h.env.OnActivity(a.SetStageStatus, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SetStageStatusInput) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.statuses = append(h.statuses, in)
+		return nil
+	})
+	h.env.OnActivity(a.LoadInputs, mock.Anything, mock.Anything).Return(activities.Inputs{Title: "t"}, nil)
+	h.env.OnActivity(a.LoadVersion, mock.Anything, mock.Anything).Return(json.RawMessage(`{"prev":true}`), nil)
+	h.env.OnActivity(a.SaveReadiness, mock.Anything, mock.Anything).Return(nil)
+	h.env.OnActivity(a.SaveVersion, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SaveVersionInput) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.versions = append(h.versions, in)
+		return nil
+	})
+	h.env.OnActivity(a.ApproveVersion, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.ApproveVersionInput) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.approved = append(h.approved, in)
+		return nil
+	})
+	h.env.OnActivity(a.CreateApproval, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.CreateApprovalInput) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.approvals = append(h.approvals, in)
+		return nil
+	})
+	h.env.OnActivity(a.CloseApproval, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.CloseApprovalInput) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.closed[in.ApprovalID] = in.Status
+		return nil
+	})
+	h.env.OnActivity(a.SetApprovalVersion, mock.Anything, mock.Anything).Return(nil)
+	h.env.OnActivity(a.SetRunControl, mock.Anything, mock.Anything).Return(nil)
+	h.env.OnActivity(a.FinishRun, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.FinishRunInput) error {
+		h.finished = append(h.finished, in.RunStatus)
+		return nil
+	})
+	h.env.OnActivity(ActPreflight, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.PreflightInput) (activities.ReadinessReport, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		ready := true
+		if q := h.ready[in.Stage]; len(q) > 0 {
+			ready, h.ready[in.Stage] = q[0], q[1:]
+		}
+		if ready {
+			return activities.ReadinessReport{Ready: true, Items: json.RawMessage(`[]`)}, nil
+		}
+		return activities.ReadinessReport{Ready: false, Summary: "missing goals", OwnerRole: "pm",
+			Items: json.RawMessage(`[{"id":"prd.goals","blocking":true}]`)}, nil
+	})
+	h.env.OnActivity(ActRunStage, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.RunStageInput) (activities.AgentResult, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		h.agentRuns[in.Stage] = append(h.agentRuns[in.Stage], in)
+		if h.failAgent[in.Stage] > 0 {
+			h.failAgent[in.Stage]--
+			return activities.AgentResult{}, temporal.NewNonRetryableApplicationError("model down", "GatewayError", nil)
+		}
+		return activities.AgentResult{Agent: "a", Output: json.RawMessage(`{"ok":true}`), Summary: "sum", Model: "m", CostUSD: 0.01}, nil
+	})
 	return h
 }
 
-func (h *harness) signalLater(d time.Duration, decision, approvalID string) {
-	h.env.RegisterDelayedCallback(func() {
-		id := approvalID
-		if id == "" {
-			id = h.approval.ApprovalID
+// lastApproval returns the latest inbox item of a kind.
+func (h *harness) lastApproval(kind string) activities.CreateApprovalInput {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := len(h.approvals) - 1; i >= 0; i-- {
+		if h.approvals[i].Kind == kind {
+			return h.approvals[i]
 		}
-		h.env.SignalWorkflow(SignalApproval, ApprovalSignal{ApprovalID: id, Decision: decision, Reason: "not clear", User: "priya"})
-	}, d)
+	}
+	h.t.Fatalf("no %s approval yet", kind)
+	return activities.CreateApprovalInput{}
 }
 
-func (h *harness) result(t *testing.T) string {
-	require.True(t, h.env.IsWorkflowCompleted())
-	require.NoError(t, h.env.GetWorkflowError())
+func (h *harness) at(d time.Duration, fn func()) { h.env.RegisterDelayedCallback(fn, d) }
+
+func (h *harness) send(ev Event) { h.env.SignalWorkflow(SignalEvent, ev) }
+
+func (h *harness) approve(stage int) {
+	h.send(Event{Type: "approve", Stage: stage, ApprovalID: h.lastApproval("approval").ApprovalID, User: "priya"})
+}
+
+func (h *harness) result() string {
+	require.True(h.t, h.env.IsWorkflowCompleted())
+	require.NoError(h.t, h.env.GetWorkflowError())
 	var out string
-	require.NoError(t, h.env.GetWorkflowResult(&out))
+	require.NoError(h.t, h.env.GetWorkflowResult(&out))
 	return out
 }
 
-func TestApproveCompletesRun(t *testing.T) {
-	h := newHarness(t, nil)
-	h.signalLater(time.Hour, "approve", "")
-	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", PRD: "# PRD"})
-	require.Equal(t, "completed", h.result(t))
-	require.Equal(t, "2 questions (1 blocking), 1 suggested edit, 1 missing section", h.approval.Summary)
-	require.Equal(t, []activities.FinishRunInput{{RunID: "r1", Stage: 1, RunStatus: "completed", StageStatus: "done"}}, h.finished)
+func prdRun(mode string) RunInput {
+	return RunInput{RunID: "r1", Title: "t", StartFrom: "prd", PRD: "# PRD", Mode: mode}
 }
 
-func TestRejectRecordsReason(t *testing.T) {
-	h := newHarness(t, nil)
-	h.signalLater(time.Hour, "reject", "")
-	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", PRD: "# PRD"})
-	require.Equal(t, "rejected", h.result(t))
-	require.Equal(t, "rejected by priya: not clear", h.finished[0].Error)
+func TestReviewModeApprovesEachStage(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "completed", h.result())
+	require.Equal(t, "skipped", h.statuses[0].Status, "stage 0 is skipped when the run starts from a PRD")
+	require.Len(t, h.agentRuns[1], 1)
+	require.Len(t, h.approvals, 1)
+	require.Equal(t, "pm", h.approvals[0].Role)
+	require.Equal(t, 1, h.approvals[0].Version)
+	require.Equal(t, []string{"completed"}, h.finished)
 }
 
-func TestSignalForOtherApprovalIsIgnored(t *testing.T) {
-	h := newHarness(t, nil)
-	h.signalLater(time.Hour, "approve", "someone-else")
-	h.signalLater(2*time.Hour, "reject", "")
-	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", PRD: "# PRD"})
-	require.Equal(t, "rejected", h.result(t))
+func TestAutopilotRunsEndToEndWithoutApprovals(t *testing.T) {
+	h := newHarness(t)
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "receipts", Mode: Autopilot})
+	require.Equal(t, "completed", h.result())
+	require.Empty(t, h.approvals)
+	require.Len(t, h.approved, 2)
+	require.Equal(t, Autopilot, h.approved[0].User)
 }
 
-func TestApprovalTimesOut(t *testing.T) {
-	h := newHarness(t, nil)
-	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", PRD: "# PRD"})
-	require.Equal(t, "failed", h.result(t))
-	require.Equal(t, "approval timed out", h.finished[0].Error)
+func TestCustomModePausesOnlyWhereAsked(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "b", Mode: "custom", PauseAfter: []int{1}})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.approvals, 1)
+	require.Equal(t, 1, h.approvals[0].Stage)
 }
 
-func TestAgentFailureFailsRun(t *testing.T) {
-	h := newHarness(t, temporal.NewNonRetryableApplicationError("bad spec", "SpecError", errors.New("x")))
-	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", PRD: "# PRD"})
-	require.Equal(t, "failed", h.result(t))
-	require.Contains(t, h.finished[0].Error, "PRD review failed")
-	require.Empty(t, h.approval.ApprovalID)
+func TestReadinessBlocksUntilResolved(t *testing.T) {
+	h := newHarness(t)
+	h.ready[1] = []bool{false, true}
+	h.at(time.Minute, func() {
+		require.Empty(t, h.agentRuns[1], "the agent must not run while its readiness check is blocked")
+		ni := h.lastApproval("needs_input")
+		require.Equal(t, "pm", ni.Role)
+		h.send(Event{Type: "resolve", Stage: 1, Text: "Goal: cut tickets by 30%", User: "priya"})
+	})
+	h.at(time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "completed", h.result())
+	require.Equal(t, "resolved", h.closed[h.lastApproval("needs_input").ApprovalID])
+	require.Len(t, h.agentRuns[1], 1)
+	require.Len(t, h.agentRuns[1][0].Resolutions, 1, "the resolution is passed to the agent")
 }
 
-func TestQueryStateWhileWaiting(t *testing.T) {
-	h := newHarness(t, nil)
-	h.env.RegisterDelayedCallback(func() {
+func TestReadinessBlocksInAutopilotToo(t *testing.T) {
+	h := newHarness(t)
+	h.ready[1] = []bool{false, true}
+	h.at(time.Minute, func() { h.send(Event{Type: "resolve", Stage: 1, Text: "answer", User: "priya"}) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun(Autopilot))
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.approvals, 1)
+	require.Equal(t, "needs_input", h.approvals[0].Kind)
+}
+
+func TestChangeRequestCreatesNewVersion(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.send(Event{Type: "change", Stage: 1, Text: "Add a non-goal about refunds", User: "priya"}) })
+	h.at(2*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[1], 2)
+	var reqs []Request
+	require.NoError(t, json.Unmarshal(h.agentRuns[1][1].Requests, &reqs))
+	require.Equal(t, "Add a non-goal about refunds", reqs[0].Text)
+	require.JSONEq(t, `{"prev":true}`, string(h.agentRuns[1][1].Previous), "the agent sees its previous output")
+	require.Equal(t, 2, h.versions[1].Version)
+	require.Equal(t, "Add a non-goal about refunds", h.versions[1].Reason)
+	require.Equal(t, 2, h.approved[0].Version)
+}
+
+func TestChangeToEarlierStageRewindsAndMarksLaterStale(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.approve(0) })
+	// At stage 1's checkpoint, ask for a change to the MRD.
+	h.at(2*time.Hour, func() { h.send(Event{Type: "change", Stage: 0, Text: "Add competitor X", User: "priya"}) })
+	h.at(3*time.Hour, func() { h.approve(0) })
+	h.at(4*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "b", Mode: "review"})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[0], 2)
+	require.Len(t, h.agentRuns[1], 2, "stage 1 re-runs because its input changed")
+	var reqs []Request
+	require.NoError(t, json.Unmarshal(h.agentRuns[1][1].Requests, &reqs))
+	require.Equal(t, "inputs_changed", reqs[0].Type)
+	stale := false
+	for _, s := range h.statuses {
+		if s.Stage == 1 && s.Status == "stale" {
+			stale = true
+		}
+	}
+	require.True(t, stale)
+	require.Equal(t, map[int]int{0: 2}, h.versions[len(h.versions)-1].InputVersions)
+	superseded := 0
+	for _, st := range h.closed {
+		if st == "superseded" {
+			superseded++
+		}
+	}
+	require.Equal(t, 1, superseded, "stage 1's open approval is superseded by the rewind")
+}
+
+func TestEditAtCheckpointSavesHumanVersion(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() {
+		h.send(Event{Type: "edit", Stage: 1, Output: json.RawMessage(`{"prd":"edited"}`), User: "priya", Text: "tightened goals"})
+	})
+	h.at(2*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[1], 1, "an edit doesn't re-run the agent")
+	require.Equal(t, "human", h.versions[1].Source)
+	require.Equal(t, "priya", h.versions[1].CreatedBy)
+	require.Equal(t, 2, h.approved[0].Version)
+}
+
+func TestAgentFailureWaitsForRetry(t *testing.T) {
+	h := newHarness(t)
+	h.failAgent[1] = 1
+	h.at(time.Hour, func() {
+		f := h.lastApproval("failed")
+		require.Contains(t, f.Summary, "model down")
+		h.send(Event{Type: "retry", Stage: 1, User: "priya"})
+	})
+	h.at(2*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[1], 2)
+}
+
+func TestSwitchingToAutopilotApprovesTheOpenCheckpoint(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.send(Event{Type: "mode", Mode: Autopilot, User: "priya"}) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "completed", h.result())
+	require.Equal(t, Autopilot, h.approved[0].User)
+}
+
+func TestRejectEndsRun(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() {
+		h.send(Event{Type: "reject", Stage: 1, ApprovalID: h.lastApproval("approval").ApprovalID, Text: "wrong product", User: "priya"})
+	})
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "rejected", h.result())
+}
+
+func TestDecisionForAnotherApprovalIsIgnored(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.send(Event{Type: "approve", Stage: 1, ApprovalID: "other", User: "priya"}) })
+	h.at(2*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.approved, 1)
+}
+
+func TestPauseHoldsTheNextStage(t *testing.T) {
+	h := newHarness(t)
+	h.ready[0] = []bool{true}
+	h.at(time.Minute, func() { h.send(Event{Type: "pause", User: "priya"}) })
+	h.at(time.Hour, func() {
+		require.Empty(t, h.agentRuns[1], "a paused run doesn't start the next stage")
+		h.send(Event{Type: "resume", User: "priya"})
+	})
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "b", Mode: Autopilot})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[1], 1)
+}
+
+func TestApprovalTimeoutRejects(t *testing.T) {
+	h := newHarness(t)
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun("review"))
+	require.Equal(t, "rejected", h.result())
+}
+
+func TestStateQuery(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() {
 		v, err := h.env.QueryWorkflow(QueryState)
 		require.NoError(t, err)
 		var s State
 		require.NoError(t, v.Get(&s))
-		require.Equal(t, State{Stage: 1, Status: "waiting"}, s)
-		h.env.SignalWorkflow(SignalApproval, ApprovalSignal{ApprovalID: h.approval.ApprovalID, Decision: "approve"})
-	}, time.Hour)
-	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", PRD: "# PRD"})
-	require.Equal(t, "completed", h.result(t))
+		require.Equal(t, 1, s.Stage)
+		require.Equal(t, "waiting", s.Status)
+		require.Equal(t, "review", s.Mode)
+		h.approve(1)
+	})
+	h.env.ExecuteWorkflow(RunWorkflow, prdRun(""))
+	require.Equal(t, "completed", h.result())
 }
 
-func TestSummaryHandlesBadOutput(t *testing.T) {
-	require.Equal(t, "PRD review finished", Summary(json.RawMessage("not json")))
+var _ = errors.New
+
+func TestDesignStageRunsAfterTheApprovedPRD(t *testing.T) {
+	h := fullHarness(t)
+	h.at(time.Hour, func() { h.approve(0) })
+	h.at(2*time.Hour, func() { h.approve(1) })
+	h.at(3*time.Hour, func() { h.approve(2) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", Title: "t", StartFrom: "idea", Brief: "depot heatmap", Mode: "review"})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[2], 1)
+	require.Equal(t, "ux-designer", h.agentRuns[2][0].Agent)
+	require.Len(t, h.approvals, 3)
+	require.Equal(t, "tech-lead", h.approvals[2].Role, "the tech lead approves the design")
 }

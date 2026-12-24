@@ -78,35 +78,97 @@ type Run struct {
 	Title        string    `json:"title"`
 	Status       string    `json:"status"`
 	CurrentStage int       `json:"current_stage"`
+	StartFrom    string    `json:"start_from"`
+	Mode         string    `json:"mode"`
+	PauseAfter   []int     `json:"pause_after"`
+	Paused       bool      `json:"paused"`
 	CreatedBy    string    `json:"created_by"`
 	CreatedAt    time.Time `json:"created_at"`
 	CostUSD      float64   `json:"cost_usd"`
+	ProductID    string    `json:"product_id"`
 }
 
 type Stage struct {
-	Number     int             `json:"number"`
-	Name       string          `json:"name"`
-	Status     string          `json:"status"`
-	Agent      *string         `json:"agent,omitempty"`
-	Model      *string         `json:"model,omitempty"`
-	Version    *string         `json:"version,omitempty"`
-	Output     json.RawMessage `json:"output,omitempty"`
-	Error      *string         `json:"error,omitempty"`
-	StartedAt  *time.Time      `json:"started_at,omitempty"`
-	FinishedAt *time.Time      `json:"finished_at,omitempty"`
+	Number          int             `json:"number"`
+	StoryID         string          `json:"story_id"`
+	Name            string          `json:"name"`
+	Status          string          `json:"status"`
+	Agent           *string         `json:"agent,omitempty"`
+	Model           *string         `json:"model,omitempty"`
+	Version         *string         `json:"version,omitempty"`
+	CurrentVersion  int             `json:"current_version"`
+	ApprovedVersion int             `json:"approved_version"`
+	Summary         *string         `json:"summary,omitempty"`
+	Output          json.RawMessage `json:"output,omitempty"`
+	Error           *string         `json:"error,omitempty"`
+	CostUSD         float64         `json:"cost_usd"`
+	StartedAt       *time.Time      `json:"started_at,omitempty"`
+	FinishedAt      *time.Time      `json:"finished_at,omitempty"`
 }
 
 type RunDetail struct {
 	Run
 	PRD    string  `json:"prd"`
+	Brief  string  `json:"brief"`
 	Stages []Stage `json:"stages"`
+	// Product is the snapshot of the product and its combined design system taken when the run started.
+	Product json.RawMessage `json:"product,omitempty"`
+}
+
+type VersionMeta struct {
+	Version   int       `json:"version"`
+	Source    string    `json:"source"`
+	Summary   *string   `json:"summary,omitempty"`
+	Agent     *string   `json:"agent,omitempty"`
+	Model     *string   `json:"model,omitempty"`
+	CostUSD   float64   `json:"cost_usd"`
+	LatencyMS int       `json:"latency_ms"`
+	Reason    *string   `json:"reason,omitempty"`
+	CreatedBy string    `json:"created_by"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type Version struct {
+	VersionMeta
+	Output        json.RawMessage `json:"output"`
+	InputVersions json.RawMessage `json:"input_versions"`
+}
+
+type Readiness struct {
+	ID        string          `json:"id"`
+	Agent     string          `json:"agent"`
+	Ready     bool            `json:"ready"`
+	Items     json.RawMessage `json:"items"`
+	CostUSD   float64         `json:"cost_usd"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+type Event struct {
+	ID        int64           `json:"id"`
+	Kind      string          `json:"kind"`
+	Text      *string         `json:"text,omitempty"`
+	Payload   json.RawMessage `json:"payload,omitempty"`
+	Actor     string          `json:"actor"`
+	CreatedAt time.Time       `json:"created_at"`
+}
+
+type StageDetail struct {
+	Stage
+	Versions  []VersionMeta `json:"versions"`
+	Readiness []Readiness   `json:"readiness"`
+	Events    []Event       `json:"events"`
+	Approvals []Approval    `json:"approvals"`
 }
 
 type Approval struct {
 	ID        string     `json:"id"`
 	RunID     string     `json:"run_id"`
 	RunTitle  string     `json:"run_title"`
+	StoryID   string     `json:"story_id"`
 	Stage     int        `json:"stage"`
+	Kind      string     `json:"kind"`
+	Role      string     `json:"role"`
+	Version   int        `json:"version"`
 	Status    string     `json:"status"`
 	Summary   *string    `json:"summary,omitempty"`
 	DecidedBy *string    `json:"decided_by,omitempty"`
@@ -115,67 +177,101 @@ type Approval struct {
 	DecidedAt *time.Time `json:"decided_at,omitempty"`
 }
 
-// StageNames are the 13 stages, in order.
-var StageNames = []string{"PRD review", "Design", "Breakdown", "Service discovery", "Readiness", "Fix gaps",
+type NewRun struct {
+	ID, Title, StartFrom, Brief, PRD, Mode, User string
+	PauseAfter                                   []int
+	ProductID                                    string
+	Product                                      json.RawMessage // snapshot; nil for a run without a product
+}
+
+// StageNames are stage 0 (MRD, optional) and the 13 stages, in order.
+var StageNames = []string{"MRD", "PRD", "Design", "Breakdown", "Service discovery", "Readiness", "Fix gaps",
 	"Build", "Unit tests", "QA", "Security and review", "CI", "Deploy", "Verify and operate"}
 
 type Store struct{ Pool *pgxpool.Pool }
 
-func (s *Store) CreateRun(ctx context.Context, id, title, prd, user string) (Run, error) {
+const runCols = `id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd, product_id`
+
+func scanRun(row pgx.Row, extra ...any) (Run, error) {
 	var r Run
-	err := s.Pool.QueryRow(ctx, `
-		INSERT INTO runs (id, title, prd, status, created_by) VALUES ($1,$2,$3,'running',$4)
-		RETURNING id, title, status, current_stage, created_by, created_at, cost_usd`, id, title, prd, user).
-		Scan(&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.CreatedBy, &r.CreatedAt, &r.CostUSD)
+	dest := append([]any{&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.StartFrom, &r.Mode, &r.PauseAfter, &r.Paused, &r.CreatedBy, &r.CreatedAt, &r.CostUSD, &r.ProductID}, extra...)
+	err := row.Scan(dest...)
 	return r, err
+}
+
+func (s *Store) CreateRun(ctx context.Context, n NewRun) (Run, error) {
+	pa := n.PauseAfter
+	if pa == nil {
+		pa = []int{}
+	}
+	first := 1
+	if n.StartFrom == "idea" {
+		first = 0
+	}
+	return scanRun(s.Pool.QueryRow(ctx, `
+		INSERT INTO runs (id, title, prd, brief, start_from, mode, pause_after, status, current_stage, created_by, product_id, product)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10,$11) RETURNING `+runCols,
+		n.ID, n.Title, n.PRD, n.Brief, n.StartFrom, n.Mode, pa, first, n.User, n.ProductID, nullJSON(n.Product)))
+}
+
+// nullJSON stores an empty snapshot as SQL NULL.
+func nullJSON(b json.RawMessage) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return []byte(b)
 }
 
 func (s *Store) MarkRunFailed(ctx context.Context, id, msg string) error {
 	_, err := s.Pool.Exec(ctx, `UPDATE runs SET status='failed', updated_at=now() WHERE id=$1`, id)
 	if err == nil {
-		_, err = s.Pool.Exec(ctx, `INSERT INTO stages (run_id, number, name, status, error) VALUES ($1,1,'PRD review','failed',$2)
-			ON CONFLICT (run_id, number) DO UPDATE SET status='failed', error=EXCLUDED.error`, id, msg)
+		_, err = s.Pool.Exec(ctx, `INSERT INTO stages (run_id, story_id, number, name, status, error)
+			SELECT id, '', current_stage, 'Start', 'failed', $2 FROM runs WHERE id=$1
+			ON CONFLICT (run_id, story_id, number) DO UPDATE SET status='failed', error=EXCLUDED.error`, id, msg)
 	}
 	return err
 }
 
 func (s *Store) ListRuns(ctx context.Context, limit int) ([]Run, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT id, title, status, current_stage, created_by, created_at, cost_usd
-		FROM runs ORDER BY created_at DESC LIMIT $1`, limit)
+	rows, err := s.Pool.Query(ctx, `SELECT `+runCols+` FROM runs ORDER BY created_at DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Run, error) {
-		var x Run
-		err := r.Scan(&x.ID, &x.Title, &x.Status, &x.CurrentStage, &x.CreatedBy, &x.CreatedAt, &x.CostUSD)
-		return x, err
-	})
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Run, error) { return scanRun(r) })
+}
+
+const stageCols = `number, story_id, name, status, agent, model, version, current_version, approved_version, summary, output, error, cost_usd, started_at, finished_at`
+
+func scanStage(row pgx.Row) (Stage, error) {
+	var st Stage
+	var out []byte
+	err := row.Scan(&st.Number, &st.StoryID, &st.Name, &st.Status, &st.Agent, &st.Model, &st.Version, &st.CurrentVersion,
+		&st.ApprovedVersion, &st.Summary, &out, &st.Error, &st.CostUSD, &st.StartedAt, &st.FinishedAt)
+	if len(out) > 0 {
+		st.Output = out
+	}
+	return st, err
 }
 
 func (s *Store) GetRun(ctx context.Context, id string) (RunDetail, error) {
 	var d RunDetail
-	err := s.Pool.QueryRow(ctx, `SELECT id, title, status, current_stage, created_by, created_at, cost_usd, prd FROM runs WHERE id=$1`, id).
-		Scan(&d.ID, &d.Title, &d.Status, &d.CurrentStage, &d.CreatedBy, &d.CreatedAt, &d.CostUSD, &d.PRD)
+	var product []byte
+	r, err := scanRun(s.Pool.QueryRow(ctx, `SELECT `+runCols+`, prd, brief, product FROM runs WHERE id=$1`, id), &d.PRD, &d.Brief, &product)
+	if len(product) > 0 {
+		d.Product = product
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNotFound
 	}
 	if err != nil {
 		return d, err
 	}
-	rows, err := s.Pool.Query(ctx, `SELECT number, name, status, agent, model, version, output, error, started_at, finished_at
-		FROM stages WHERE run_id=$1`, id)
+	d.Run = r
+	rows, err := s.Pool.Query(ctx, `SELECT `+stageCols+` FROM stages WHERE run_id=$1 AND story_id='' ORDER BY number`, id)
 	if err != nil {
 		return d, err
 	}
-	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Stage, error) {
-		var st Stage
-		var out []byte
-		err := r.Scan(&st.Number, &st.Name, &st.Status, &st.Agent, &st.Model, &st.Version, &out, &st.Error, &st.StartedAt, &st.FinishedAt)
-		if len(out) > 0 {
-			st.Output = out
-		}
-		return st, err
-	})
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Stage, error) { return scanStage(r) })
 	if err != nil {
 		return d, err
 	}
@@ -183,25 +279,147 @@ func (s *Store) GetRun(ctx context.Context, id string) (RunDetail, error) {
 	for _, st := range got {
 		byNum[st.Number] = st
 	}
-	// Always return all 13 stages so the UI can draw the strip.
+	// Always return all 14 stages so the UI can draw the strip.
 	for i, name := range StageNames {
-		if st, ok := byNum[i+1]; ok {
+		if st, ok := byNum[i]; ok {
+			st.Name = name
 			d.Stages = append(d.Stages, st)
 		} else {
-			d.Stages = append(d.Stages, Stage{Number: i + 1, Name: name, Status: "pending"})
+			d.Stages = append(d.Stages, Stage{Number: i, Name: name, Status: "pending"})
 		}
 	}
 	return d, nil
 }
 
-const approvalCols = `a.id, a.run_id, r.title, a.stage, a.status, a.summary, a.decided_by, a.reason, a.created_at, a.decided_at`
+// GetStage returns one stage with its versions, readiness reports, discussion and inbox items.
+func (s *Store) GetStage(ctx context.Context, runID, storyID string, number int) (StageDetail, error) {
+	var d StageDetail
+	st, err := scanStage(s.Pool.QueryRow(ctx, `SELECT `+stageCols+` FROM stages WHERE run_id=$1 AND story_id=$2 AND number=$3`, runID, storyID, number))
+	if errors.Is(err, pgx.ErrNoRows) {
+		var exists bool
+		if err := s.Pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM runs WHERE id=$1)`, runID).Scan(&exists); err != nil {
+			return d, err
+		}
+		if !exists || number < 0 || number >= len(StageNames) {
+			return d, ErrNotFound
+		}
+		st = Stage{Number: number, StoryID: storyID, Status: "pending"}
+	} else if err != nil {
+		return d, err
+	}
+	st.Name = StageNames[number]
+	d.Stage = st
+
+	rows, err := s.Pool.Query(ctx, `SELECT version, source, summary, agent, model, cost_usd, latency_ms, reason, created_by, created_at
+		FROM stage_versions WHERE run_id=$1 AND story_id=$2 AND stage=$3 ORDER BY version`, runID, storyID, number)
+	if err != nil {
+		return d, err
+	}
+	if d.Versions, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (VersionMeta, error) {
+		var v VersionMeta
+		err := r.Scan(&v.Version, &v.Source, &v.Summary, &v.Agent, &v.Model, &v.CostUSD, &v.LatencyMS, &v.Reason, &v.CreatedBy, &v.CreatedAt)
+		return v, err
+	}); err != nil {
+		return d, err
+	}
+
+	rows, err = s.Pool.Query(ctx, `SELECT id, agent, ready, items, cost_usd, created_at FROM readiness_reports
+		WHERE run_id=$1 AND story_id=$2 AND stage=$3 ORDER BY created_at DESC LIMIT 20`, runID, storyID, number)
+	if err != nil {
+		return d, err
+	}
+	if d.Readiness, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Readiness, error) {
+		var x Readiness
+		var items []byte
+		err := r.Scan(&x.ID, &x.Agent, &x.Ready, &items, &x.CostUSD, &x.CreatedAt)
+		x.Items = items
+		return x, err
+	}); err != nil {
+		return d, err
+	}
+
+	rows, err = s.Pool.Query(ctx, `SELECT id, kind, text, payload, actor, created_at FROM stage_events
+		WHERE run_id=$1 AND story_id=$2 AND stage=$3 ORDER BY id`, runID, storyID, number)
+	if err != nil {
+		return d, err
+	}
+	if d.Events, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Event, error) {
+		var e Event
+		var p []byte
+		err := r.Scan(&e.ID, &e.Kind, &e.Text, &p, &e.Actor, &e.CreatedAt)
+		if len(p) > 0 {
+			e.Payload = p
+		}
+		return e, err
+	}); err != nil {
+		return d, err
+	}
+
+	rows, err = s.Pool.Query(ctx, `SELECT `+approvalCols+` FROM approvals a JOIN runs r ON r.id=a.run_id
+		WHERE a.run_id=$1 AND a.story_id=$2 AND a.stage=$3 ORDER BY a.created_at DESC LIMIT 20`, runID, storyID, number)
+	if err != nil {
+		return d, err
+	}
+	d.Approvals, err = pgx.CollectRows(rows, func(r pgx.CollectableRow) (Approval, error) { return scanApproval(r) })
+	return d, err
+}
+
+func (s *Store) GetVersion(ctx context.Context, runID, storyID string, number, version int) (Version, error) {
+	var v Version
+	var out, iv []byte
+	err := s.Pool.QueryRow(ctx, `SELECT version, source, summary, agent, model, cost_usd, latency_ms, reason, created_by, created_at, output, input_versions
+		FROM stage_versions WHERE run_id=$1 AND story_id=$2 AND stage=$3 AND version=$4`, runID, storyID, number, version).
+		Scan(&v.Version, &v.Source, &v.Summary, &v.Agent, &v.Model, &v.CostUSD, &v.LatencyMS, &v.Reason, &v.CreatedBy, &v.CreatedAt, &out, &iv)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return v, ErrNotFound
+	}
+	v.Output, v.InputVersions = out, iv
+	return v, err
+}
+
+// AddEvent records a discussion entry or decision on a stage, and audits it.
+func (s *Store) AddEvent(ctx context.Context, runID, storyID string, stage int, kind, text string, payload json.RawMessage, actor string) (Event, error) {
+	var e Event
+	var p any
+	if len(payload) > 0 {
+		p = string(payload)
+	}
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return e, err
+	}
+	defer tx.Rollback(ctx) //nolint:errcheck
+	var pb []byte
+	err = tx.QueryRow(ctx, `INSERT INTO stage_events (run_id, story_id, stage, kind, text, payload, actor)
+		VALUES ($1,$2,$3,$4,NULLIF($5,''),$6::jsonb,$7) RETURNING id, kind, text, payload, actor, created_at`,
+		runID, storyID, stage, kind, text, p, actor).Scan(&e.ID, &e.Kind, &e.Text, &pb, &e.Actor, &e.CreatedAt)
+	if err != nil {
+		return e, err
+	}
+	if len(pb) > 0 {
+		e.Payload = pb
+	}
+	detail, _ := json.Marshal(map[string]any{"run_id": runID, "story_id": storyID, "stage": stage, "event_id": e.ID})
+	if _, err := tx.Exec(ctx, `INSERT INTO audit_log (actor, action, target, detail) VALUES ($1,$2,$3,$4)`,
+		actor, "stage."+kind, runID, detail); err != nil {
+		return e, err
+	}
+	return e, tx.Commit(ctx)
+}
+
+// DeleteEvent removes an event that could not be delivered to the workflow, so it isn't shown as applied.
+func (s *Store) DeleteEvent(ctx context.Context, id int64) error {
+	_, err := s.Pool.Exec(ctx, `DELETE FROM stage_events WHERE id=$1`, id)
+	return err
+}
+
+const approvalCols = `a.id, a.run_id, r.title, a.story_id, a.stage, a.kind, a.role, a.version, a.status, a.summary, a.decided_by, a.reason, a.created_at, a.decided_at`
 
 func scanApproval(row pgx.Row) (Approval, error) {
 	var a Approval
-	err := row.Scan(&a.ID, &a.RunID, &a.RunTitle, &a.Stage, &a.Status, &a.Summary, &a.DecidedBy, &a.Reason, &a.CreatedAt, &a.DecidedAt)
+	err := row.Scan(&a.ID, &a.RunID, &a.RunTitle, &a.StoryID, &a.Stage, &a.Kind, &a.Role, &a.Version, &a.Status, &a.Summary, &a.DecidedBy, &a.Reason, &a.CreatedAt, &a.DecidedAt)
 	return a, err
 }
-
 func (s *Store) Inbox(ctx context.Context) ([]Approval, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT `+approvalCols+` FROM approvals a JOIN runs r ON r.id=a.run_id
 		WHERE a.status='waiting' ORDER BY a.created_at`)

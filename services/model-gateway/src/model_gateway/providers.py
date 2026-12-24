@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import time
@@ -55,11 +56,15 @@ class LiteLLMBackend:
             api_key=api_key,
             timeout=self.timeout_s,
             num_retries=0,
+            max_retries=0,  # the OpenAI client retries twice by default, tripling the wait
         )
         if json_output and model.json_mode:
             kwargs["response_format"] = {"type": "json_object"}
         try:
-            r = await litellm.acompletion(**kwargs)
+            # Hard cap per model, so a slow provider can't use up the caller's whole budget.
+            r = await asyncio.wait_for(litellm.acompletion(**kwargs), self.timeout_s + 5)
+        except TimeoutError:
+            raise ProviderError(f"Timeout: no answer within {self.timeout_s:.0f}s") from None
         except litellm.RateLimitError as e:
             raise RateLimited(_safe(e)) from None
         except Exception as e:  # noqa: BLE001 — normalise every provider failure

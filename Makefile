@@ -8,7 +8,7 @@ export KUBE_CONTEXT
 # make up/deploy build images locally until CI publishes them; LOCAL= uses registry images.
 LOCAL ?= 1
 GO_SERVICES := platform-api pipeline-worker
-PY_SERVICES := agent-runtime model-gateway
+PY_SERVICES := agent-runtime model-gateway web-research
 
 .PHONY: help
 help: ## List targets

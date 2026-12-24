@@ -1,63 +1,216 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
-import { Link, useParams } from "react-router-dom";
-import type { PRDReview } from "../api/client";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Eye, FileText, Lightbulb, Package, Pause, Play, SlidersHorizontal, Zap } from "lucide-react";
+import { Link, useParams, useSearchParams } from "react-router-dom";
+import type { Control, Mode, RunDetail } from "../api/client";
+import type { BreakdownOutput, Story } from "../api/outputs";
+import { Markdown } from "../components/Markdown";
+import { StagePanel } from "../components/StagePanel";
+import { ErrorBox, Loading, Rail, StatusDot, StatusPill } from "../components/ui";
+import { ago, money, plural } from "../format";
+import { isPerStory, STAGES } from "../stages";
 import { useSession } from "../session";
-import { ErrorBox, StageStrip, StatusTag } from "../components/ui";
-import { money } from "../format";
-import { PRDReviewView } from "../components/PRDReviewView";
+import { useToast } from "../toast";
+
+const FINISHED = ["completed", "rejected", "failed"];
+const MODES: { key: Mode; label: string; hint: string; Icon: typeof Eye }[] = [
+  { key: "review", label: "Review", hint: "Pause after every stage for approval", Icon: Eye },
+  { key: "autopilot", label: "Autopilot", hint: "Run end to end; still stops when information is missing", Icon: Zap },
+  { key: "custom", label: "Custom", hint: "Pause only after the stages chosen for this run", Icon: SlidersHorizontal },
+];
+
+const ACTIVE = ["needs_input", "waiting", "failed", "running", "checking"];
+
+/** Where to land: the stage that needs someone, else the one working, else the latest. */
+function focusOf(run: RunDetail): { n: number; story: string } {
+  for (const status of ACTIVE) {
+    const s = run.stages.find((x) => x.status === status);
+    if (s) return { n: s.number, story: s.story_id };
+  }
+  const last = [...run.stages].reverse().find((x) => x.status === "done");
+  return last ? { n: last.number, story: last.story_id } : { n: run.current_stage, story: "" };
+}
 
 export function RunDetailPage() {
   const { runId = "" } = useParams();
+  const [params, setParams] = useSearchParams();
   const { api } = useSession();
-  const [selected, setSelected] = useState<number | undefined>();
   const q = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api.getRun(runId),
-    refetchInterval: (query) => (["running", "waiting"].includes(query.state.data?.status ?? "running") ? 3000 : false),
+    refetchInterval: (query) => (FINISHED.includes(query.state.data?.status ?? "") ? false : 2500),
   });
-  if (q.isPending) return <p className="muted">Loading run…</p>;
+  const hasStories = !!q.data?.stages.some((s) => s.story_id);
+  const breakdown = useQuery({
+    queryKey: ["stage", runId, 3, ""],
+    queryFn: () => api.getStage(runId, 3),
+    enabled: hasStories,
+  });
+  if (q.isPending)
+    return (
+      <div className="page">
+        <Loading label="Loading run" />
+      </div>
+    );
   if (q.isError) return <ErrorBox error={q.error} />;
   const run = q.data;
-  const stageNo = selected ?? run.current_stage;
-  const stage = run.stages.find((s) => s.number === stageNo);
+  const focus = focusOf(run);
+  const stageNo = params.has("stage") ? Number(params.get("stage")) : focus.n;
+  const stories = ((breakdown.data?.output as unknown as BreakdownOutput | undefined)?.stories ?? []).filter((st) => run.stages.some((x) => x.story_id === st.id));
+  const perStory = isPerStory(stageNo) && hasStories;
+  const pickStory = (n: number) => {
+    const list = run.stages.filter((x) => x.number === n && x.story_id);
+    const active = ACTIVE.map((a) => list.find((x) => x.status === a)).find(Boolean);
+    const inFocus = list.find((x) => x.story_id === focus.story);
+    const lastDone = [...list].reverse().find((x) => x.status === "done");
+    return (active ?? inFocus ?? lastDone ?? list[0])?.story_id ?? "";
+  };
+  const storyId = perStory ? (params.get("story") ?? pickStory(stageNo)) : "";
+  const finished = FINISHED.includes(run.status);
+  const select = (n: number, story?: string) => {
+    params.set("stage", String(n));
+    if (story) params.set("story", story);
+    else params.delete("story");
+    setParams(params, { replace: true });
+  };
   return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1>{run.title}</h1>
-          <p className="sub">
-            <StatusTag status={run.status} /> · started by {run.created_by} · {money(run.cost_usd)}
-          </p>
-        </div>
+    <div className="page">
+      <div className="crumbs">
+        <Link to="/runs">Runs</Link> <span>/</span> <span>{run.title}</span>
       </div>
-      <StageStrip stages={run.stages} selected={stageNo} onSelect={setSelected} />
-      {stage && (
-        <section className="card" aria-labelledby="stage-title">
-          <h2 id="stage-title">
-            Stage {stage.number} · {stage.name} <StatusTag status={stage.status} />
-          </h2>
-          {stage.agent && (
-            <p className="muted small">
-              {stage.agent}
-              {stage.model && ` · model ${stage.model} ${stage.version ?? ""}`}
-            </p>
-          )}
-          {stage.status === "running" && <p>The agent is working. This page updates on its own.</p>}
-          {stage.status === "pending" && <p className="muted">Not started. Later phases add this stage.</p>}
-          {stage.error && <p className="error">{stage.error}</p>}
-          {stage.status === "waiting" && (
-            <p>
-              Waiting for your decision. <Link to="/inbox">Open the inbox</Link>.
-            </p>
-          )}
-          {stage.number === 1 && stage.output ? <PRDReviewView review={stage.output as unknown as PRDReview} /> : null}
-        </section>
+      <header className="run-head">
+        <h1 className="display">{run.title}</h1>
+        <div className="run-bar">
+          <div className="meta" style={{ fontSize: 13, marginTop: 0 }}>
+            <StatusPill status={run.status} />
+            {run.paused && <StatusPill status="paused" />}
+            <span>
+              {run.start_from === "idea" ? <Lightbulb aria-hidden /> : <FileText aria-hidden />} Started from {run.start_from === "idea" ? "an idea" : "a PRD"} by {run.created_by} · {ago(run.created_at)}
+            </span>
+            <RunProduct product={run.product} />
+            {hasStories && <span>{plural(stories.length, "story", "stories")}</span>}
+            <span className="num">{money(run.cost_usd)} so far</span>
+          </div>
+          {!finished && <RunControls run={run} />}
+        </div>
+      </header>
+
+      <div className="card rail-card">
+        <Rail stages={run.stages} selected={stageNo} onSelect={(n) => select(n, isPerStory(n) && hasStories ? pickStory(n) : undefined)} />
+        {hasStories && stories.length > 0 && <StoryBoard run={run} stories={stories} stage={stageNo} story={storyId} onSelect={select} />}
+      </div>
+
+      {perStory && stories.length > 0 && (
+        <div className="story-tabs" role="tablist" aria-label="Stories">
+          {stories.map((st) => {
+            const x = run.stages.find((y) => y.number === stageNo && y.story_id === st.id);
+            return (
+              <button key={st.id} role="tab" type="button" aria-selected={st.id === storyId} className="story-tab" onClick={() => select(stageNo, st.id)}>
+                <span className="story-id mono">{st.id}</span>
+                <span className="story-tab-title">{st.title}</span>
+                {x && <StatusDot status={x.status} />}
+              </button>
+            );
+          })}
+        </div>
       )}
-      <details className="card">
-        <summary>PRD</summary>
-        <pre className="prd">{run.prd}</pre>
+
+      <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
+
+      <details className="card card-pad" style={{ marginTop: 18 }}>
+        <summary style={{ cursor: "pointer", fontWeight: 500 }}>{run.start_from === "idea" ? "The idea, as written" : "The PRD, as supplied"}</summary>
+        <div style={{ marginTop: 14 }}>{run.start_from === "idea" ? <p className="lead">{run.brief}</p> : <Markdown text={run.prd} />}</div>
       </details>
-    </>
+    </div>
+  );
+}
+
+/** Every story's progress through stages 5 to 13, one row each. */
+function StoryBoard({ run, stories, stage, story, onSelect }: { run: RunDetail; stories: Story[]; stage: number; story: string; onSelect: (n: number, story: string) => void }) {
+  const cols = STAGES.filter((d) => d.perStory);
+  return (
+    <div className="board" role="grid" aria-label="Stories by stage">
+      <div className="board-row board-head" role="row">
+        <span role="columnheader">Story</span>
+        {cols.map((c) => (
+          <span key={c.number} role="columnheader" className="board-col">
+            {c.short}
+          </span>
+        ))}
+      </div>
+      {stories.map((st) => (
+        <div key={st.id} className="board-row" role="row">
+          <span role="rowheader" className="board-story">
+            <span className="story-id mono">{st.id}</span> <span className="board-title">{st.title}</span>
+          </span>
+          {cols.map((c) => {
+            const x = run.stages.find((y) => y.number === c.number && y.story_id === st.id);
+            const sel = stage === c.number && story === st.id;
+            return (
+              <button key={c.number} role="gridcell" type="button" className={`board-cell${sel ? " sel" : ""}`} onClick={() => onSelect(c.number, st.id)} aria-label={`${st.id} ${c.name}: ${x?.status ?? "pending"}`} aria-current={sel || undefined}>
+                <StatusDot status={x?.status ?? "pending"} />
+              </button>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function RunControls({ run }: { run: RunDetail }) {
+  const { api, has } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const m = useMutation({
+    mutationFn: (c: Control) => api.control(run.id, c),
+    onSuccess: (_e, c) => {
+      toast(c.action === "pause" ? "Paused: agents stop after the current step" : c.action === "resume" ? "Resumed" : `Now: ${MODES.find((x) => x.key === c.mode)?.label}`);
+      qc.invalidateQueries({ queryKey: ["run", run.id] });
+      qc.invalidateQueries({ queryKey: ["stage", run.id] });
+      qc.invalidateQueries({ queryKey: ["inbox"] });
+    },
+  });
+  if (!has("pm")) {
+    const mode = MODES.find((x) => x.key === run.mode);
+    return mode ? (
+      <span className="chip">
+        <mode.Icon size={13} aria-hidden /> {mode.label}
+      </span>
+    ) : null;
+  }
+  return (
+    <div className="stack" style={{ alignItems: "flex-end", gap: 6 }}>
+      <div className="row">
+        <div className="seg" role="group" aria-label="How the run proceeds">
+          {MODES.map((o) => (
+            <button key={o.key} type="button" aria-describedby={`hint-${o.key}`} aria-pressed={run.mode === o.key} disabled={m.isPending} onClick={() => run.mode !== o.key && m.mutate({ action: "mode", mode: o.key, pause_after: run.pause_after })}>
+              <o.Icon size={14} aria-hidden /> {o.label}
+              <span id={`hint-${o.key}`} className="visually-hidden">
+                {o.hint}
+              </span>
+            </button>
+          ))}
+        </div>
+        <button className="btn" type="button" onClick={() => m.mutate({ action: run.paused ? "resume" : "pause" })} disabled={m.isPending}>
+          {run.paused ? <Play size={15} aria-hidden /> : <Pause size={15} aria-hidden />} {run.paused ? "Resume" : "Pause"}
+        </button>
+      </div>
+      {m.isError && <ErrorBox error={m.error} />}
+    </div>
+  );
+}
+
+type RunProductSnapshot = { id?: string; name?: string; look?: { design_system?: { name?: string; version?: number } } };
+
+/** The product the run is for, and the design system version its look was taken from when it started. */
+function RunProduct({ product }: { product?: Record<string, unknown> }) {
+  const p = product as RunProductSnapshot | undefined;
+  if (!p?.id) return null;
+  const ds = p.look?.design_system;
+  return (
+    <span>
+      <Package aria-hidden /> <Link to={`/products/${encodeURIComponent(p.id)}`}>{p.name ?? p.id}</Link>
+      {ds?.name && <> · {ds.name} v{ds.version}</>}
+    </span>
   );
 }

@@ -1,64 +1,99 @@
 import { useQuery } from "@tanstack/react-query";
+import { Plus, Search, Workflow } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { useSession } from "../session";
-import { ErrorBox, StatusTag } from "../components/ui";
+import { Avatar, Empty, ErrorBox, MiniRail, Skeleton, StatusPill } from "../components/ui";
 import { ago, money } from "../format";
+import { useSession } from "../session";
+import { stageName } from "../stages";
+
+const FILTERS = [
+  { key: "all", label: "All", match: () => true },
+  { key: "you", label: "Needs a person", match: (s: string) => s === "waiting" || s === "needs_input" },
+  { key: "running", label: "Running", match: (s: string) => s === "running" },
+  { key: "done", label: "Finished", match: (s: string) => ["completed", "rejected", "failed"].includes(s) },
+] as const;
 
 export function RunsPage() {
   const { api, has } = useSession();
-  const q = useQuery({ queryKey: ["runs"], queryFn: api.listRuns, refetchInterval: 5000 });
+  const q = useQuery({ queryKey: ["runs"], queryFn: api.listRuns, refetchInterval: 4000 });
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]["key"]>("all");
+  const [text, setText] = useState("");
+  const shown = useMemo(() => {
+    const f = FILTERS.find((x) => x.key === filter)!;
+    const t = text.trim().toLowerCase();
+    return (q.data ?? []).filter((r) => f.match(r.status) && (!t || r.title.toLowerCase().includes(t)));
+  }, [q.data, filter, text]);
+
   return (
-    <>
-      <div className="page-head">
+    <div className="page">
+      <header className="page-head">
         <div>
-          <h1>Runs</h1>
-          <p className="sub">Each run takes one PRD through the 13 stages.</p>
+          <h1 className="display">Runs</h1>
+          <p className="lead" style={{ marginTop: 8 }}>
+            Each run takes an idea or a PRD through research, design, build and deploy.
+          </p>
         </div>
         {has("pm") && (
-          <Link className="btn primary" to="/runs/new">
-            + New run from PRD
+          <Link className="btn btn-primary" to="/runs/new">
+            <Plus size={16} aria-hidden /> New run
           </Link>
         )}
+      </header>
+
+      <div className="row" style={{ justifyContent: "space-between", marginBottom: 14, flexWrap: "wrap" }}>
+        <div className="seg" role="group" aria-label="Filter runs">
+          {FILTERS.map((f) => (
+            <button key={f.key} type="button" aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>
+              {f.label}
+              <span className="tiny muted num">{(q.data ?? []).filter((r) => f.match(r.status)).length}</span>
+            </button>
+          ))}
+        </div>
+        <label className="row" style={{ position: "relative", width: 260 }}>
+          <Search size={15} className="muted" style={{ position: "absolute", left: 11 }} aria-hidden />
+          <input className="input" style={{ paddingLeft: 32 }} placeholder="Filter by title" aria-label="Filter by title" value={text} onChange={(e) => setText(e.target.value)} />
+        </label>
       </div>
-      {q.isPending && <p className="muted">Loading runs…</p>}
+
       {q.isError && <ErrorBox error={q.error} />}
+      {q.isPending && <Skeleton h={260} r={18} />}
       {q.data && q.data.length === 0 && (
-        <div className="empty">
-          <p>No runs yet.</p>
-          {has("pm") ? <Link to="/runs/new">Start one from a PRD.</Link> : <p className="muted">A product manager starts runs.</p>}
+        <Empty icon={Workflow} title="No runs yet.">
+          {has("pm") ? <Link to="/runs/new">Start one from an idea or a PRD.</Link> : "A product manager starts runs."}
+        </Empty>
+      )}
+      {q.data && q.data.length > 0 && shown.length === 0 && <Empty icon={Search} title="Nothing matches." />}
+      {shown.length > 0 && (
+        <div className="list" role="list">
+          {shown.map((r) => (
+            <Link key={r.id} to={`/runs/${r.id}`} className="item" role="listitem">
+              <div className="grow">
+                <div className="row" style={{ gap: 10 }}>
+                  <span className="serif" style={{ fontSize: 20 }}>
+                    {r.title}
+                  </span>
+                </div>
+                <div className="item-sub" style={{ marginTop: 2 }}>
+                  {stageName(r.current_stage)} · {r.current_stage} of 13 · started {ago(r.created_at)}
+                </div>
+              </div>
+              <div style={{ width: 180 }}>
+                <MiniRail current={r.current_stage} status={r.status} />
+              </div>
+              <div style={{ width: 150, display: "flex", justifyContent: "flex-end" }}>
+                <StatusPill status={r.paused ? "paused" : r.status} />
+              </div>
+              <div className="row tiny muted" style={{ width: 90 }}>
+                <Avatar name={r.created_by} size={20} /> {r.created_by}
+              </div>
+              <span className="small muted num" style={{ width: 60, textAlign: "right" }}>
+                {money(r.cost_usd)}
+              </span>
+            </Link>
+          ))}
         </div>
       )}
-      {q.data && q.data.length > 0 && (
-        <table>
-          <thead>
-            <tr>
-              <th>Run</th>
-              <th>Stage</th>
-              <th>Status</th>
-              <th>Started by</th>
-              <th>Cost</th>
-            </tr>
-          </thead>
-          <tbody>
-            {q.data.map((r) => (
-              <tr key={r.id}>
-                <td>
-                  <Link to={`/runs/${r.id}`}>
-                    <b>{r.title}</b>
-                  </Link>
-                  <div className="muted small">{ago(r.created_at)}</div>
-                </td>
-                <td>{r.current_stage} of 13</td>
-                <td>
-                  <StatusTag status={r.status} />
-                </td>
-                <td>{r.created_by}</td>
-                <td>{money(r.cost_usd)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-    </>
+    </div>
   );
 }

@@ -31,6 +31,8 @@ class Spec:
     max_tokens: int = 2048
     json_output: bool = False
     timeout_s: int = 120
+    output_schema: str = ""
+    requires: list[dict] = field(default_factory=list)
 
 
 def _split(text: str, where: str) -> tuple[dict, str]:
@@ -94,4 +96,37 @@ def load_spec(name: str, agents_dir: Path | None = None, skills_dir: Path | None
         max_tokens=int(limits.get("max_tokens", 2048)),
         json_output=bool(settings.get("json_output", False)),
         timeout_s=int(limits.get("timeout_s", 120)),
+        output_schema=str(front.get("output_schema", "")),
+        requires=_requires(front.get("requires") or [], path.name),
     )
+
+
+_KINDS = {"artifact", "content", "repo", "access", "semantic"}
+
+
+def _requires(raw: list, where: str) -> list[dict]:
+    """What the agent needs before it runs. Each item is checked by the readiness check (see readiness/)."""
+    if not isinstance(raw, list):
+        raise SpecError(f"{where}: requires must be a list")
+    out = []
+    for r in raw:
+        if not isinstance(r, dict) or not isinstance(r.get("id"), str):
+            raise SpecError(f"{where}: each requires item needs an id")
+        kind = r.get("kind")
+        if kind not in _KINDS:
+            raise SpecError(f"{where}: requires {r['id']}: kind must be one of {sorted(_KINDS)}")
+        if kind == "semantic" and not (r.get("check") and r.get("input")):
+            raise SpecError(f"{where}: requires {r['id']}: a semantic item needs a check question and an input")
+        out.append(
+            {
+                "id": r["id"],
+                "kind": kind,
+                "title": str(r.get("title", r["id"])),
+                "blocking": bool(r.get("blocking", True)),
+                "owner": str(r.get("owner", "pm")),
+                "on": str(r.get("input", "")),
+                "check": str(r.get("check", "")),
+                "resolutions": list(r.get("resolutions") or ["answer", "accept_risk"]),
+            }
+        )
+    return out

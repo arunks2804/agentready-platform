@@ -7,6 +7,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -15,25 +17,40 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/connections"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/maptiles"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
+	st "github.com/arunks2804/agentready-platform/services/platform-api/internal/standards"
 )
 
 const (
-	maxBody   = 1 << 20 // 1 MiB; a PRD is limited to 200,000 characters
+	maxBody   = 2 << 20 // 2 MiB; an edited output can be large
 	maxPRD    = 200_000
+	maxBrief  = 5_000
 	maxTitle  = 200
-	maxReason = 2000
+	maxText   = 5_000
+	maxOutput = 1 << 20
 )
 
-// RoleForStage is who may decide each checkpoint.
-var RoleForStage = map[int]string{1: "pm", 2: "tech-lead", 3: "tech-lead", 6: "service-owner", 11: "service-owner", 12: "sre"}
+// StageRole is who approves each stage. A change request on a stage is open to that role and the PM.
+var StageRole = map[int]string{0: "pm", 1: "pm", 2: "tech-lead", 3: "pm", 4: "tech-lead", 5: "service-owner", 6: "service-owner",
+	7: "tech-lead", 8: "tech-lead", 9: "tech-lead", 10: "tech-lead", 11: "service-owner", 12: "sre", 13: "sre"}
+
+// StageAgent is the agent that answers questions about a stage.
+var StageAgent = map[int]string{0: "research-agent", 1: "prd-reviewer"}
+
+var finished = map[string]bool{"completed": true, "rejected": true, "failed": true}
 
 type Store interface {
-	CreateRun(ctx context.Context, id, title, prd, user string) (db.Run, error)
+	CreateRun(ctx context.Context, n db.NewRun) (db.Run, error)
 	MarkRunFailed(ctx context.Context, id, msg string) error
 	ListRuns(ctx context.Context, limit int) ([]db.Run, error)
 	GetRun(ctx context.Context, id string) (db.RunDetail, error)
+	GetStage(ctx context.Context, runID, storyID string, number int) (db.StageDetail, error)
+	GetVersion(ctx context.Context, runID, storyID string, number, version int) (db.Version, error)
+	AddEvent(ctx context.Context, runID, storyID string, stage int, kind, text string, payload json.RawMessage, actor string) (db.Event, error)
+	DeleteEvent(ctx context.Context, id int64) error
 	Inbox(ctx context.Context) ([]db.Approval, error)
 	GetApproval(ctx context.Context, id string) (db.Approval, error)
 	Decide(ctx context.Context, id, status, user, reason string) (db.Approval, error)
@@ -43,14 +60,18 @@ type Store interface {
 type Server struct {
 	Store        Store
 	Orchestrator orchestrator.Orchestrator
+	Docs         DocStore
 	Verifier     auth.Verifier
 	Log          *slog.Logger
 	Ready        func(context.Context) error
+	Tiles        *maptiles.Proxy     // map tiles for previews; nil turns them off
+	Secrets      connections.Secrets // where keys added in the app go; nil outside the cluster
+	KeyCheck     *http.Client        // checks a key with its provider; nil uses a default client
 }
 
 func (s *Server) Routes() http.Handler {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.Recoverer, middleware.Timeout(30*time.Second))
+	r.Use(middleware.RequestID, middleware.Recoverer)
 	r.Get("/healthz", func(w http.ResponseWriter, r *http.Request) {
 		if s.Ready != nil {
 			if err := s.Ready(r.Context()); err != nil {
@@ -62,11 +83,27 @@ func (s *Server) Routes() http.Handler {
 	})
 	r.Route("/v1", func(r chi.Router) {
 		r.Use(auth.Middleware(s.Verifier, func(w http.ResponseWriter, msg string) { problem(w, http.StatusUnauthorized, "unauthorized", msg) }))
-		r.Get("/runs", s.listRuns)
-		r.Post("/runs", s.createRun)
-		r.Get("/runs/{runId}", s.getRun)
-		r.Get("/inbox", s.inbox)
-		r.Post("/approvals/{approvalId}", s.decide)
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Timeout(30 * time.Second))
+			r.Get("/runs", s.listRuns)
+			r.Post("/runs", s.createRun)
+			r.Get("/runs/{runId}", s.getRun)
+			r.Post("/runs/{runId}/control", s.control)
+			r.Get("/runs/{runId}/stages/{stage}", s.getStage)
+			r.Get("/runs/{runId}/stages/{stage}/versions/{version}", s.getVersion)
+			r.Post("/runs/{runId}/stages/{stage}/events", s.stageEvent)
+			r.Get("/inbox", s.inbox)
+			r.Post("/approvals/{approvalId}", s.decide)
+			s.standardsRoutes(r)
+			s.connectionRoutes(r)
+		})
+		// Agent tasks wait for a model; see orchestrator.TaskTimeout.
+		r.Group(func(r chi.Router) {
+			r.Use(middleware.Timeout(orchestrator.TaskTimeout + time.Minute))
+			s.agentRoutes(r)
+		})
+		// Asking a model can take a couple of minutes.
+		r.With(middleware.Timeout(4*time.Minute)).Post("/runs/{runId}/stages/{stage}/ask", s.ask)
 	})
 	return r
 }
@@ -87,28 +124,58 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Title string `json:"title"`
-		PRD   string `json:"prd"`
+		Title      string `json:"title"`
+		StartFrom  string `json:"start_from"`
+		Brief      string `json:"brief"`
+		PRD        string `json:"prd"`
+		Mode       string `json:"mode"`
+		PauseAfter []int  `json:"pause_after"`
+		ProductID  string `json:"product_id"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	in.Title = strings.TrimSpace(in.Title)
+	if in.StartFrom == "" {
+		in.StartFrom = "prd"
+	}
+	if in.Mode == "" {
+		in.Mode = "review"
+	}
 	switch {
 	case in.Title == "" || len([]rune(in.Title)) > maxTitle:
 		problem(w, http.StatusBadRequest, "invalid title", "title must be 1 to 200 characters")
 		return
-	case strings.TrimSpace(in.PRD) == "" || len([]rune(in.PRD)) > maxPRD:
+	case in.StartFrom != "idea" && in.StartFrom != "prd":
+		problem(w, http.StatusBadRequest, "invalid start", "start_from must be idea or prd")
+		return
+	case in.StartFrom == "idea" && (len(strings.TrimSpace(in.Brief)) < 10 || len([]rune(in.Brief)) > maxBrief):
+		problem(w, http.StatusBadRequest, "invalid brief", "an idea needs a brief of 10 to 5,000 characters")
+		return
+	case in.StartFrom == "prd" && (strings.TrimSpace(in.PRD) == "" || len([]rune(in.PRD)) > maxPRD):
 		problem(w, http.StatusBadRequest, "invalid PRD", "PRD must be 1 to 200,000 characters")
+		return
+	case len([]rune(in.PRD)) > maxPRD || len([]rune(in.Brief)) > maxBrief:
+		problem(w, http.StatusBadRequest, "too long", "")
+		return
+	case !validMode(in.Mode, in.PauseAfter):
+		problem(w, http.StatusBadRequest, "invalid mode", "mode must be review, autopilot or custom; pause_after holds stage numbers 0 to 13")
+		return
+	}
+	snapshot, err := s.productSnapshot(r.Context(), in.ProductID)
+	if err != nil {
+		s.docError(w, "that product", err)
 		return
 	}
 	id := uuid.NewString()
-	run, err := s.Store.CreateRun(r.Context(), id, in.Title, in.PRD, u.Name)
+	run, err := s.Store.CreateRun(r.Context(), db.NewRun{ID: id, Title: in.Title, StartFrom: in.StartFrom, Brief: in.Brief,
+		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot})
 	if err != nil {
 		s.internal(w, "create run", err)
 		return
 	}
-	if err := s.Orchestrator.StartRun(r.Context(), orchestrator.RunInput{RunID: id, PRD: in.PRD}); err != nil {
+	if err := s.Orchestrator.StartRun(r.Context(), orchestrator.RunInput{RunID: id, Title: in.Title, StartFrom: in.StartFrom,
+		Brief: in.Brief, PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter}); err != nil {
 		s.Log.Error("start workflow", "run_id", id, "error", err)
 		_ = s.Store.MarkRunFailed(context.WithoutCancel(r.Context()), id, "could not start the pipeline")
 		problem(w, http.StatusServiceUnavailable, "pipeline unavailable", "the run was saved but could not start; try again")
@@ -117,22 +184,316 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusCreated, run)
 }
 
+// productSnapshot is what a run keeps of its product: who it's for and its combined design system at the start.
+// Stages read it, so a later change to the product or its design systems doesn't change a run in flight.
+func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessage, error) {
+	if id == "" {
+		return nil, nil
+	}
+	if s.Docs == nil {
+		return nil, st.ErrBadRequest("products aren't available")
+	}
+	p, err := load[st.Product](ctx, s.Docs, st.KindProduct, id)
+	if err != nil {
+		return nil, err
+	}
+	snap := map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "kind": p.Kind, "repos": nonNil(p.Repos)}
+	if p.DesignSystem != nil {
+		get, err := s.getter(ctx)
+		if err != nil {
+			return nil, err
+		}
+		look, err := st.Resolve(p, get)
+		if err != nil {
+			return nil, err
+		}
+		snap["look"] = look
+	}
+	return json.Marshal(snap)
+}
+
+func validMode(mode string, pauseAfter []int) bool {
+	if mode != "review" && mode != "autopilot" && mode != "custom" {
+		return false
+	}
+	seen := map[int]bool{}
+	for _, n := range pauseAfter {
+		if n < 0 || n >= len(db.StageNames) || seen[n] {
+			return false
+		}
+		seen[n] = true
+	}
+	return true
+}
+
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
+	d, ok := s.loadRun(w, r)
+	if ok {
+		writeJSON(w, http.StatusOK, d)
+	}
+}
+
+func (s *Server) loadRun(w http.ResponseWriter, r *http.Request) (db.RunDetail, bool) {
 	id := chi.URLParam(r, "runId")
 	if uuid.Validate(id) != nil {
 		problem(w, http.StatusNotFound, "not found", "")
-		return
+		return db.RunDetail{}, false
 	}
 	d, err := s.Store.GetRun(r.Context(), id)
+	if errors.Is(err, db.ErrNotFound) {
+		problem(w, http.StatusNotFound, "not found", "")
+		return d, false
+	}
+	if err != nil {
+		s.internal(w, "get run", err)
+		return d, false
+	}
+	return d, true
+}
+
+func stageParam(w http.ResponseWriter, r *http.Request) (int, bool) {
+	n, err := strconv.Atoi(chi.URLParam(r, "stage"))
+	if err != nil || n < 0 || n >= len(db.StageNames) {
+		problem(w, http.StatusNotFound, "not found", "")
+		return 0, false
+	}
+	return n, true
+}
+
+func storyParam(r *http.Request) string {
+	return strings.TrimSpace(r.URL.Query().Get("story_id"))
+}
+
+func (s *Server) getStage(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "runId")
+	n, ok := stageParam(w, r)
+	if !ok || uuid.Validate(id) != nil {
+		if ok {
+			problem(w, http.StatusNotFound, "not found", "")
+		}
+		return
+	}
+	d, err := s.Store.GetStage(r.Context(), id, storyParam(r), n)
 	if errors.Is(err, db.ErrNotFound) {
 		problem(w, http.StatusNotFound, "not found", "")
 		return
 	}
 	if err != nil {
-		s.internal(w, "get run", err)
+		s.internal(w, "get stage", err)
 		return
 	}
+	d.Versions, d.Readiness, d.Events, d.Approvals = nonNil(d.Versions), nonNil(d.Readiness), nonNil(d.Events), nonNil(d.Approvals)
 	writeJSON(w, http.StatusOK, d)
+}
+
+func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) {
+	id := chi.URLParam(r, "runId")
+	n, ok := stageParam(w, r)
+	if !ok {
+		return
+	}
+	v, err := strconv.Atoi(chi.URLParam(r, "version"))
+	if err != nil || v < 1 || uuid.Validate(id) != nil {
+		problem(w, http.StatusNotFound, "not found", "")
+		return
+	}
+	ver, err := s.Store.GetVersion(r.Context(), id, storyParam(r), n, v)
+	if errors.Is(err, db.ErrNotFound) {
+		problem(w, http.StatusNotFound, "not found", "")
+		return
+	}
+	if err != nil {
+		s.internal(w, "get version", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ver)
+}
+
+// canChange is who may request changes, answer, edit or resolve on a stage: its approver role and the PM.
+func canChange(u auth.User, stage int) bool {
+	return u.Has("pm") || u.Has(StageRole[stage])
+}
+
+func (s *Server) stageEvent(w http.ResponseWriter, r *http.Request) {
+	u, _ := auth.FromContext(r.Context())
+	run, ok := s.loadRun(w, r)
+	if !ok {
+		return
+	}
+	n, ok := stageParam(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		StoryID       string          `json:"story_id"`
+		Kind          string          `json:"kind"`
+		Text          string          `json:"text"`
+		Answers       json.RawMessage `json:"answers"`
+		AcceptedRisks json.RawMessage `json:"accepted_risks"`
+		Output        json.RawMessage `json:"output"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Text = strings.TrimSpace(in.Text)
+	switch {
+	case !slices.Contains([]string{"change", "answer", "edit", "resolve", "retry"}, in.Kind):
+		problem(w, http.StatusBadRequest, "invalid kind", "kind must be change, answer, edit, resolve or retry")
+		return
+	case !canChange(u, n):
+		problem(w, http.StatusForbidden, "forbidden", "changes to this stage need the pm or "+StageRole[n]+" role")
+		return
+	case finished[run.Status]:
+		problem(w, http.StatusConflict, "run finished", "this run is "+run.Status+"; start a new run to change it")
+		return
+	case len([]rune(in.Text)) > maxText:
+		problem(w, http.StatusBadRequest, "text too long", "")
+		return
+	case in.Kind == "change" && in.Text == "":
+		problem(w, http.StatusBadRequest, "text required", "describe the change you want")
+		return
+	case in.Kind == "answer" && !isJSONArray(in.Answers):
+		problem(w, http.StatusBadRequest, "answers required", "answers must be a JSON array")
+		return
+	case in.Kind == "edit" && (!isJSONObject(in.Output) || len(in.Output) > maxOutput):
+		problem(w, http.StatusBadRequest, "output required", "an edit needs the new output as a JSON object")
+		return
+	case in.Kind == "resolve" && in.Text == "" && !isJSONArray(in.Answers) && !isJSONArray(in.AcceptedRisks):
+		problem(w, http.StatusBadRequest, "resolution required", "give an answer, a note or accepted risks")
+		return
+	case len(in.AcceptedRisks) > 0 && !isJSONArray(in.AcceptedRisks):
+		problem(w, http.StatusBadRequest, "invalid accepted_risks", "")
+		return
+	}
+	payload, _ := json.Marshal(map[string]json.RawMessage{"answers": in.Answers, "accepted_risks": in.AcceptedRisks, "output": in.Output})
+	ev, err := s.Store.AddEvent(r.Context(), run.ID, in.StoryID, n, in.Kind, in.Text, payload, u.Name)
+	if err != nil {
+		s.internal(w, "add event", err)
+		return
+	}
+	sig := orchestrator.Event{Type: in.Kind, Stage: n, StoryID: in.StoryID, Text: in.Text, Answers: in.Answers,
+		AcceptedRisks: in.AcceptedRisks, Output: in.Output, User: u.Name}
+	if err := s.Orchestrator.Signal(r.Context(), run.ID, sig); err != nil {
+		s.Log.Error("signal workflow", "run_id", run.ID, "error", err)
+		_ = s.Store.DeleteEvent(context.WithoutCancel(r.Context()), ev.ID)
+		problem(w, http.StatusServiceUnavailable, "pipeline unavailable", "not recorded; try again")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, ev)
+}
+
+func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
+	u, _ := auth.FromContext(r.Context())
+	if u.Has("viewer") && len(u.Roles) == 1 {
+		problem(w, http.StatusForbidden, "forbidden", "viewers can read but not ask agents")
+		return
+	}
+	id := chi.URLParam(r, "runId")
+	n, ok := stageParam(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		StoryID  string `json:"story_id"`
+		Question string `json:"question"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Question = strings.TrimSpace(in.Question)
+	if in.Question == "" || len([]rune(in.Question)) > maxText {
+		problem(w, http.StatusBadRequest, "invalid question", "a question must be 1 to 5,000 characters")
+		return
+	}
+	if uuid.Validate(id) != nil {
+		problem(w, http.StatusNotFound, "not found", "")
+		return
+	}
+	st, err := s.Store.GetStage(r.Context(), id, in.StoryID, n)
+	if errors.Is(err, db.ErrNotFound) {
+		problem(w, http.StatusNotFound, "not found", "")
+		return
+	}
+	if err != nil {
+		s.internal(w, "get stage", err)
+		return
+	}
+	if len(st.Output) == 0 {
+		problem(w, http.StatusConflict, "nothing to ask about", "this stage has no output yet")
+		return
+	}
+	agent := StageAgent[n]
+	if st.Agent != nil && *st.Agent != "" {
+		agent = *st.Agent
+	}
+	var history []map[string]any
+	for _, e := range st.Events {
+		if e.Kind == "ask" && e.Text != nil {
+			history = append(history, map[string]any{"question": *e.Text, "answer": json.RawMessage(e.Payload)})
+		}
+	}
+	if len(history) > 5 {
+		history = history[len(history)-5:]
+	}
+	hist, _ := json.Marshal(history)
+	res, err := s.Orchestrator.Ask(r.Context(), orchestrator.AskInput{RunID: id, StoryID: in.StoryID, Stage: n, Agent: agent,
+		Question: in.Question, Output: st.Output, History: hist})
+	if err != nil {
+		s.Log.Error("ask", "run_id", id, "error", err)
+		problem(w, http.StatusBadGateway, "agent unavailable", "the agent could not answer; try again")
+		return
+	}
+	payload, _ := json.Marshal(res)
+	ev, err := s.Store.AddEvent(context.WithoutCancel(r.Context()), id, in.StoryID, n, "ask", in.Question, payload, u.Name)
+	if err != nil {
+		s.internal(w, "add event", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, ev)
+}
+
+func (s *Server) control(w http.ResponseWriter, r *http.Request) {
+	u, _ := auth.FromContext(r.Context())
+	if !u.Has("pm") {
+		problem(w, http.StatusForbidden, "forbidden", "controlling a run needs the pm role")
+		return
+	}
+	run, ok := s.loadRun(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Action     string `json:"action"`
+		Mode       string `json:"mode"`
+		PauseAfter []int  `json:"pause_after"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	switch {
+	case in.Action != "pause" && in.Action != "resume" && in.Action != "mode":
+		problem(w, http.StatusBadRequest, "invalid action", "action must be pause, resume or mode")
+		return
+	case in.Action == "mode" && !validMode(in.Mode, in.PauseAfter):
+		problem(w, http.StatusBadRequest, "invalid mode", "")
+		return
+	case finished[run.Status]:
+		problem(w, http.StatusConflict, "run finished", "")
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{"mode": in.Mode, "pause_after": in.PauseAfter})
+	ev, err := s.Store.AddEvent(r.Context(), run.ID, "", run.CurrentStage, in.Action, "", payload, u.Name)
+	if err != nil {
+		s.internal(w, "add event", err)
+		return
+	}
+	if err := s.Orchestrator.Signal(r.Context(), run.ID, orchestrator.Event{Type: in.Action, Stage: run.CurrentStage, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name}); err != nil {
+		s.Log.Error("signal workflow", "run_id", run.ID, "error", err)
+		_ = s.Store.DeleteEvent(context.WithoutCancel(r.Context()), ev.ID)
+		problem(w, http.StatusServiceUnavailable, "pipeline unavailable", "not recorded; try again")
+		return
+	}
+	writeJSON(w, http.StatusAccepted, ev)
 }
 
 func (s *Server) inbox(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +528,7 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 	case in.Decision == "reject" && in.Reason == "":
 		problem(w, http.StatusBadRequest, "reason required", "a rejection needs a reason")
 		return
-	case len([]rune(in.Reason)) > maxReason:
+	case len([]rune(in.Reason)) > maxText:
 		problem(w, http.StatusBadRequest, "reason too long", "")
 		return
 	}
@@ -180,8 +541,12 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "get approval", err)
 		return
 	}
-	if role := RoleForStage[a.Stage]; role == "" || !u.Has(role) {
-		problem(w, http.StatusForbidden, "forbidden", "this checkpoint needs the "+RoleForStage[a.Stage]+" role")
+	if a.Role == "" || !u.Has(a.Role) {
+		problem(w, http.StatusForbidden, "forbidden", "this checkpoint needs the "+a.Role+" role")
+		return
+	}
+	if in.Decision == "approve" && (a.Kind == "needs_input" || a.Kind == "failed") {
+		problem(w, http.StatusBadRequest, "cannot approve", "resolve the missing input or retry the stage instead")
 		return
 	}
 	decided, err := s.Store.Decide(r.Context(), id, status, u.Name, in.Reason)
@@ -196,12 +561,16 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "decide", err)
 		return
 	}
-	sig := orchestrator.ApprovalSignal{ApprovalID: id, Decision: in.Decision, Reason: in.Reason, User: u.Name}
-	if err := s.Orchestrator.SignalApproval(r.Context(), a.RunID, sig); err != nil {
+	sig := orchestrator.Event{Type: in.Decision, Stage: a.Stage, StoryID: a.StoryID, ApprovalID: id, Text: in.Reason, User: u.Name}
+	if err := s.Orchestrator.Signal(r.Context(), a.RunID, sig); err != nil {
 		s.Log.Error("signal workflow", "run_id", a.RunID, "error", err)
 		_ = s.Store.Undecide(context.WithoutCancel(r.Context()), id)
 		problem(w, http.StatusServiceUnavailable, "pipeline unavailable", "decision not recorded; try again")
 		return
+	}
+	payload, _ := json.Marshal(map[string]any{"approval_id": id, "version": a.Version})
+	if _, err := s.Store.AddEvent(context.WithoutCancel(r.Context()), a.RunID, a.StoryID, a.Stage, in.Decision, in.Reason, payload, u.Name); err != nil {
+		s.Log.Error("record decision event", "error", err)
 	}
 	writeJSON(w, http.StatusOK, decided)
 }
@@ -209,6 +578,16 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 func (s *Server) internal(w http.ResponseWriter, what string, err error) {
 	s.Log.Error(what, "error", err)
 	problem(w, http.StatusInternalServerError, "internal error", "")
+}
+
+func isJSONArray(b json.RawMessage) bool {
+	var v []json.RawMessage
+	return len(b) > 0 && json.Unmarshal(b, &v) == nil
+}
+
+func isJSONObject(b json.RawMessage) bool {
+	var v map[string]json.RawMessage
+	return len(b) > 0 && json.Unmarshal(b, &v) == nil && v != nil
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {

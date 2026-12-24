@@ -1,0 +1,294 @@
+// Demo implementation of the company-standards API (src/api/standards.ts). Agents are simulated: "Agent decides"
+// returns a proposal after a few seconds, labelled with the configured model that would have produced it.
+import type { Api } from "../api/client";
+import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Product, TechProfile } from "../api/standards";
+import { allAreas, DOMAIN_PACKS } from "./domains";
+import * as S from "./standards";
+import { askComponent as askLocal } from "../pages/componentAsk";
+import { localBrief } from "./brief";
+import { demoProviders, localGaps, localSpec } from "./componentAgent";
+import { createConnections } from "./connections";
+import { BY_ID } from "../prototype/componentCatalog";
+import { mergeAdjustments, resolveLook } from "../standards/resolve";
+import { checkProduct } from "../standards/productRules";
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const latency = () => sleep(120 + Math.random() * 180);
+const clone = <T,>(v: T): T => structuredClone(v);
+const fail = (status: number, msg: string) => Object.assign(new Error(msg), { status });
+const now = () => new Date().toISOString();
+const HEX = /#[0-9a-f]{6}\b/i;
+
+type StandardsApi = Pick<
+  Api,
+  | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "designBrief" | "saveDesignSystemDraft"
+  | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "askComponent" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
+  | "publishTechProfile" | "listProducts" | "getProduct" | "setProductStandards" | "decideProduct" | "mapTile" | "mapProviders" | "componentSpec" | "gapCheck"
+  | "listConnections" | "setConnection" | "removeConnection" | "productLook" | "approveAdjustment" | "addComponentRequest" | "removeComponentRequest"
+>;
+
+export function createStandardsApi(roles: () => string[], user: () => string): StandardsApi {
+  let company = S.company();
+  const catalog = S.catalog();
+  const systems = S.designSystems();
+  const profiles = S.techProfiles();
+  const products = S.products();
+  const conns = createConnections(roles, user);
+
+  // "agent": the Design System agent picks domains from the company context (Nova is a payments company).
+  const pickDomains = (ids: string[] | undefined, start: string): DesignSystemVersion["domains"] => {
+    const agent = !ids?.length || ids.includes("agent");
+    const chosen = agent ? (start === "manual" ? [] : ["payments"]) : ids.filter((i) => DOMAIN_PACKS.some((p) => p.id === i));
+    return chosen.map((pack) => ({
+      pack,
+      areas: allAreas(),
+      status: agent ? "proposed" : "guidance",
+      reason: agent ? "The agent chose this from Nova's goals and products (payments for merchants)." : "Chosen when the design system was created.",
+    }));
+  };
+
+  const can = (...need: string[]) => roles().some((r) => need.includes(r) || r === "platform-admin");
+  const must = (what: string, ...need: string[]) => {
+    if (!can(...need)) throw fail(403, `Forbidden: ${what} needs the ${need.join(" or ")} role.`);
+  };
+  const ds = (id: string) => systems.find((d) => d.id === id) ?? (() => { throw fail(404, "Not found: that design system doesn't exist."); })();
+  const tp = (id: string) => profiles.find((t) => t.id === id) ?? (() => { throw fail(404, "Not found: that tech profile doesn't exist."); })();
+  const pr = (id: string) => products.find((p) => p.id === id) ?? (() => { throw fail(404, "Not found: that product doesn't exist."); })();
+  const draftOf = (d: DesignSystem): DesignSystemVersion => {
+    let v = d.versions.find((x) => x.state === "draft");
+    if (!v) {
+      const base = d.versions.find((x) => x.version === d.current)!;
+      v = { ...clone(base), version: d.current + 1, state: "draft", published_at: undefined, published_by: undefined, changelog: [] };
+      d.versions.push(v);
+    }
+    return v;
+  };
+  const decide = (rec: DecisionRecord | undefined, option: string) => {
+    if (!rec) throw fail(404, "Not found: that decision doesn't exist.");
+    const known = rec.options.some((o) => o.id === option) || rec.others.some((o) => o.id === option);
+    if (!known) throw fail(400, "Bad request: pick one of the options.");
+    Object.assign(rec, { status: "decided", chosen: option, decided_by: user() });
+  };
+  const usedBy = (id: string) => products.filter((p) => p.design_system?.id === id).map((p) => ({ product: p.id, name: p.name, version: p.design_system!.version }));
+  const requestsFor = (id: string) =>
+    products.filter((p) => p.design_system?.id === id).flatMap((p) => (p.requests ?? []).map((q) => ({ ...q, product: p.id, product_name: p.name })));
+  const out = (d: DesignSystem) => clone({ ...d, used_by: usedBy(d.id), requests: requestsFor(d.id) });
+  const badRequest = (msg: string | null) => {
+    if (msg) throw fail(400, `Bad request: ${msg}`);
+  };
+
+  return {
+    getCompany: async () => (await latency(), clone(company)),
+    updateCompany: async (patch) => {
+      must("changing company goals", "pm", "tech-lead");
+      await latency();
+      company = { ...company, ...patch, updated_by: user(), updated_at: now() };
+      return clone(company);
+    },
+    libraryCatalog: async () => (await latency(), clone(catalog)),
+    domainPacks: async () => (await latency(), clone(DOMAIN_PACKS)),
+    listDesignSystems: async () => (await latency(), systems.map(out)),
+    getDesignSystem: async (id) => (await latency(), out(ds(id))),
+    designBrief: async (turn) => {
+      must("creating a design system", "design-lead");
+      if (!turn.name.trim()) throw fail(400, "Bad request: give the design system a name.");
+      await sleep(1400); // the agent reads the company and thinks
+      return localBrief(turn, company, DOMAIN_PACKS, catalog);
+    },
+    createDesignSystem: async (body) => {
+      must("creating a design system", "design-lead");
+      if (!body.name.trim()) throw fail(400, "Bad request: give the design system a name.");
+      const id = body.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "design-system";
+      if (systems.some((d) => d.id === id)) throw fail(409, "Conflict: a design system with that name already exists.");
+      const base = S.designSystems()[0].versions[0];
+      const fromBrief = body.brief?.choices.brand?.custom?.match(HEX)?.[0] ?? { teal: "#0f766e", green: "#1f7a5c", blue: "#2563eb" }[(body.brief?.choices.brand?.label ?? "").split(" ").pop()?.toLowerCase() ?? ""];
+      const primary = (body.start === "import" && body.guidelines?.match(HEX)?.[0]) || fromBrief || (body.start === "agent" ? "#2563eb" : "#4f46e5");
+      const briefPack = DOMAIN_PACKS.find((p) => p.name === body.brief?.choices.domain?.label)?.id;
+      if (body.start === "copy") {
+        const from = systems.find((x) => x.id === body.from);
+        const fv = from?.versions.find((x) => x.version === from.current && x.state === "published");
+        if (!from || !fv) throw fail(400, "Bad request: pick a design system with a published version to copy.");
+        await latency();
+        const v: DesignSystemVersion = { ...clone(fv), version: 1, state: "draft", published_at: undefined, published_by: undefined, changelog: [`Copied from ${from.name} v${fv.version}.`], components: fv.components.map(({ products: _p, ...c }) => clone(c)) };
+        const d: DesignSystem = { id, name: body.name.trim(), description: body.description.trim(), owner: user(), source: `copy:${from.id}`, current: 0, versions: [v], decisions: [], used_by: [] };
+        systems.unshift(d);
+        return out(d);
+      }
+      if (body.start === "agent") await sleep(2600); // the Design System agent reads the company goals and proposes options
+      else await latency();
+      const draft: DesignSystemVersion = {
+        ...clone(base),
+        version: 1,
+        state: "draft",
+        published_at: undefined,
+        published_by: undefined,
+        changelog: [body.brief ? "Created by the Design System agent from the brief you agreed with it." : body.start === "agent" ? "Proposed by the Design System agent from Nova's goals." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
+        brand: { ...base.brand, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
+        libraries: base.libraries.map((l) => ({ ...l, status: l.library === "none" ? "guidance" : "proposed", reason: body.start === "manual" ? "Platform default; change it if you prefer another." : l.reason })),
+        components: base.components.map((c) => ({ ...c, status: "proposed" })),
+        rules: base.rules.filter((r) => r.source === "platform"),
+        domains: body.brief?.choices.domain ? pickDomains(briefPack ? [briefPack] : ["none"], body.start).map((d) => ({ ...d, status: "proposed" as const, reason: body.brief?.choices.domain?.why ?? d.reason })) : pickDomains(body.domains, body.start),
+      };
+      const decisions = body.start === "agent" ? [{ ...clone(S.designSystems()[0].decisions[1]), id: "d-lib", status: "proposed" as const, chosen: undefined, decided_by: undefined, question: `Which primary component library should ${body.name.trim()} use?` }] : [];
+      const d: DesignSystem = { id, name: body.name.trim(), description: body.description.trim(), owner: user(), source: body.start === "agent" ? "agent" : body.start === "import" ? "imported" : "manual", current: 0, versions: [draft], decisions, used_by: [], brief: body.brief ? clone(body.brief) : undefined };
+      systems.unshift(d);
+      return out(d);
+    },
+    saveDesignSystemDraft: async (id, patch) => {
+      must("editing a design system", "design-lead");
+      await latency();
+      const d = ds(id);
+      Object.assign(draftOf(d), clone(patch));
+      return out(d);
+    },
+    discardDesignSystemDraft: async (id) => {
+      must("editing a design system", "design-lead");
+      await latency();
+      const d = ds(id);
+      if (d.current === 0) throw fail(400, "Bad request: this design system has never been published; delete it instead.");
+      d.versions = d.versions.filter((v) => v.state !== "draft");
+      return out(d);
+    },
+    publishDesignSystem: async (id, changelog) => {
+      must("publishing a design system", "design-lead");
+      await latency();
+      const d = ds(id);
+      const v = d.versions.find((x) => x.state === "draft");
+      if (!v) throw fail(400, "Bad request: there are no unpublished changes.");
+      if (!changelog.some((c) => c.trim())) throw fail(400, "Bad request: say what changed, so product owners can decide whether to upgrade.");
+      Object.assign(v, { state: "published", published_at: now(), published_by: user(), changelog: changelog.filter((c) => c.trim()) });
+      d.current = v.version;
+      return out(d);
+    },
+    decideDesignSystem: async (id, decision, option) => {
+      must("deciding for a design system", "design-lead");
+      await latency();
+      const d = ds(id);
+      const rec = d.decisions.find((x) => x.id === decision);
+      decide(rec, option);
+      const lib = catalog.find((c) => c.id === option);
+      if (lib) {
+        const draft = draftOf(d);
+        const kind: LibraryKind = lib.kind;
+        draft.libraries = [...draft.libraries.filter((l) => l.kind !== kind), { kind, library: lib.id, status: "guidance", reason: rec!.recommended === option ? rec!.why : `Chosen by ${user()} over the recommendation.` }];
+      }
+      return out(d);
+    },
+    // Demo: matches the words of the options instead of calling the Design System agent.
+    mapTile: async () => null, // demo mode: no platform to fetch tiles, so maps use their offline base
+    mapProviders: async () => (await latency(), demoProviders(conns.mapReady())),
+    listConnections: async () => (await latency(), conns.view()),
+    setConnection: async (id, key) => (await sleep(700), conns.put(id, key)),
+    removeConnection: async (id) => (await latency(), conns.remove(id)),
+    componentSpec: async (id, req) => {
+      must("editing a design system", "design-lead");
+      ds(id);
+      if (!req.name.trim() || !req.about.trim()) throw fail(400, "Bad request: give the component a name and say what it does.");
+      await sleep(1200);
+      return localSpec(req);
+    },
+    gapCheck: async (id, components) => {
+      must("editing a design system", "design-lead");
+      ds(id);
+      await sleep(1100);
+      return localGaps(components, products);
+    },
+    askComponent: async (id, component, question, settings) => {
+      must("editing a design system", "design-lead");
+      ds(id);
+      const def = BY_ID[component] ?? (() => { throw fail(404, "Not found: that component doesn't exist."); })();
+      await latency();
+      const r = askLocal(component, question, { [component]: settings });
+      const reply = r.outOfScope
+        ?? (r.unknown ? `In the demo I understand requests in the words of the options, like "${def.example}". With the backend connected, the agent understands any wording.` : r.changes.length ? "Here's the change." : `The ${def.title.toLowerCase()} already looks like that.`);
+      return { settings: r.styles[component] ?? settings, reply };
+    },
+    listTechProfiles: async () => (await latency(), clone(profiles)),
+    getTechProfile: async (id) => (await latency(), clone(tp(id))),
+    saveTechProfileDraft: async (id, choices) => {
+      must("editing a tech profile", "tech-lead");
+      await latency();
+      const t: TechProfile = tp(id);
+      let v = t.versions.find((x) => x.state === "draft");
+      if (!v) {
+        v = { ...clone(t.versions.find((x) => x.version === t.current)!), version: t.current + 1, state: "draft", published_at: undefined, changelog: [] };
+        t.versions.push(v);
+      }
+      v.choices = clone(choices);
+      return clone(t);
+    },
+    publishTechProfile: async (id, changelog) => {
+      must("publishing a tech profile", "tech-lead");
+      await latency();
+      const t = tp(id);
+      const v = t.versions.find((x) => x.state === "draft");
+      if (!v) throw fail(400, "Bad request: there are no unpublished changes.");
+      Object.assign(v, { state: "published", published_at: now(), changelog });
+      t.current = v.version;
+      return clone(t);
+    },
+    listProducts: async () => (await latency(), clone(products)),
+    getProduct: async (id) => (await latency(), clone(pr(id))),
+    setProductStandards: async (id, body) => {
+      must("changing a product's standards", "pm", "tech-lead", "design-lead");
+      if ((body.design_system !== undefined || body.tech_profile !== undefined) && !can("pm", "tech-lead"))
+        throw fail(403, "Forbidden: changing a product's design system or tech profile needs the pm or tech-lead role.");
+      await latency();
+      const p: Product = pr(id);
+      const next: Product = clone(p);
+      if (body.design_system !== undefined) {
+        if (body.design_system && !ds(body.design_system.id).versions.some((v) => v.version === body.design_system!.version && v.state === "published"))
+          throw fail(400, "Bad request: pick a published version.");
+        next.design_system = body.design_system;
+        if (!body.design_system) next.addons = [];
+      }
+      if (body.tech_profile !== undefined) next.tech_profile = body.tech_profile;
+      if (body.addons) next.addons = clone(body.addons);
+      if (body.adjustments) next.adjustments = mergeAdjustments(p.adjustments, clone(body.adjustments), user(), can("design-lead"), now());
+      badRequest(checkProduct(next, systems));
+      Object.assign(p, next);
+      return clone(p);
+    },
+    productLook: async (id) => {
+      await latency();
+      const look = resolveLook(pr(id), systems);
+      if (!look) throw fail(400, "Bad request: this product has no design system.");
+      return look;
+    },
+    approveAdjustment: async (id, component) => {
+      must("approving a product's adjustment", "design-lead");
+      await latency();
+      const a = (pr(id).adjustments ?? []).find((x) => x.component === component);
+      if (!a) throw fail(404, "Not found: that adjustment doesn't exist.");
+      a.approved_by = user();
+      return clone(pr(id));
+    },
+    addComponentRequest: async (id, body) => {
+      must("asking the design team for a component", "pm", "tech-lead", "design-lead");
+      await latency();
+      const p = pr(id);
+      if (!p.design_system) throw fail(400, "Bad request: pick the product's design system first: requests go to its design team.");
+      if (body.component && !BY_ID[body.component]) throw fail(400, "Bad request: unknown component.");
+      if (!body.name.trim() || body.name.length > 80) throw fail(400, "Bad request: name the component (up to 80 characters).");
+      if (body.component && (p.requests ?? []).some((q) => q.component === body.component)) throw fail(400, "Bad request: this product already asked for that component.");
+      p.requests = [...(p.requests ?? []), { id: crypto.randomUUID(), component: body.component || undefined, name: body.name.trim(), about: body.about.trim(), by: user(), at: now() }];
+      return clone(p);
+    },
+    removeComponentRequest: async (id, request) => {
+      must("removing a component request", "pm", "tech-lead", "design-lead");
+      await latency();
+      const p = pr(id);
+      if (!(p.requests ?? []).some((q) => q.id === request)) throw fail(404, "Not found: that request doesn't exist.");
+      p.requests = (p.requests ?? []).filter((q) => q.id !== request);
+      return clone(p);
+    },
+    decideProduct: async (id, decision, option) => {
+      must("deciding for a product", "pm", "tech-lead");
+      await latency();
+      const p = pr(id);
+      decide(p.decisions.find((x) => x.id === decision), option);
+      if (decision === "d-loyalty-ds" && option === "merchant") p.design_system = { id: "nova-merchant", version: ds("nova-merchant").current };
+      return clone(p);
+    },
+  };
+}

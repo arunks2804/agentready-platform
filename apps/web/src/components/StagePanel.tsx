@@ -1,0 +1,681 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Bot, CircleHelp, Coins, Cpu, GitCompare, History, Hourglass, RotateCcw, ShieldCheck, Sparkles, TriangleAlert, X, Check } from "lucide-react";
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Approval, MRDOutput, PRDOutput, StageDetail, StageEventIn } from "../api/client";
+import type {
+  BreakdownOutput,
+  BuildOutput,
+  CIOutput,
+  DeployOutput,
+  DesignOutput,
+  DiscoveryOutput,
+  FixOutput,
+  QAOutput,
+  RepoReadinessOutput,
+  SecurityOutput,
+  Story,
+  TestsOutput,
+  TraceStep,
+  VerifyOutput,
+} from "../api/outputs";
+import { foldDiff, lineDiff, mainText } from "../diff";
+import { ago, money, plural } from "../format";
+import { useSession } from "../session";
+import { agentName, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
+import { useToast } from "../toast";
+import { Dock, type DockQuestion } from "./Dock";
+import { MRDView, PRDView } from "./StageOutputs";
+import { Avatar, ErrorBox, Loading, StatusPill } from "./ui";
+import { BuildView, CIView, DeployView, FixView, QAView, RepoReadinessView, SecurityView, TestsView, VerifyView } from "./views/BuildViews";
+import { TraceView } from "./views/common";
+import { DesignView } from "./views/DesignView";
+import { BreakdownView, DiscoveryView } from "./views/PlanViews";
+
+const DocEditor = lazy(() => import("./DocEditor"));
+
+type Tab = "output" | "readiness" | "trace" | "discussion" | "versions";
+const ASKERS = ["pm", "tech-lead", "service-owner", "sre"];
+/** Stages whose output a person can edit here; code stages are edited in their pull request. */
+const EDITABLE = new Set([0, 1, 2, 3]);
+
+export function StagePanel({ runId, number, story = "", finished, stories }: { runId: string; number: number; story?: string; finished: boolean; stories?: Story[] }) {
+  const { api, has } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [tab, setTab] = useState<Tab>("output");
+  const [section, setSection] = useState<string | null>(null);
+  const [draft, setDraft] = useState<string | BreakdownOutput | null>(null);
+  const composeRef = useRef<HTMLTextAreaElement>(null);
+  const q = useQuery({
+    queryKey: ["stage", runId, number, story],
+    queryFn: () => api.getStage(runId, number, story),
+    refetchInterval: (query) => (["running", "checking"].includes(query.state.data?.status ?? "running") ? 1500 : 4000),
+  });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["stage", runId] });
+    qc.invalidateQueries({ queryKey: ["run", runId] });
+    qc.invalidateQueries({ queryKey: ["inbox"] });
+    qc.invalidateQueries({ queryKey: ["runs"] });
+  };
+  // Keep the run header, rail and inbox in step with this stage as it changes.
+  const changed = q.data ? `${q.data.status}:${q.data.current_version}:${q.data.approved_version}` : "";
+  useEffect(() => {
+    if (!changed) return;
+    qc.invalidateQueries({ queryKey: ["run", runId] });
+    qc.invalidateQueries({ queryKey: ["inbox"] });
+  }, [changed, qc, runId]);
+
+  const send = useMutation({
+    mutationFn: (body: StageEventIn) => api.stageEvent(runId, number, story ? { ...body, story_id: story } : body),
+    onSuccess: (_e, body) => {
+      toast({ change: "Change requested: the agent is on it", answer: "Answers sent: the agent is updating it", edit: "Saved as a new version", resolve: "Sent: checking again", retry: "Retrying" }[body.kind] ?? "Sent");
+      setTab("output");
+      setDraft(null);
+      document.getElementById("stage-title")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      refresh();
+    },
+  });
+  const decide = useMutation({
+    mutationFn: ({ id, ...d }: { id: string; decision: "approve" | "reject"; reason?: string }) => api.decide(id, d),
+    onSuccess: (_d, v) => {
+      toast(v.decision === "approve" ? `${v.id && open?.kind === "merge" ? "Merged" : open?.kind === "promote" ? "Promoted" : "Approved"}: ${stageName(number)}${story ? ` · ${story}` : ""}` : `Rejected ${stageName(number)}`);
+      refresh();
+    },
+  });
+  const ask = useMutation({
+    mutationFn: (question: string) => api.ask(runId, number, question, story),
+    onMutate: () => setTab("discussion"),
+    onSuccess: refresh,
+  });
+
+  const s = q.data;
+  const open = s?.approvals.find((a) => a.status === "waiting");
+
+  if (q.isPending)
+    return (
+      <section className="card card-pad">
+        <Loading label="Loading stage" />
+      </section>
+    );
+  if (q.isError || !s) return <ErrorBox error={q.error} />;
+
+  const role = stageRole(number);
+  const canChange = !finished && (has("pm") || has(role));
+  const canAsk = ASKERS.some(has);
+  const report = s.readiness[0];
+  const missing = report?.items.filter((i) => i.blocking && i.status === "fail") ?? [];
+  const out = s.output as Record<string, unknown> | undefined;
+  const trace = (out?.trace as TraceStep[] | undefined) ?? undefined;
+  const editing = draft !== null;
+
+  // What the dock asks: missing information before the agent starts, or the PRD review's questions.
+  let questions: DockQuestion[] = [];
+  let questionsTitle = "";
+  let onSendAnswers: ((a: { id: string; answer: string }[], r: { id: string; reason: string }[]) => void) | undefined;
+  const canResolve = !finished && s.status === "needs_input" && (has("pm") || missing.some((i) => has(i.owner_role)));
+  if (canResolve) {
+    questions = missing.map((i) => ({ id: i.id, question: i.question || i.title, why: i.evidence, blocking: i.blocking, tag: `${i.title} · ${i.owner_role}`, canAcceptRisk: true }));
+    questionsTitle = `${agentName(report?.agent)} needs ${plural(questions.length, "answer")} before it can start`;
+    onSendAnswers = (answers, risks) => send.mutate({ kind: "resolve", answers: answers.map((a) => ({ item_id: a.id, answer: a.answer })), accepted_risks: risks.map((r) => ({ item_id: r.id, reason: r.reason })) });
+  } else if (number === 1 && canChange && s.status === "waiting" && out?.review) {
+    const rq = (out as unknown as PRDOutput).review.questions;
+    questions = rq.map((x, i) => ({ id: `q${i}`, question: x.question, why: x.why, blocking: x.blocking, tag: x.section }));
+    questionsTitle = `The reviewer has ${plural(rq.length, "question")}`;
+    onSendAnswers = (answers) => send.mutate({ kind: "answer", answers: answers.map((a) => ({ question: rq[Number(a.id.slice(1))].question, answer: a.answer })) });
+  }
+
+  function startEdit() {
+    if (!out) return;
+    setDraft(number === 0 ? String(out.prd_draft ?? "") : number === 1 ? String(out.prd ?? "") : number === 2 ? String(out.doc ?? "") : structuredClone(out as unknown as BreakdownOutput));
+    setTab("output");
+  }
+  function saveEdit(note: string) {
+    if (draft === null || !out) return;
+    const output = number === 0 ? { ...out, prd_draft: draft } : number === 1 ? { ...out, prd: draft } : number === 2 ? { ...out, doc: draft } : (draft as unknown as Record<string, unknown>);
+    send.mutate({ kind: "edit", output: output as Record<string, unknown>, text: note || undefined });
+  }
+  const onComment = canChange && !editing ? (sec: string) => {
+    setSection(sec);
+    setTimeout(() => composeRef.current?.focus(), 30);
+  } : undefined;
+
+  const approveLabel =
+    open?.kind === "merge"
+      ? number === 6
+        ? `Merge ${plural((out as unknown as FixOutput)?.prs?.length ?? 0, "pull request")}`
+        : `Merge #${(out as unknown as CIOutput)?.pr?.number ?? ""}`
+      : open?.kind === "promote"
+        ? "Promote to production"
+        : `Approve v${open?.version ?? s.current_version}`;
+  const decidable = open && open.kind !== "needs_input" && open.kind !== "failed";
+  const editor =
+    editing && typeof draft === "string" ? (
+      <Suspense fallback={<Loading label="Loading the editor" />}>
+        <DocEditor value={draft} onChange={setDraft} label={number === 2 ? "Design document" : "PRD"} />
+      </Suspense>
+    ) : undefined;
+
+  return (
+    <>
+      <section className="card stage-card" aria-labelledby="stage-title">
+        <div className="stage-head">
+          <div className="grow">
+            <div className="eyebrow">
+              Stage {s.number} · {stageGroup(s.number)}
+              {story && ` · ${story}`}
+            </div>
+            <h2 id="stage-title" className="stage-title" style={{ marginTop: 6 }}>
+              {s.name} <StatusPill status={s.status} label={s.status === "done" && s.approved_version && STAGES[s.number].gate !== "auto" ? (STAGES[s.number].gate === "merge" ? "Merged" : STAGES[s.number].gate === "promote" ? "Promoted" : "Approved") : undefined} />
+            </h2>
+            <div className="meta">
+              <span>
+                <Bot aria-hidden /> {agentName(s.agent ?? STAGES[number].agent)}
+              </span>
+              {s.model && s.model !== "—" && (
+                <span>
+                  <Cpu aria-hidden /> {s.model}
+                </span>
+              )}
+              {s.current_version > 0 && (
+                <span>
+                  <History aria-hidden /> v{s.current_version}
+                  {s.approved_version ? ` · v${s.approved_version} approved` : ""}
+                </span>
+              )}
+              {s.cost_usd > 0 && (
+                <span className="num">
+                  <Coins aria-hidden /> {money(s.cost_usd)}
+                </span>
+              )}
+              <span title="What happens when the agent finishes">
+                <ShieldCheck aria-hidden /> {GATE_LABEL[STAGES[number].gate]}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <StateNotice s={s} open={open} canChange={canChange} onRetry={() => send.mutate({ kind: "retry" })} busy={send.isPending} />
+        {(decide.isError || send.isError) && (
+          <div style={{ margin: "12px 22px 0" }}>
+            <ErrorBox error={decide.error ?? send.error} />
+          </div>
+        )}
+
+        <div role="tablist" className="tabs" aria-label="Stage views" style={{ marginTop: 10 }}>
+          {(
+            [
+              ["output", "Output", null],
+              ["readiness", "Readiness", report ? (report.ready ? { text: "✓", cls: "ok" } : { text: `${missing.length} missing`, cls: "warn" }) : null],
+              ...(trace ? [["trace", "Trace", { text: String(trace.length), cls: "" }]] : []),
+              ["discussion", "Discussion", s.events.length ? { text: String(s.events.length), cls: "" } : null],
+              ["versions", "Versions", s.versions.length ? { text: String(s.versions.length), cls: "" } : null],
+            ] as [Tab, string, { text: string; cls: string } | null][]
+          ).map(([t, label, badge]) => (
+            <button key={t} role="tab" type="button" aria-selected={tab === t} className="tab" onClick={() => setTab(t)}>
+              {label}
+              {badge && <span className={`badge ${badge.cls}`}>{badge.text}</span>}
+            </button>
+          ))}
+        </div>
+        <div className="panel" role="tabpanel">
+          {tab === "output" && (
+            <Output runId={runId} s={s} out={out} stories={stories} onComment={onComment} editor={editor} draft={draft} setDraft={setDraft} canChange={canChange} busy={send.isPending} send={send.mutate} />
+          )}
+          {tab === "readiness" && <ReadinessTab s={s} canResolve={canResolve} />}
+          {tab === "trace" && trace && <TraceView steps={trace} />}
+          {tab === "discussion" && <DiscussionTab s={s} asking={ask.isPending} error={ask.error} />}
+          {tab === "versions" && <VersionsTab runId={runId} s={s} />}
+        </div>
+      </section>
+
+      <Dock
+        key={`${number}:${story}:${s.current_version}:${s.status}`}
+        questions={questions}
+        questionsTitle={questionsTitle}
+        onSendAnswers={onSendAnswers}
+        canChange={canChange && !!out && !["running", "checking"].includes(s.status)}
+        canAsk={canAsk && !!out}
+        editable={EDITABLE.has(number) && !!out}
+        section={section}
+        onClearSection={() => setSection(null)}
+        onChange={(text) => send.mutate({ kind: "change", text })}
+        onAsk={(text) => ask.mutate(text)}
+        onEdit={startEdit}
+        approval={decidable && has(open.role) ? open : undefined}
+        approveLabel={approveLabel}
+        waitingOn={decidable && !has(open.role) ? open.role : open?.kind === "needs_input" && !canResolve ? open.role : undefined}
+        onApprove={() => open && decide.mutate({ id: open.id, decision: "approve" })}
+        onReject={(reason) => open && decide.mutate({ id: open.id, decision: "reject", reason })}
+        editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => setDraft(null) } : undefined}
+        version={s.current_version}
+        busy={send.isPending || decide.isPending}
+        composeRef={composeRef}
+      />
+    </>
+  );
+}
+
+function Output({
+  runId,
+  s,
+  out,
+  stories,
+  onComment,
+  editor,
+  draft,
+  setDraft,
+  canChange,
+  busy,
+  send,
+}: {
+  runId: string;
+  s: StageDetail;
+  out?: Record<string, unknown>;
+  stories?: Story[];
+  onComment?: (sec: string) => void;
+  editor?: ReactNode;
+  draft: string | BreakdownOutput | null;
+  setDraft: (d: BreakdownOutput) => void;
+  canChange: boolean;
+  busy: boolean;
+  send: (b: StageEventIn) => void;
+}) {
+  if (!out)
+    return (
+      <div className="empty" style={{ textAlign: "left", display: "flex", gap: 18, alignItems: "center", padding: "36px 8px" }}>
+        <div className="blob" style={{ margin: 0 }}>
+          {["running", "checking"].includes(s.status) ? <Sparkles size={24} aria-hidden /> : <Hourglass size={24} aria-hidden />}
+        </div>
+        <div>
+          <div className="serif" style={{ fontSize: 22, color: "var(--ink)" }}>
+            {["running", "checking"].includes(s.status) ? "The output appears here when the agent finishes." : s.status === "skipped" ? "Skipped" : "Not started yet"}
+          </div>
+          <div style={{ maxWidth: 560 }}>{STAGE_INFO[s.number]}</div>
+        </div>
+      </div>
+    );
+  const o = out as unknown;
+  switch (s.number) {
+    case 0:
+      return <MRDView out={o as MRDOutput} onComment={onComment} editor={editor} />;
+    case 1:
+      return (
+        <PRDView
+          out={o as PRDOutput}
+          onComment={onComment}
+          editor={editor}
+          busy={busy}
+          onApply={canChange ? (cur, sug) => send({ kind: "edit", output: { ...out, prd: String(out.prd).replace(cur, sug) }, text: "Applied the reviewer's suggested edit" }) : undefined}
+        />
+      );
+    case 2:
+      return <DesignView out={o as DesignOutput} onComment={onComment} editor={editor} storageKey={`${runId}:2:v${s.current_version}`} />;
+    case 3:
+      return <BreakdownView out={o as BreakdownOutput} draft={draft && typeof draft !== "string" ? draft : undefined} onDraft={draft ? setDraft : undefined} />;
+    case 4:
+      return <DiscoveryView out={o as DiscoveryOutput} stories={stories} />;
+    case 5:
+      return <RepoReadinessView out={o as RepoReadinessOutput} />;
+    case 6:
+      return <FixView out={o as FixOutput} />;
+    case 7:
+      return <BuildView out={o as BuildOutput} />;
+    case 8:
+      return <TestsView out={o as TestsOutput} />;
+    case 9:
+      return <QAView out={o as QAOutput} />;
+    case 10:
+      return <SecurityView out={o as SecurityOutput} />;
+    case 11:
+      return <CIView out={o as CIOutput} />;
+    case 12:
+      return <DeployView out={o as DeployOutput} />;
+    default:
+      return <VerifyView out={o as VerifyOutput} />;
+  }
+}
+
+function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; open?: Approval; canChange: boolean; onRetry: () => void; busy: boolean }) {
+  const agent = agentName(s.agent ?? s.readiness[0]?.agent ?? STAGES[s.number].agent);
+  const DOING: Record<number, string> = {
+    0: "Searching the web, reading sources and writing the MRD.",
+    1: "Reading the PRD and checking it against the template.",
+    2: "Reading the PRD and the service catalog, and drafting the design.",
+    3: "Breaking the design into stories, one pull request each.",
+    4: "Reading catalog-info.yaml and openapi.yaml across the Nova repositories.",
+    5: "Cloning the repository and running AgentReady's checks in a sandbox.",
+    6: "Writing fixes for the gaps and opening pull requests.",
+    7: "Working in a sandbox with no network or token: reading, writing and running the tests.",
+    8: "Writing unit tests and measuring coverage of the changed lines.",
+    9: "Deploying a preview and running the acceptance criteria against it.",
+    10: "Running semgrep, gitleaks and Trivy, then reviewing the pull request.",
+    11: "Waiting for CI checks on the pull request.",
+    12: "Deploying to nova-staging with Helm.",
+    13: "Running smoke tests and watching errors and latency.",
+  };
+  switch (s.status) {
+    case "checking":
+      return (
+        <div className="working" role="status">
+          <span className="orb" aria-hidden />
+          <div>
+            <b>Checking readiness</b>
+            <div className="small" style={{ color: "var(--ink-2)" }}>
+              Making sure the {agent} has what it needs before it starts.
+            </div>
+          </div>
+        </div>
+      );
+    case "running":
+      return (
+        <div className="working" role="status">
+          <span className="orb" aria-hidden />
+          <div className="grow">
+            <b>{agent} is working</b>
+            <div className="small" style={{ color: "var(--ink-2)" }}>
+              {DOING[s.number]} This page updates on its own.
+            </div>
+          </div>
+          <span className="small" style={{ color: "var(--ink-2)" }}>
+            <Elapsed since={s.started_at} />
+          </span>
+        </div>
+      );
+    case "needs_input":
+      return (
+        <div className="notice t-rose">
+          <CircleHelp aria-hidden />
+          <div className="grow">
+            <b>{agent} needs information before it can start.</b> {canChange || open ? "Answer in the box at the bottom, or accept the risk and let it continue." : ""}
+            {open && <span className="muted"> Asked of the {open.role} role.</span>}
+          </div>
+        </div>
+      );
+    case "stale":
+      return (
+        <div className="notice t-honey">
+          <RotateCcw aria-hidden />
+          <div>
+            <b>An earlier stage changed.</b> This stage runs again when the pipeline reaches it.
+          </div>
+        </div>
+      );
+    case "failed":
+      return (
+        <div className="notice t-rose">
+          <TriangleAlert aria-hidden />
+          <div className="grow">
+            <b>The agent failed.</b> {s.error}
+          </div>
+          {canChange && open?.kind === "failed" && (
+            <button className="btn btn-sm btn-primary" type="button" onClick={onRetry} disabled={busy}>
+              <RotateCcw size={14} aria-hidden /> Retry
+            </button>
+          )}
+        </div>
+      );
+    case "skipped":
+      return (
+        <div className="notice t-stone">
+          <Hourglass aria-hidden />
+          <div>Skipped: this run started from a PRD.</div>
+        </div>
+      );
+    default:
+      return null;
+  }
+}
+
+function ReadinessTab({ s, canResolve }: { s: StageDetail; canResolve: boolean }) {
+  const reports = s.readiness;
+  if (!reports.length) return <p className="muted">The readiness check runs before the agent starts. {STAGE_INFO[s.number]}</p>;
+  const [latest, ...older] = reports;
+  return (
+    <div style={{ maxWidth: 820 }}>
+      <div className="row" style={{ marginBottom: 14 }}>
+        <span className="item-icon t-lav">
+          <ShieldCheck aria-hidden />
+        </span>
+        <div className="grow">
+          <div style={{ fontWeight: 600 }}>
+            Before the {agentName(latest.agent)} started, it checked {plural(latest.items.length, "thing")}.
+          </div>
+          <div className="small muted">
+            {ago(latest.created_at)}
+            {latest.cost_usd > 0 ? ` · ${money(latest.cost_usd)}` : ""}
+            {canResolve ? " · answer what's missing in the box at the bottom" : ""}
+          </div>
+        </div>
+        <StatusPill status={latest.ready ? "pass" : "needs_input"} label={latest.ready ? "Ready" : "Blocked"} />
+      </div>
+      <ul className="checklist">
+        {latest.items.map((i) => (
+          <li key={i.id} className={`ck ${i.status}`}>
+            <span className={`ck-icon t-${i.status === "fail" ? "rose" : i.status === "warn" || i.status === "accepted" ? "honey" : "sage"}`}>
+              {i.status === "fail" ? <X aria-hidden /> : i.status === "warn" ? <TriangleAlert aria-hidden /> : <Check aria-hidden />}
+            </span>
+            <div>
+              <div className="ck-title">
+                {i.title}
+                {i.status !== "pass" && <StatusPill status={i.status} />}
+                {!i.blocking && <span className="chip">optional</span>}
+              </div>
+              <div className="tiny muted">
+                {i.kind} · owner: {i.owner_role}
+              </div>
+            </div>
+            {(i.evidence || i.answer || (i.question && i.status === "fail")) && (
+              <div className="ck-body">
+                {i.evidence && <div>{i.evidence}</div>}
+                {i.answer && <div>Answer: {i.answer}</div>}
+                {i.question && i.status === "fail" && (
+                  <div style={{ marginTop: 6, fontWeight: 500, color: "var(--ink)" }}>
+                    <CircleHelp size={13} style={{ verticalAlign: -2 }} aria-hidden /> {i.question}
+                  </div>
+                )}
+              </div>
+            )}
+          </li>
+        ))}
+      </ul>
+      {older.length > 0 && (
+        <details style={{ marginTop: 18 }}>
+          <summary className="small muted" style={{ cursor: "pointer" }}>
+            {plural(older.length, "earlier check")}
+          </summary>
+          <ul className="small" style={{ paddingLeft: 18 }}>
+            {older.map((o) => (
+              <li key={o.id}>
+                {ago(o.created_at)}: {o.ready ? "ready" : `blocked by ${o.items.filter((i) => i.blocking && i.status === "fail").map((i) => i.title).join(", ")}`}
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
+function DiscussionTab({ s, asking, error }: { s: StageDetail; asking: boolean; error: unknown }) {
+  return (
+    <div style={{ maxWidth: 820 }}>
+      {s.events.length === 0 && !asking && <p className="muted">No discussion yet. Use “Ask” in the box at the bottom to ask the agent why it did something; asking never changes the output.</p>}
+      <div className="thread">
+        {s.events.map((e) => {
+          const p = (e.payload ?? {}) as Record<string, unknown>;
+          const answers = Array.isArray(p.answers) ? (p.answers as { question?: string; item_id?: string; answer?: string }[]) : [];
+          return (
+            <div key={e.id}>
+              <div className="msg">
+                <Avatar name={e.actor} />
+                <div>
+                  <div className="msg-head">
+                    <b>{e.actor}</b> {EVENT_TEXT[e.kind] ?? e.kind} · {ago(e.created_at)}
+                  </div>
+                  {(e.text || answers.length > 0) && (
+                    <div className="bubble">
+                      {e.text}
+                      {answers.map((a, i) => (
+                        <div key={i} className="small" style={{ marginTop: e.text || i ? 6 : 0 }}>
+                          <b>{a.question ?? a.item_id}</b> {a.answer}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+              {e.kind === "ask" && typeof p.answer === "string" && (
+                <div className="msg" style={{ marginTop: 10 }}>
+                  <span className="avatar" style={{ background: "var(--grad)" }} aria-hidden>
+                    <Sparkles size={13} />
+                  </span>
+                  <div>
+                    <div className="msg-head">
+                      <b>{agentName(s.agent)}</b> answered
+                    </div>
+                    <div className="bubble agent">{p.answer}</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        })}
+        {asking && (
+          <div className="msg">
+            <span className="avatar" style={{ background: "var(--grad)" }} aria-hidden>
+              <Sparkles size={13} />
+            </span>
+            <div className="bubble agent muted">Thinking…</div>
+          </div>
+        )}
+      </div>
+      {error ? <ErrorBox error={error} /> : null}
+    </div>
+  );
+}
+
+function Elapsed({ since }: { since?: string }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => tick((x) => x + 1), 1000);
+    return () => clearInterval(t);
+  }, []);
+  if (!since) return null;
+  const s = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
+  return <span className="num">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</span>;
+}
+
+
+const EVENT_TEXT: Record<string, string> = {
+  ask: "asked",
+  change: "requested a change",
+  answer: "answered the review",
+  edit: "edited the output",
+  resolve: "gave the agent what it needed",
+  retry: "retried",
+  approve: "approved",
+  reject: "rejected",
+  pause: "paused the run",
+  resume: "resumed the run",
+  mode: "changed how the run proceeds",
+};
+
+function VersionsTab({ runId, s }: { runId: string; s: StageDetail }) {
+  const { api } = useSession();
+  const latest = s.versions.length ? s.versions[s.versions.length - 1].version : 0;
+  const [a, setA] = useState(Math.max(1, latest - 1));
+  const [b, setB] = useState(latest);
+  const va = useQuery({ queryKey: ["version", runId, s.number, s.story_id, a], queryFn: () => api.getVersion(runId, s.number, a, s.story_id), enabled: latest > 1 });
+  const vb = useQuery({ queryKey: ["version", runId, s.number, s.story_id, b], queryFn: () => api.getVersion(runId, s.number, b, s.story_id), enabled: latest > 1 });
+  if (!s.versions.length) return <p className="muted">No versions yet.</p>;
+  return (
+    <div>
+      <ol className="stack" style={{ listStyle: "none", padding: 0, margin: 0, maxWidth: 760 }}>
+        {[...s.versions].reverse().map((v) => (
+          <li key={v.version} className="row" style={{ alignItems: "flex-start", gap: 14 }}>
+            <span className="ring-in" style={{ width: 34, height: 34, flex: "none", ...(v.version === s.approved_version ? { background: "var(--ink)", color: "#fff", borderColor: "var(--ink)" } : {}) }}>
+              v{v.version}
+            </span>
+            <div className="grow">
+              <div className="row" style={{ gap: 8 }}>
+                <b>{v.source === "agent" ? agentName(v.agent) : v.created_by}</b>
+                {v.source === "human" && <span className="chip">edited by hand</span>}
+                {v.version === s.approved_version && <StatusPill status="approved" />}
+                <span className="tiny muted">{ago(v.created_at)}</span>
+              </div>
+              <div className="small" style={{ color: "var(--ink-2)" }}>
+                {v.summary}
+              </div>
+              {v.reason && <div className="small muted">Because: “{v.reason}”</div>}
+            </div>
+            <span className="small muted num">{money(v.cost_usd)}</span>
+          </li>
+        ))}
+      </ol>
+      {latest > 1 && (
+        <>
+          <div className="row" style={{ margin: "26px 0 10px" }}>
+            <GitCompare size={16} aria-hidden />
+            <b>Compare</b>
+            <select className="input" style={{ width: 80 }} aria-label="From version" value={a} onChange={(e) => setA(Number(e.target.value))}>
+              {s.versions.map((v) => (
+                <option key={v.version} value={v.version}>
+                  v{v.version}
+                </option>
+              ))}
+            </select>
+            <span className="muted">with</span>
+            <select className="input" style={{ width: 80 }} aria-label="To version" value={b} onChange={(e) => setB(Number(e.target.value))}>
+              {s.versions.map((v) => (
+                <option key={v.version} value={v.version}>
+                  v{v.version}
+                </option>
+              ))}
+            </select>
+          </div>
+          {va.isError || vb.isError ? (
+            <ErrorBox error={va.error ?? vb.error} />
+          ) : va.data && vb.data ? (
+            <DiffView a={mainText(s.number, va.data.output)} b={mainText(s.number, vb.data.output)} />
+          ) : (
+            <p className="muted">Loading versions…</p>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function DiffView({ a, b }: { a: string; b: string }) {
+  const [all, setAll] = useState(false);
+  const lines = lineDiff(a, b);
+  const added = lines.filter((l) => l.kind === "add").length;
+  const removed = lines.filter((l) => l.kind === "del").length;
+  const chunks = all ? lines : foldDiff(lines);
+  return (
+    <>
+      <div className="row small" style={{ marginBottom: 8 }}>
+        <span style={{ color: "#1f5a34" }}>+{added}</span>
+        <span style={{ color: "#8f2232" }}>−{removed}</span>
+        <span className="muted grow">{added || removed ? "lines changed" : "No differences"}</span>
+        <button className="btn btn-sm btn-ghost" type="button" onClick={() => setAll(!all)}>
+          {all ? "Show changes only" : "Show whole document"}
+        </button>
+      </div>
+      <div className="diff" aria-label="Differences" role="region">
+        {chunks.map((l, i) =>
+          l.kind === "gap" ? (
+            <button key={i} type="button" className="dl-gap" onClick={() => setAll(true)}>
+              ⋯ {plural(l.count, "unchanged line")}
+            </button>
+          ) : (
+            <div key={i} className={`dl dl-${l.kind}`}>
+              {l.kind === "add" ? "+ " : l.kind === "del" ? "− " : "  "}
+              {l.text}
+            </div>
+          ),
+        )}
+      </div>
+    </>
+  );
+}

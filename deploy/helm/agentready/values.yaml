@@ -17,7 +17,16 @@ platform-api:
     OIDC_ISSUER: http://localhost:8080/auth/realms/agentready
     OIDC_JWKS_URL: http://keycloak.identity.svc:8080/auth/realms/agentready/protocol/openid-connect/certs
     OIDC_CLIENT_ID: agentready-web
-  envFromSecrets: [platform-db]
+  # Map-tile keys (optional) are mounted only here: platform-api fetches tiles for the sandboxed previews.
+  # A key added in the app (the "-app" secret) is listed last, so it wins over the Keychain one.
+  envFromSecrets: [platform-db, map-keys, map-keys-app]
+  # Settings → Connections: platform-api may write keys into the "-app" secrets only (it can't read any secret), read
+  # which keys came from the Keychain (names, no values), and restart the gateway or itself to pick up a key.
+  rbac:
+    rules:
+      - { apiGroups: [""], resources: [secrets], resourceNames: [provider-keys-app, map-keys-app, github-app], verbs: [patch] }
+      - { apiGroups: [""], resources: [configmaps], resourceNames: [key-sources], verbs: [get] }
+      - { apiGroups: [apps], resources: [deployments], resourceNames: [model-gateway, platform-api], verbs: [patch] }
   resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
   ingress: { enabled: true, host: localhost, path: /api, middlewares: platform-strip-api@kubernetescrd }
 
@@ -37,6 +46,7 @@ agent-runtime:
   env:
     TEMPORAL_ADDRESS: temporal.temporal.svc:7233
     MODEL_GATEWAY_URL: http://model-gateway:8000
+    WEB_RESEARCH_URL: http://web-research:8010
     MAX_CONCURRENT_AGENTS: "2"
   resources: { requests: { cpu: 20m, memory: 96Mi }, limits: { memory: 256Mi } }
 
@@ -45,5 +55,14 @@ model-gateway:
   image: { repository: ghcr.io/arunks2804/agentready-platform/model-gateway }
   port: 8000
   # Provider keys are mounted only into the gateway.
-  envFromSecrets: [registry-db, provider-keys]
+  envFromSecrets: [registry-db, provider-keys, provider-keys-app]
   resources: { requests: { cpu: 50m, memory: 192Mi }, limits: { memory: 512Mi } }
+
+web-research:
+  nameOverride: web-research
+  image: { repository: ghcr.io/arunks2804/agentready-platform/web-research }
+  port: 8010
+  env:
+    # A cache only: losing it on restart is fine. Set SEARXNG_URL to use a SearXNG instance first.
+    DATABASE_URL: sqlite:////tmp/web_research.db
+  resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 192Mi } }

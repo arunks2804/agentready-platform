@@ -13,27 +13,66 @@ Names and payloads shared between `pipeline-worker` (Go), `agent-runtime` (Pytho
 
 ### `RunWorkflow` (queue `pipeline`, workflow ID `run-<run_id>`)
 
+A generic stage engine. For each stage, in order:
+
+1. **Readiness check** (`preflight`). If a blocking item fails, the stage is `needs_input` and a `needs_input` inbox item goes to the item's owner role. The workflow waits for a `resolve` event, then checks again.
+2. **Agent** (`run_stage`). The result is saved as the stage's next version. If the agent fails after retries, a `failed` inbox item offers retry, change or reject.
+3. **Checkpoint.** Set by the run mode: `review` pauses after every stage, `autopilot` never pauses, and `custom` pauses after the stages in `pause_after`. Autopilot still stops for blocking readiness items.
+
+At any time, a `change`, `answer` or `edit` for an earlier stage rewinds the run to that stage. A stage whose inputs changed since it last ran is marked `stale` and re-runs with an `inputs_changed` request. The workflow continues as new when Temporal suggests it, passing `state`.
+
 Input:
 
 ```json
-{ "run_id": "uuid", "prd": "markdown" }
+{ "run_id": "uuid", "title": "text", "start_from": "idea | prd", "brief": "text", "prd": "markdown",
+  "mode": "review | autopilot | custom", "pause_after": [0, 1, 2], "state": null }
 ```
 
-Phase 0: stage 1 (PRD review) → wait for approval → completed or rejected.
-
-**Signal `approval`**
+**Signal `event`**: everything people do to a run.
 
 ```json
-{ "approval_id": "uuid", "decision": "approve | reject", "reason": "text", "user": "username" }
+{ "type": "approve | reject | change | answer | edit | resolve | retry | pause | resume | mode",
+  "stage": 1, "story_id": "", "approval_id": "uuid", "text": "free text",
+  "answers": [{ "question": "...", "answer": "..." }, { "item_id": "readiness item", "answer": "..." }],
+  "accepted_risks": [{ "item_id": "...", "reason": "..." }],
+  "output": { }, "mode": "autopilot", "pause_after": [1], "user": "username" }
 ```
 
-**Query `state`** returns `{ "stage": 1, "status": "running | waiting | completed | rejected | failed" }`.
+`approve` and `reject` must carry the open approval's `approval_id`; others are ignored. `edit` saves `output` as a human version.
 
-## Activities
+**Query `state`** returns `{ "stage": 1, "status": "...", "mode": "...", "paused": false, "stages": { "1": { "status", "version", "approved", ... } } }`.
 
-| Name | Queue | Input | Output |
-|---|---|---|---|
-| `review_prd` | `agents` | `{ "run_id", "prd" }` | `{ "agent", "output", "model", "version", "provider", "spec_hash", "cost_usd", "latency_ms", "attempts", "call_ids" }` |
-| `StageStarted`, `StageFinished`, `CreateApproval`, `RecordDecision`, `FinishRun` | `pipeline` | Go structs in `services/pipeline-worker/internal/activities` | |
+### `AskWorkflow` (queue `pipeline`, workflow ID `ask-<uuid>`)
 
-Errors from `review_prd` use `ApplicationError` types `InvalidInput`, `SpecError` (not retryable), `GatewayError`, `InvalidAgentOutput` (retryable).
+Answers a question about a stage's output without changing it. Input `{ run_id, story_id, stage, agent, question, output, history }`; result `{ answer, model, cost_usd }`. platform-api waits for it (up to 3 minutes).
+
+### `AgentTaskWorkflow` (queue `pipeline`, workflow ID `task-<uuid>`)
+
+Runs one agent task outside a run and returns its result. Input `{ task, input }`; result `{ output, model, cost_usd }`. platform-api waits for it (up to 12 minutes). Tasks:
+
+| Task | Input | Output |
+|---|---|---|
+| `design_system.propose` | `{ name, description, start: agent \| import, guidelines, preferences, chosen_domains, company, products, catalog, domains, brief? }` | `DesignSystemProposal` |
+| `design_system.ask_component` | `{ design_system, component, settings, question }` | `ComponentEdit` |
+| `design_system.brief` | `{ name, description, answers, choices, chat, company, products, catalog, domains }` | `DesignBrief` |
+| `design_system.component_spec` | `{ design_system, component{name, family, about}, products, catalog }` | `ComponentSpec` |
+| `design_system.gap_check` | `{ design_system, components, products, company, catalog }` | `GapCheck` (unknown catalog ids dropped) |
+
+## Agent activities (queue `agents`, Python)
+
+| Name | Input | Output |
+|---|---|---|
+| `preflight` | `{ run_id, story_id, stage, agent, inputs, resolutions }` | `{ ready, items: [{ id, kind, title, status, blocking, owner_role, evidence, question, resolutions, answer }], summary, owner_role, cost_usd }` |
+| `run_stage` | `{ run_id, story_id, stage, agent, inputs, previous, requests, resolutions }` | `{ agent, output, summary, model, version, provider, spec_hash, cost_usd, latency_ms, attempts }` |
+| `ask_stage` | `{ run_id, story_id, stage, agent, question, output, history }` | `{ answer, model, cost_usd }` |
+| `agent_task` | `{ task, input }` | `{ output, model, cost_usd }` |
+
+`inputs` is `{ title, start_from, brief, prd, product, stages: { "<n>": <approved output of stage n> } }`. `product` is the snapshot taken when the run started (`{ id, name, description, kind, repos, look }`, where `look` is the product's combined design system), without uploaded map files; it's absent for a run with no product. Stage 2 (`ux-designer`) copies `look.brand`, `look.styles` and `look.maps` onto the prototype. `requests` are the change requests and answers since the last version; `resolutions` are the `resolve` events for the current readiness check.
+
+Readiness item status is `pass`, `fail`, `warn` (non-blocking failure), `resolved` (answered) or `accepted` (risk accepted with a reason).
+
+Errors use `ApplicationError` types `InvalidInput`, `SpecError` (not retryable), `GatewayError` (retryable unless the gateway returned a 4xx other than 429), `InvalidAgentOutput` and `WebError` (retryable).
+
+## Go activities (queue `pipeline`)
+
+`SetStageStatus`, `LoadInputs`, `LoadVersion`, `SaveReadiness`, `SaveVersion`, `ApproveVersion`, `CreateApproval`, `CloseApproval`, `SetApprovalVersion`, `SetRunControl`, `FinishRun`. Their structs are in `services/pipeline-worker/internal/activities`. All are idempotent: IDs come from the workflow (`SideEffect`), and inserts ignore duplicates.

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"sort"
 	"testing"
 
 	"github.com/google/uuid"
@@ -14,14 +16,12 @@ import (
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/activities"
 )
 
-// Uses platform-api's migration, which owns the schema. Skipped with -short.
+// Uses platform-api's migrations, which own the schema. Skipped with -short.
 func TestStoreLifecycle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration test")
 	}
 	ctx := context.Background()
-	schema, err := os.ReadFile("../../../platform-api/internal/db/migrations/001_init.sql")
-	require.NoError(t, err)
 	pg, err := postgres.Run(ctx, "postgres:17-alpine", postgres.BasicWaitStrategies())
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = pg.Terminate(context.Background()) })
@@ -29,35 +29,86 @@ func TestStoreLifecycle(t *testing.T) {
 	pool, err := pgxpool.New(ctx, dsn)
 	require.NoError(t, err)
 	t.Cleanup(pool.Close)
-	_, err = pool.Exec(ctx, string(schema))
-	require.NoError(t, err)
+	files, _ := filepath.Glob("../../../platform-api/internal/db/migrations/*.sql")
+	sort.Strings(files)
+	require.NotEmpty(t, files)
+	for _, f := range files {
+		sql, err := os.ReadFile(f)
+		require.NoError(t, err)
+		_, err = pool.Exec(ctx, string(sql))
+		require.NoError(t, err, f)
+	}
 
 	run := uuid.NewString()
-	_, err = pool.Exec(ctx, `INSERT INTO runs (id, title, prd, status, created_by) VALUES ($1,'t','p','running','priya')`, run)
+	_, err = pool.Exec(ctx, `INSERT INTO runs (id, title, prd, status, created_by, start_from, brief) VALUES ($1,'t','# PRD','running','priya','idea','receipts')`, run)
 	require.NoError(t, err)
 	s := &Store{DB: pool}
 
-	require.NoError(t, s.StageStarted(ctx, activities.StageStartedInput{RunID: run, Stage: 1, Name: "PRD review", Agent: "prd-reviewer"}))
-	in := activities.StageFinishedInput{RunID: run, Stage: 1, Status: "waiting", Model: "m", Version: "v", Output: json.RawMessage(`{"a":1}`), CostUSD: 0.5}
-	require.NoError(t, s.StageFinished(ctx, in))
-	require.NoError(t, s.StageFinished(ctx, in), "a retried activity must not double the cost")
+	require.NoError(t, s.SetStageStatus(ctx, activities.SetStageStatusInput{RunID: run, Stage: 0, Name: "MRD", Agent: "research-agent", Status: "running", RunStatus: "running"}))
+	v1 := activities.SaveVersionInput{RunID: run, Stage: 0, Version: 1, Source: "agent", Output: json.RawMessage(`{"mrd":1}`),
+		Summary: "MRD with 5 sources", Agent: "research-agent", Model: "m", CostUSD: 0.5, CreatedBy: "research-agent"}
+	require.NoError(t, s.SaveVersion(ctx, v1))
+	require.NoError(t, s.SaveVersion(ctx, v1), "a retried activity keeps one version")
 	var cost float64
 	require.NoError(t, pool.QueryRow(ctx, `SELECT cost_usd FROM runs WHERE id=$1`, run).Scan(&cost))
 	require.Equal(t, 0.5, cost)
 
 	aid := uuid.NewString()
-	ap := activities.CreateApprovalInput{ApprovalID: aid, RunID: run, Stage: 1, Summary: "s"}
-	require.NoError(t, s.CreateApproval(ctx, ap))
-	require.NoError(t, s.CreateApproval(ctx, ap), "idempotent")
-	var n int
-	var status string
-	require.NoError(t, pool.QueryRow(ctx, `SELECT count(*) FROM approvals WHERE run_id=$1`, run).Scan(&n))
-	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM runs WHERE id=$1`, run).Scan(&status))
-	require.Equal(t, 1, n)
-	require.Equal(t, "waiting", status)
+	ca := activities.CreateApprovalInput{ApprovalID: aid, RunID: run, Stage: 0, Kind: "approval", Role: "pm", Version: 1}
+	require.NoError(t, s.CreateApproval(ctx, ca))
+	require.NoError(t, s.CreateApproval(ctx, ca), "idempotent")
+	var summary, role string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT summary, role FROM approvals WHERE id=$1`, aid).Scan(&summary, &role))
+	require.Equal(t, "MRD with 5 sources", summary, "an approval takes its summary from the version")
+	require.Equal(t, "pm", role)
 
-	require.NoError(t, s.FinishRun(ctx, activities.FinishRunInput{RunID: run, Stage: 1, RunStatus: "completed", StageStatus: "done"}))
-	var stage string
-	require.NoError(t, pool.QueryRow(ctx, `SELECT r.status, s.status FROM runs r JOIN stages s ON s.run_id=r.id WHERE r.id=$1`, run).Scan(&status, &stage))
-	require.Equal(t, []string{"completed", "done"}, []string{status, stage})
+	// Not approved yet: stage 1 sees no MRD.
+	in, err := s.LoadInputs(ctx, activities.LoadInputsInput{RunID: run, Stage: 1, Deps: []int{0}})
+	require.NoError(t, err)
+	require.Equal(t, "receipts", in.Brief)
+	require.Empty(t, in.Stages)
+
+	require.NoError(t, s.ApproveVersion(ctx, activities.ApproveVersionInput{RunID: run, Stage: 0, Version: 1, ApprovalID: aid, User: "priya"}))
+	in, err = s.LoadInputs(ctx, activities.LoadInputsInput{RunID: run, Stage: 1, Deps: []int{0}})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"mrd":1}`, string(in.Stages[0]))
+	var status string
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM approvals WHERE id=$1`, aid).Scan(&status))
+	require.Equal(t, "approved", status)
+
+	out, err := s.LoadVersion(ctx, activities.LoadVersionInput{RunID: run, Stage: 0, Version: 1})
+	require.NoError(t, err)
+	require.JSONEq(t, `{"mrd":1}`, string(out))
+
+	rep := activities.ReadinessReport{ID: uuid.NewString(), RunID: run, Stage: 1, Agent: "prd-reviewer", Ready: false, Items: json.RawMessage(`[{"id":"x"}]`)}
+	require.NoError(t, s.SaveReadiness(ctx, rep))
+	require.NoError(t, s.SaveReadiness(ctx, rep))
+
+	ni := uuid.NewString()
+	require.NoError(t, s.CreateApproval(ctx, activities.CreateApprovalInput{ApprovalID: ni, RunID: run, Stage: 1, Kind: "needs_input", Role: "pm", Summary: "Needs input: goals"}))
+	require.NoError(t, s.CloseApproval(ctx, activities.CloseApprovalInput{ApprovalID: ni, Status: "resolved"}))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM approvals WHERE id=$1`, ni).Scan(&status))
+	require.Equal(t, "resolved", status)
+
+	require.NoError(t, s.SetRunControl(ctx, activities.SetRunControlInput{RunID: run, Mode: "custom", PauseAfter: []int{1, 3}, Paused: true}))
+	var mode string
+	var paused bool
+	require.NoError(t, pool.QueryRow(ctx, `SELECT mode, paused FROM runs WHERE id=$1`, run).Scan(&mode, &paused))
+	require.Equal(t, "custom", mode)
+	require.True(t, paused)
+
+	open := uuid.NewString()
+	require.NoError(t, s.CreateApproval(ctx, activities.CreateApprovalInput{ApprovalID: open, RunID: run, Stage: 1, Kind: "approval", Role: "pm", Summary: "x"}))
+	require.NoError(t, s.FinishRun(ctx, activities.FinishRunInput{RunID: run, RunStatus: "completed"}))
+	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM approvals WHERE id=$1`, open).Scan(&status))
+	require.Equal(t, "superseded", status, "open inbox items close when the run ends")
+}
+
+func TestStripUploadsKeepsTheRest(t *testing.T) {
+	in := []byte(`{"name":"Ops","look":{"maps":[{"id":"site","upload":{"type":"image","data":"data:image/png;base64,AAAA","bounds":[1,2,3,4]}},{"id":"world","kind":"builtin"}]}}`)
+	out := string(StripUploads(in))
+	require.NotContains(t, out, "base64")
+	require.Contains(t, out, `"bounds":[1,2,3,4]`)
+	require.Contains(t, out, `"world"`)
+	require.Nil(t, StripUploads(nil))
 }

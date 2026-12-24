@@ -19,7 +19,10 @@ import (
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
 )
 
-const approvalID = "11111111-1111-4111-8111-111111111111"
+const (
+	approvalID = "11111111-1111-4111-8111-111111111111"
+	runID      = "22222222-2222-4222-8222-222222222222"
+)
 
 type fakeVerifier map[string]auth.User
 
@@ -31,16 +34,21 @@ func (f fakeVerifier) Verify(_ context.Context, raw string) (auth.User, error) {
 }
 
 type fakeStore struct {
-	runs     map[string]db.Run
+	runs     map[string]db.RunDetail
+	created  []db.NewRun
 	approval db.Approval
+	stage    db.StageDetail
+	events   []db.Event
+	deleted  []int64
 	decided  string
 	undone   bool
 	failed   string
 }
 
-func (f *fakeStore) CreateRun(_ context.Context, id, title, _, user string) (db.Run, error) {
-	r := db.Run{ID: id, Title: title, Status: "running", CurrentStage: 1, CreatedBy: user, CreatedAt: time.Now()}
-	f.runs[id] = r
+func (f *fakeStore) CreateRun(_ context.Context, n db.NewRun) (db.Run, error) {
+	f.created = append(f.created, n)
+	r := db.Run{ID: n.ID, Title: n.Title, Status: "running", CreatedBy: n.User, CreatedAt: time.Now(), Mode: n.Mode, StartFrom: n.StartFrom}
+	f.runs[n.ID] = db.RunDetail{Run: r}
 	return r, nil
 }
 func (f *fakeStore) MarkRunFailed(_ context.Context, id, _ string) error { f.failed = id; return nil }
@@ -50,7 +58,30 @@ func (f *fakeStore) GetRun(_ context.Context, id string) (db.RunDetail, error) {
 	if !ok {
 		return db.RunDetail{}, db.ErrNotFound
 	}
-	return db.RunDetail{Run: r}, nil
+	return r, nil
+}
+func (f *fakeStore) GetStage(_ context.Context, runID, _ string, n int) (db.StageDetail, error) {
+	if _, ok := f.runs[runID]; !ok {
+		return db.StageDetail{}, db.ErrNotFound
+	}
+	d := f.stage
+	d.Number = n
+	return d, nil
+}
+func (f *fakeStore) GetVersion(_ context.Context, _, _ string, _, v int) (db.Version, error) {
+	if v != 1 {
+		return db.Version{}, db.ErrNotFound
+	}
+	return db.Version{VersionMeta: db.VersionMeta{Version: 1}, Output: json.RawMessage(`{"a":1}`)}, nil
+}
+func (f *fakeStore) AddEvent(_ context.Context, _, _ string, stage int, kind, text string, payload json.RawMessage, actor string) (db.Event, error) {
+	e := db.Event{ID: int64(len(f.events) + 1), Kind: kind, Text: &text, Payload: payload, Actor: actor}
+	f.events = append(f.events, e)
+	return e, nil
+}
+func (f *fakeStore) DeleteEvent(_ context.Context, id int64) error {
+	f.deleted = append(f.deleted, id)
+	return nil
 }
 func (f *fakeStore) Inbox(context.Context) ([]db.Approval, error) {
 	return []db.Approval{f.approval}, nil
@@ -61,7 +92,7 @@ func (f *fakeStore) GetApproval(_ context.Context, id string) (db.Approval, erro
 	}
 	return f.approval, nil
 }
-func (f *fakeStore) Decide(_ context.Context, id, status, user, _ string) (db.Approval, error) {
+func (f *fakeStore) Decide(_ context.Context, _, status, user, _ string) (db.Approval, error) {
 	if f.decided != "" {
 		return db.Approval{}, db.ErrConflict
 	}
@@ -78,29 +109,49 @@ func (f *fakeStore) Undecide(context.Context, string) error {
 
 type fakeOrch struct {
 	started  []orchestrator.RunInput
-	signals  []orchestrator.ApprovalSignal
+	signals  []orchestrator.Event
+	asked    []orchestrator.AskInput
 	startErr error
 	sigErr   error
+	askErr   error
+	tasks    []orchestrator.TaskInput
+	taskOut  json.RawMessage
+	taskErr  error
+}
+
+func (f *fakeOrch) Task(_ context.Context, in orchestrator.TaskInput) (orchestrator.TaskResult, error) {
+	f.tasks = append(f.tasks, in)
+	return orchestrator.TaskResult{Output: f.taskOut, Model: "gpt-oss-120b"}, f.taskErr
 }
 
 func (f *fakeOrch) StartRun(_ context.Context, in orchestrator.RunInput) error {
 	f.started = append(f.started, in)
 	return f.startErr
 }
-func (f *fakeOrch) SignalApproval(_ context.Context, _ string, s orchestrator.ApprovalSignal) error {
-	f.signals = append(f.signals, s)
+func (f *fakeOrch) Signal(_ context.Context, _ string, ev orchestrator.Event) error {
+	f.signals = append(f.signals, ev)
 	return f.sigErr
+}
+func (f *fakeOrch) Ask(_ context.Context, in orchestrator.AskInput) (orchestrator.AskResult, error) {
+	f.asked = append(f.asked, in)
+	return orchestrator.AskResult{Answer: "Because the PRD names three currencies.", Model: "m"}, f.askErr
 }
 
 func setup() (*fakeStore, *fakeOrch, http.Handler) {
-	st := &fakeStore{runs: map[string]db.Run{}, approval: db.Approval{ID: approvalID, RunID: "r1", Stage: 1, Status: "waiting"}}
+	st := &fakeStore{
+		runs:     map[string]db.RunDetail{runID: {Run: db.Run{ID: runID, Status: "waiting", CurrentStage: 1}}},
+		approval: db.Approval{ID: approvalID, RunID: runID, Stage: 1, Kind: "approval", Role: "pm", Status: "waiting", Version: 2},
+		stage:    db.StageDetail{Stage: db.Stage{Output: json.RawMessage(`{"prd":"x"}`)}},
+	}
 	or := &fakeOrch{}
 	v := fakeVerifier{
 		"pm":     {Name: "priya", Roles: []string{"pm"}},
+		"tl":     {Name: "tom", Roles: []string{"tech-lead"}},
 		"viewer": {Name: "val", Roles: []string{"viewer"}},
 		"admin":  {Name: "ada", Roles: []string{"platform-admin"}},
+		"dl":     {Name: "dana", Roles: []string{"design-lead"}},
 	}
-	s := &Server{Store: st, Orchestrator: or, Verifier: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	s := &Server{Store: st, Orchestrator: or, Docs: seededDocs(), Verifier: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	return st, or, s.Routes()
 }
 
@@ -121,94 +172,207 @@ func do(h http.Handler, method, path, token string, body any) *httptest.Response
 
 func TestHealthNeedsNoToken(t *testing.T) {
 	_, _, h := setup()
-	require.Equal(t, 200, do(h, "GET", "/healthz", "", nil).Code)
+	require.Equal(t, http.StatusOK, do(h, "GET", "/healthz", "", nil).Code)
 }
 
 func TestV1NeedsValidToken(t *testing.T) {
 	_, _, h := setup()
-	require.Equal(t, 401, do(h, "GET", "/v1/runs", "", nil).Code)
-	rec := do(h, "GET", "/v1/runs", "forged", nil)
-	require.Equal(t, 401, rec.Code)
-	require.Equal(t, "application/problem+json", rec.Header().Get("Content-Type"))
-	require.JSONEq(t, "[]", do(h, "GET", "/v1/runs", "viewer", nil).Body.String())
+	require.Equal(t, http.StatusUnauthorized, do(h, "GET", "/v1/runs", "", nil).Code)
+	require.Equal(t, http.StatusUnauthorized, do(h, "GET", "/v1/runs", "forged", nil).Code)
+	require.Equal(t, http.StatusOK, do(h, "GET", "/v1/runs", "viewer", nil).Code)
 }
 
-func TestCreateRunStartsWorkflow(t *testing.T) {
+func TestCreateRunFromPRD(t *testing.T) {
 	st, or, h := setup()
-	rec := do(h, "POST", "/v1/runs", "pm", map[string]string{"title": "Payouts", "prd": "# PRD"})
-	require.Equal(t, 201, rec.Code, rec.Body.String())
-	var r db.Run
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &r))
-	require.Equal(t, "priya", r.CreatedBy)
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Payouts", "prd": "# PRD", "mode": "custom", "pause_after": []int{1, 2}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
 	require.Len(t, or.started, 1)
-	require.Equal(t, r.ID, or.started[0].RunID)
-	require.Contains(t, st.runs, r.ID)
+	require.Equal(t, "prd", or.started[0].StartFrom)
+	require.Equal(t, []int{1, 2}, or.started[0].PauseAfter)
+	require.Equal(t, "priya", st.created[0].User)
+}
+
+func TestCreateRunFromIdea(t *testing.T) {
+	_, or, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Receipts", "start_from": "idea", "brief": "Merchants want receipts for payments", "mode": "autopilot"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Equal(t, "idea", or.started[0].StartFrom)
+	require.Equal(t, "autopilot", or.started[0].Mode)
 }
 
 func TestCreateRunNeedsPMRole(t *testing.T) {
 	_, or, h := setup()
-	require.Equal(t, 403, do(h, "POST", "/v1/runs", "viewer", map[string]string{"title": "x", "prd": "y"}).Code)
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs", "viewer", map[string]any{"title": "x", "prd": "y"}).Code)
 	require.Empty(t, or.started)
-	require.Equal(t, 201, do(h, "POST", "/v1/runs", "admin", map[string]string{"title": "x", "prd": "y"}).Code)
 }
 
 func TestCreateRunValidation(t *testing.T) {
-	_, _, h := setup()
-	for _, body := range []any{
-		map[string]string{"title": "", "prd": "x"},
-		map[string]string{"title": "x", "prd": "   "},
-		map[string]any{"title": "x", "prd": "y", "extra": 1},
-		"not an object",
+	_, or, h := setup()
+	for name, body := range map[string]any{
+		"no title":        map[string]any{"title": "", "prd": "x"},
+		"no prd":          map[string]any{"title": "t", "prd": "  "},
+		"short brief":     map[string]any{"title": "t", "start_from": "idea", "brief": "short"},
+		"bad start":       map[string]any{"title": "t", "start_from": "dream", "prd": "x"},
+		"bad mode":        map[string]any{"title": "t", "prd": "x", "mode": "yolo"},
+		"bad stage":       map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{99}},
+		"duplicate stage": map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{1, 1}},
+		"unknown field":   map[string]any{"title": "t", "prd": "x", "evil": true},
 	} {
-		require.Equal(t, 400, do(h, "POST", "/v1/runs", "pm", body).Code, body)
+		require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs", "pm", body).Code, name)
 	}
+	require.Empty(t, or.started)
 }
 
 func TestCreateRunWorkflowDownMarksFailed(t *testing.T) {
 	st, or, h := setup()
-	or.startErr = errors.New("temporal down")
-	require.Equal(t, 503, do(h, "POST", "/v1/runs", "pm", map[string]string{"title": "x", "prd": "y"}).Code)
+	or.startErr = errors.New("down")
+	require.Equal(t, http.StatusServiceUnavailable, do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "t", "prd": "x"}).Code)
 	require.NotEmpty(t, st.failed)
 }
 
-func TestGetRun(t *testing.T) {
+func TestGetRunAndStage(t *testing.T) {
 	_, _, h := setup()
-	require.Equal(t, 404, do(h, "GET", "/v1/runs/not-a-uuid", "pm", nil).Code)
-	require.Equal(t, 404, do(h, "GET", "/v1/runs/"+approvalID, "pm", nil).Code)
+	require.Equal(t, http.StatusOK, do(h, "GET", "/v1/runs/"+runID, "viewer", nil).Code)
+	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/not-a-uuid", "viewer", nil).Code)
+	rec := do(h, "GET", "/v1/runs/"+runID+"/stages/1", "viewer", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"versions":[]`)
+	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/14", "viewer", nil).Code)
+	require.Equal(t, http.StatusOK, do(h, "GET", "/v1/runs/"+runID+"/stages/1/versions/1", "viewer", nil).Code)
+	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/1/versions/7", "viewer", nil).Code)
+}
+
+func TestChangeRequestSignalsWorkflow(t *testing.T) {
+	st, or, h := setup()
+	rec := do(h, "POST", "/v1/runs/"+runID+"/stages/1/events", "pm", map[string]any{"kind": "change", "text": "Add a non-goal about refunds"})
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	require.Equal(t, orchestrator.Event{Type: "change", Stage: 1, Text: "Add a non-goal about refunds", User: "priya"}, or.signals[0])
+	require.Equal(t, "change", st.events[0].Kind)
+}
+
+func TestStageEventPermissionsAndValidation(t *testing.T) {
+	st, or, h := setup()
+	path := "/v1/runs/" + runID + "/stages/2/events"
+	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "viewer", map[string]any{"kind": "change", "text": "x"}).Code)
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "tl", map[string]any{"kind": "change", "text": "x"}).Code, "tech lead owns design")
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs/"+runID+"/stages/12/events", "tl", map[string]any{"kind": "change", "text": "x"}).Code, "deploy belongs to sre")
+	for name, body := range map[string]any{
+		"empty change": map[string]any{"kind": "change"},
+		"bad kind":     map[string]any{"kind": "delete", "text": "x"},
+		"bad answers":  map[string]any{"kind": "answer", "answers": "yes"},
+		"edit no obj":  map[string]any{"kind": "edit", "output": []int{1}},
+		"empty fix":    map[string]any{"kind": "resolve"},
+	} {
+		require.Equal(t, http.StatusBadRequest, do(h, "POST", path, "pm", body).Code, name)
+	}
+	st.runs[runID] = db.RunDetail{Run: db.Run{ID: runID, Status: "completed"}}
+	require.Equal(t, http.StatusConflict, do(h, "POST", path, "pm", map[string]any{"kind": "change", "text": "x"}).Code)
+	require.Len(t, or.signals, 1)
+}
+
+func TestEditAndAnswerAndResolve(t *testing.T) {
+	_, or, h := setup()
+	path := "/v1/runs/" + runID + "/stages/1/events"
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "pm", map[string]any{"kind": "edit", "output": map[string]any{"prd": "new"}}).Code)
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "pm", map[string]any{"kind": "answer", "answers": []map[string]string{{"question": "q", "answer": "a"}}}).Code)
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "pm", map[string]any{"kind": "resolve", "accepted_risks": []map[string]string{{"item_id": "x", "reason": "known"}}}).Code)
+	require.JSONEq(t, `{"prd":"new"}`, string(or.signals[0].Output))
+	require.Len(t, or.signals, 3)
+}
+
+func TestSignalFailureRemovesEvent(t *testing.T) {
+	st, or, h := setup()
+	or.sigErr = errors.New("down")
+	require.Equal(t, http.StatusServiceUnavailable, do(h, "POST", "/v1/runs/"+runID+"/stages/1/events", "pm", map[string]any{"kind": "change", "text": "x"}).Code)
+	require.Equal(t, []int64{1}, st.deleted)
+}
+
+func TestAsk(t *testing.T) {
+	st, or, h := setup()
+	rec := do(h, "POST", "/v1/runs/"+runID+"/stages/1/ask", "tl", map[string]any{"question": "Why is currency blocking?"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, "prd-reviewer", or.asked[0].Agent)
+	require.Equal(t, "ask", st.events[0].Kind)
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs/"+runID+"/stages/1/ask", "viewer", map[string]any{"question": "q"}).Code)
+	st.stage.Output = nil
+	require.Equal(t, http.StatusConflict, do(h, "POST", "/v1/runs/"+runID+"/stages/1/ask", "pm", map[string]any{"question": "q"}).Code)
+}
+
+func TestControl(t *testing.T) {
+	_, or, h := setup()
+	path := "/v1/runs/" + runID + "/control"
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "pm", map[string]any{"action": "pause"}).Code)
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "pm", map[string]any{"action": "mode", "mode": "autopilot"}).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", path, "pm", map[string]any{"action": "mode", "mode": "fast"}).Code)
+	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "tl", map[string]any{"action": "pause"}).Code)
+	require.Equal(t, "pause", or.signals[0].Type)
+	require.Equal(t, "autopilot", or.signals[1].Mode)
 }
 
 func TestApproveSignalsWorkflow(t *testing.T) {
 	st, or, h := setup()
-	rec := do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]string{"decision": "approve"})
-	require.Equal(t, 200, rec.Code, rec.Body.String())
+	rec := do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Equal(t, "approved", st.decided)
-	require.Equal(t, []orchestrator.ApprovalSignal{{ApprovalID: approvalID, Decision: "approve", User: "priya"}}, or.signals)
-	require.Equal(t, 409, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]string{"decision": "approve"}).Code)
+	require.Equal(t, orchestrator.Event{Type: "approve", Stage: 1, ApprovalID: approvalID, User: "priya"}, or.signals[0])
+	require.Equal(t, "approve", st.events[0].Kind)
+	require.Equal(t, http.StatusConflict, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"}).Code)
 }
 
 func TestRejectNeedsReason(t *testing.T) {
 	_, or, h := setup()
-	require.Equal(t, 400, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]string{"decision": "reject"}).Code)
-	require.Equal(t, 400, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]string{"decision": "maybe"}).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "reject"}).Code)
 	require.Empty(t, or.signals)
-	require.Equal(t, 200, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]string{"decision": "reject", "reason": "unclear"}).Code)
 }
 
-func TestDecisionNeedsStageRole(t *testing.T) {
+func TestDecisionNeedsApprovalRole(t *testing.T) {
+	_, or, h := setup()
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/approvals/"+approvalID, "tl", map[string]any{"decision": "approve"}).Code)
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/approvals/"+approvalID, "admin", map[string]any{"decision": "approve"}).Code, "platform-admin has every role")
+	require.Len(t, or.signals, 1)
+}
+
+func TestNeedsInputCannotBeApproved(t *testing.T) {
 	st, _, h := setup()
-	require.Equal(t, 403, do(h, "POST", "/v1/approvals/"+approvalID, "viewer", map[string]string{"decision": "approve"}).Code)
-	require.Empty(t, st.decided)
+	st.approval.Kind = "needs_input"
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"}).Code)
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "reject", "reason": "drop it"}).Code)
 }
 
 func TestSignalFailureRevertsDecision(t *testing.T) {
 	st, or, h := setup()
 	or.sigErr = errors.New("down")
-	require.Equal(t, 503, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]string{"decision": "approve"}).Code)
+	require.Equal(t, http.StatusServiceUnavailable, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"}).Code)
 	require.True(t, st.undone)
-	require.Empty(t, st.decided)
 }
 
 func TestUnknownApproval(t *testing.T) {
 	_, _, h := setup()
-	require.Equal(t, 404, do(h, "POST", "/v1/approvals/22222222-2222-4222-8222-222222222222", "pm", map[string]string{"decision": "approve"}).Code)
+	require.Equal(t, http.StatusNotFound, do(h, "POST", "/v1/approvals/33333333-3333-4333-8333-333333333333", "pm", map[string]any{"decision": "approve"}).Code)
+}
+
+func TestCreateRunKeepsAProductSnapshot(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Depot heatmap", "start_from": "idea", "brief": "Show where vehicles wait at the depot", "product_id": "ops-console"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	n := st.created[len(st.created)-1]
+	require.Equal(t, "ops-console", n.ProductID)
+	var snap struct {
+		Name string `json:"name"`
+		Look struct {
+			DesignSystem struct {
+				DesignSystem string `json:"design_system"`
+				Version      int    `json:"version"`
+			} `json:"design_system"`
+		} `json:"look"`
+	}
+	require.NoError(t, json.Unmarshal(n.Product, &snap))
+	require.Equal(t, "Ops Console", snap.Name)
+	require.Equal(t, "nova-internal", snap.Look.DesignSystem.DesignSystem)
+
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "x", "prd": "# PRD", "product_id": "nope"})
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "No product", "prd": "# PRD"})
+	require.Equal(t, http.StatusCreated, rec.Code, "a run without a product still works")
+	require.Nil(t, st.created[len(st.created)-1].Product)
 }

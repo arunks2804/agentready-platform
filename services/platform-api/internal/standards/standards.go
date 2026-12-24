@@ -1,0 +1,464 @@
+// Package standards holds the company-standards documents (design systems, tech profiles, products, the company),
+// the platform's reference data, and the rules for changing them. The files in data/ are generated from the web app
+// (apps/web/src/test/catalogSync.test.ts), so the editor, the server and the agents share one catalog.
+package standards
+
+import (
+	"embed"
+	"encoding/json"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+)
+
+//go:embed data/*.json
+var data embed.FS
+
+// Doc kinds, as stored.
+const (
+	KindCompany      = "company"
+	KindDesignSystem = "design_system"
+	KindTechProfile  = "tech_profile"
+	KindProduct      = "product"
+)
+
+// DomainAreas are the component groups a domain pack can add to.
+var DomainAreas = []string{"tables", "forms", "statuses", "charts", "components", "rules"}
+
+var hex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func mustRead(name string) []byte {
+	b, err := data.ReadFile("data/" + name)
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// Raw reference data, served as is.
+var (
+	LibrariesJSON = json.RawMessage(mustRead("libraries.json"))
+	DomainsJSON   = json.RawMessage(mustRead("domains.json"))
+	OptionsJSON   = json.RawMessage(mustRead("component-options.json"))
+)
+
+// Library is the part of a catalog entry the server needs.
+type Library struct {
+	ID   string `json:"id"`
+	Kind string `json:"kind"`
+	Name string `json:"name"`
+}
+
+type componentOptions struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Family  string `json:"family"`
+	Options map[string]struct {
+		Values  []string `json:"values"`
+		Default string   `json:"default"`
+	} `json:"options"`
+}
+
+var (
+	Libraries  []Library
+	packIDs    []string
+	components = map[string]componentOptions{}
+	defaults   DSVersion
+)
+
+func init() {
+	must(json.Unmarshal(LibrariesJSON, &Libraries))
+	var packs []struct {
+		ID string `json:"id"`
+	}
+	must(json.Unmarshal(DomainsJSON, &packs))
+	for _, p := range packs {
+		packIDs = append(packIDs, p.ID)
+	}
+	var opts []componentOptions
+	must(json.Unmarshal(OptionsJSON, &opts))
+	for _, c := range opts {
+		components[c.ID] = c
+	}
+	must(json.Unmarshal(mustRead("defaults.json"), &defaults))
+}
+
+func must(err error) {
+	if err != nil {
+		panic(err)
+	}
+}
+
+// IsPack reports whether id is a domain pack the platform offers.
+func IsPack(id string) bool { return slices.Contains(packIDs, id) }
+
+// LibraryByID finds a catalog entry.
+func LibraryByID(id string) (Library, bool) {
+	i := slices.IndexFunc(Libraries, func(l Library) bool { return l.ID == id })
+	if i < 0 {
+		return Library{}, false
+	}
+	return Libraries[i], true
+}
+
+// HasComponent reports whether the component catalog has id.
+func HasComponent(id string) bool { _, ok := components[id]; return ok }
+
+// CheckStyles rejects components, options or values the preview can't draw.
+func CheckStyles(styles map[string]map[string]string) error {
+	for comp, opts := range styles {
+		c, ok := components[comp]
+		if !ok {
+			return fmt.Errorf("unknown component %q", comp)
+		}
+		for k, v := range opts {
+			o, ok := c.Options[k]
+			if !ok {
+				return fmt.Errorf("%s has no option %q", comp, k)
+			}
+			if !slices.Contains(o.Values, v) {
+				return fmt.Errorf("%s %s can't be %q; use one of %s", comp, k, v, strings.Join(o.Values, ", "))
+			}
+		}
+	}
+	return nil
+}
+
+// CleanSettings keeps only one component's valid options, for agent output.
+func CleanSettings(comp string, in map[string]string) map[string]string {
+	out := map[string]string{}
+	c, ok := components[comp]
+	if !ok {
+		return out
+	}
+	for k, v := range in {
+		if o, ok := c.Options[k]; ok && slices.Contains(o.Values, v) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// ---------- Documents ----------
+
+type Pin struct {
+	ID      string `json:"id"`
+	Version int    `json:"version"`
+}
+
+type UsedBy struct {
+	Product string `json:"product"`
+	Name    string `json:"name"`
+	Version int    `json:"version"`
+}
+
+type LibraryChoice struct {
+	Kind    string `json:"kind"`
+	Library string `json:"library"`
+	Status  string `json:"status"`
+	Reason  string `json:"reason"`
+}
+
+// Decision is a decision record. Only the fields the server acts on are typed; the rest pass through.
+type Decision map[string]any
+
+func (d Decision) str(k string) string { s, _ := d[k].(string); return s }
+
+// HasOption reports whether option is one of the decision's shortlisted or other candidates.
+func (d Decision) HasOption(option string) bool {
+	for _, k := range []string{"options", "others"} {
+		list, _ := d[k].([]any)
+		for _, o := range list {
+			if m, ok := o.(map[string]any); ok && m["id"] == option {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+type DSVersion struct {
+	Version     int                          `json:"version"`
+	State       string                       `json:"state"`
+	PublishedAt string                       `json:"published_at,omitempty"`
+	PublishedBy string                       `json:"published_by,omitempty"`
+	Changelog   []string                     `json:"changelog"`
+	Brand       map[string]any               `json:"brand"`
+	Voice       json.RawMessage              `json:"voice"`
+	Libraries   []LibraryChoice              `json:"libraries"`
+	Components  []map[string]any             `json:"components"`
+	Rules       []map[string]any             `json:"rules"`
+	Domains     []json.RawMessage            `json:"domains"`
+	Styles      map[string]map[string]string `json:"styles"`
+	Maps        []map[string]any             `json:"maps,omitempty"`
+}
+
+type DesignSystem struct {
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Owner       string      `json:"owner"`
+	Source      string      `json:"source"`
+	Current     int         `json:"current"`
+	Versions    []DSVersion `json:"versions"`
+	Decisions   []Decision  `json:"decisions"`
+	UsedBy      []UsedBy    `json:"used_by"`
+	// Requests are what products using this design system asked the design team for (filled in when served).
+	Requests []ProductRequest `json:"requests,omitempty"`
+	// Brief is what the design lead agreed with the agent before it was created: its understanding, the answers,
+	// and the choice per area with the agent's reasons. Shown on the design system so people see why.
+	Brief json.RawMessage `json:"brief,omitempty"`
+}
+
+type TPVersion struct {
+	Version     int             `json:"version"`
+	State       string          `json:"state"`
+	PublishedAt string          `json:"published_at,omitempty"`
+	Changelog   []string        `json:"changelog"`
+	Choices     json.RawMessage `json:"choices"`
+}
+
+type TechProfile struct {
+	ID          string      `json:"id"`
+	Name        string      `json:"name"`
+	Description string      `json:"description"`
+	Owner       string      `json:"owner"`
+	Current     int         `json:"current"`
+	Versions    []TPVersion `json:"versions"`
+	Decisions   []Decision  `json:"decisions"`
+	UsedBy      []UsedBy    `json:"used_by"`
+}
+
+type Product struct {
+	ID           string          `json:"id"`
+	Name         string          `json:"name"`
+	Description  string          `json:"description"`
+	Kind         string          `json:"kind"`
+	Repos        []string        `json:"repos"`
+	DesignSystem *Pin            `json:"design_system"`
+	TechProfile  *Pin            `json:"tech_profile"`
+	Stack        json.RawMessage `json:"stack"`
+	Decisions    []Decision      `json:"decisions"`
+	Runs         int             `json:"runs"`
+	// Addons bring component families from other design systems; brand, rules and words stay the main one's.
+	Addons []Addon `json:"addons"`
+	// Adjustments are small per-product changes to component options, each with a reason.
+	Adjustments []Adjustment `json:"adjustments"`
+	// Requests are components the product asked the design team for.
+	Requests []Request `json:"requests"`
+}
+
+// Seed is the demo company the server starts with (data/seed.json).
+type Seed struct {
+	Company       json.RawMessage   `json:"company"`
+	DesignSystems []json.RawMessage `json:"design_systems"`
+	TechProfiles  []json.RawMessage `json:"tech_profiles"`
+	Products      []json.RawMessage `json:"products"`
+}
+
+func LoadSeed() (Seed, error) {
+	var s Seed
+	err := json.Unmarshal(mustRead("seed.json"), &s)
+	return s, err
+}
+
+// ---------- Rules ----------
+
+// Decide records a person's choice on a decision.
+func Decide(d Decision, option, user string) error {
+	if !d.HasOption(option) {
+		return ErrBadRequest("pick one of the options")
+	}
+	d["status"], d["chosen"], d["decided_by"] = "decided", option, user
+	return nil
+}
+
+// ErrBadRequest is a message for the person, returned as 400.
+type ErrBadRequest string
+
+func (e ErrBadRequest) Error() string { return string(e) }
+
+// Draft returns the design system's draft, creating it from the current version if there is none.
+func (d *DesignSystem) Draft() *DSVersion {
+	for i := range d.Versions {
+		if d.Versions[i].State == "draft" {
+			return &d.Versions[i]
+		}
+	}
+	var base DSVersion
+	for _, v := range d.Versions {
+		if v.Version == d.Current {
+			base = v
+		}
+	}
+	b, _ := json.Marshal(base)
+	var v DSVersion
+	_ = json.Unmarshal(b, &v)
+	v.Version, v.State, v.PublishedAt, v.PublishedBy, v.Changelog = d.Current+1, "draft", "", "", []string{}
+	d.Versions = append(d.Versions, v)
+	return &d.Versions[len(d.Versions)-1]
+}
+
+// HasPublished reports whether version is a published version.
+func (d *DesignSystem) HasPublished(version int) bool {
+	return slices.ContainsFunc(d.Versions, func(v DSVersion) bool { return v.Version == version && v.State == "published" })
+}
+
+// Publish turns the draft into the current version.
+func (d *DesignSystem) Publish(changelog []string, user, now string) error {
+	i := slices.IndexFunc(d.Versions, func(v DSVersion) bool { return v.State == "draft" })
+	if i < 0 {
+		return ErrBadRequest("there are no unpublished changes")
+	}
+	lines := nonEmpty(changelog)
+	if len(lines) == 0 {
+		return ErrBadRequest("say what changed, so product owners can decide whether to upgrade")
+	}
+	v := &d.Versions[i]
+	v.State, v.PublishedAt, v.PublishedBy, v.Changelog = "published", now, user, lines
+	d.Current = v.Version
+	return nil
+}
+
+// DiscardDraft drops unpublished changes.
+func (d *DesignSystem) DiscardDraft() error {
+	if d.Current == 0 {
+		return ErrBadRequest("this design system has never been published; delete it instead")
+	}
+	d.Versions = slices.DeleteFunc(d.Versions, func(v DSVersion) bool { return v.State == "draft" })
+	return nil
+}
+
+// ChooseLibrary puts a decided library into the draft, replacing the one of its kind.
+func (d *DesignSystem) ChooseLibrary(dec Decision, option, user string) {
+	lib, ok := LibraryByID(option)
+	if !ok {
+		return
+	}
+	reason := "Chosen by " + user + " over the recommendation."
+	if dec.str("recommended") == option {
+		reason = dec.str("why")
+	}
+	dr := d.Draft()
+	dr.Libraries = slices.DeleteFunc(dr.Libraries, func(l LibraryChoice) bool { return l.Kind == lib.Kind })
+	dr.Libraries = append(dr.Libraries, LibraryChoice{Kind: lib.Kind, Library: lib.ID, Status: "guidance", Reason: reason})
+}
+
+// DraftPatch is what a person can change on a design system draft. Nil fields are left as they are.
+type DraftPatch struct {
+	Brand      map[string]any               `json:"brand"`
+	Voice      json.RawMessage              `json:"voice"`
+	Libraries  []LibraryChoice              `json:"libraries"`
+	Rules      []map[string]any             `json:"rules"`
+	Components []map[string]any             `json:"components"`
+	Domains    []json.RawMessage            `json:"domains"`
+	Styles     map[string]map[string]string `json:"styles"`
+	Maps       []map[string]any             `json:"maps"`
+}
+
+func (p DraftPatch) Check() error {
+	if err := CheckComponents(p.Components); err != nil {
+		return ErrBadRequest(err.Error())
+	}
+	if err := CheckMaps(p.Maps); err != nil {
+		return ErrBadRequest(err.Error())
+	}
+	if p.Brand != nil {
+		if s, _ := p.Brand["primary"].(string); !hex.MatchString(s) {
+			return ErrBadRequest("the brand's main colour must be a hex colour like #2563eb")
+		}
+	}
+	if p.Styles != nil {
+		if err := CheckStyles(p.Styles); err != nil {
+			return ErrBadRequest(err.Error())
+		}
+	}
+	for _, raw := range p.Domains {
+		var d struct {
+			Pack string `json:"pack"`
+		}
+		if json.Unmarshal(raw, &d) != nil || !IsPack(d.Pack) {
+			return ErrBadRequest("unknown domain pack")
+		}
+	}
+	return nil
+}
+
+// Apply copies the set fields into the draft.
+func (p DraftPatch) Apply(v *DSVersion) {
+	if p.Brand != nil {
+		v.Brand = p.Brand
+	}
+	if p.Voice != nil {
+		v.Voice = p.Voice
+	}
+	if p.Libraries != nil {
+		v.Libraries = p.Libraries
+	}
+	if p.Rules != nil {
+		v.Rules = p.Rules
+	}
+	if p.Components != nil {
+		v.Components = p.Components
+	}
+	if p.Domains != nil {
+		v.Domains = p.Domains
+	}
+	if p.Styles != nil {
+		v.Styles = p.Styles
+	}
+	if p.Maps != nil {
+		v.Maps = p.Maps
+	}
+}
+
+// Slug turns a name into an id.
+func Slug(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	s := strings.TrimSuffix(b.String(), "-")
+	if s == "" {
+		return "design-system"
+	}
+	return s
+}
+
+func nonEmpty(in []string) []string {
+	var out []string
+	for _, s := range in {
+		if s = strings.TrimSpace(s); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// Defaults returns a fresh copy of the platform's first draft for a new design system.
+func Defaults() DSVersion {
+	b, _ := json.Marshal(defaults)
+	var v DSVersion
+	_ = json.Unmarshal(b, &v)
+	if v.Styles == nil {
+		v.Styles = map[string]map[string]string{}
+	}
+	return v
+}
+
+// AllAreas switches every component group of a domain pack on or off.
+func AllAreas(on bool) map[string]bool {
+	m := map[string]bool{}
+	for _, a := range DomainAreas {
+		m[a] = on
+	}
+	return m
+}

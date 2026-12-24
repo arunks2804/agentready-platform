@@ -1,20 +1,23 @@
 ---
 name: prd-quality
-description: Checklist for judging whether a PRD is ready for design.
+description: Checklist for judging whether a PRD is ready for design, and short enough to work from.
 ---
 
 ## PRD quality checklist
 
 **Required sections** (report any that are missing or empty in `missing_sections`):
-Problem, Users, Goals, Non-goals, Requirements, Success metrics.
+Problem, Users, Goals, Non-goals, Requirements.
 
-**Recommended** (ask about them only if their absence affects design): Constraints (security, compliance, performance), Dependencies, Rollout, Open questions.
+**Optional sections** (ask about them only if their absence affects design): Services touched, Constraints, Open questions.
 
 For each requirement, check:
-1. **Clear** — one reading only; no "fast", "easy", "user-friendly", "etc." without a definition.
-2. **Testable** — someone could write an acceptance test for it.
-3. **Scoped** — it says who, what and when; edge cases (errors, limits, empty states) are covered or explicitly out of scope.
-4. **Consistent** — it doesn't contradict another requirement, a non-goal or a metric.
-5. **Measurable success** — every goal maps to at least one metric with a baseline, target and time frame.
+1. **Clear**: one reading only; no "fast", "easy", "user-friendly", "etc." without a definition.
+2. **Testable**: it has an acceptance criterion a test could check.
+3. **Scoped**: errors, limits and empty states are covered or explicitly out of scope.
+4. **Consistent**: it doesn't contradict another requirement, a non-goal or a goal.
 
-Also check: data and privacy (personal or payment data named and protected), failure behaviour (what happens when a dependency is down), and who approves the release.
+For goals: each has a metric with a baseline, a target and a time frame.
+
+Also check: personal or payment data is named and protected; failure behaviour when a dependency is down is stated.
+
+**Length**: the PRD should fit on about one page. Suggest cutting background, repetition and anything an agent can't act on.

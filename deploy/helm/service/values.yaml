@@ -17,3 +17,7 @@ ingress:
   host: localhost
   path: /
   middlewares: ""
+# Kubernetes API access. Off by default: no service account token is mounted. When rules are set, the service gets its
+# own service account and a Role with exactly these rules (use resourceNames to name each object it may touch).
+rbac:
+  rules: []
