@@ -947,3 +947,11 @@ textarea.north-star-text { resize: vertical; }
 .map-src.on { border-color: #c9bdf2; box-shadow: 0 0 0 3px var(--lav-bg); }
 .map-src-main { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1; padding: 0; border: 0; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 .map-src-main b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Settings → Connections */
+.conn-row { border-bottom: 1px solid var(--line); }
+.conn-row:last-child { border-bottom: none; }
+.conn-main { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 12px; padding: 12px 14px; }
+.conn-form { display: grid; gap: 6px; padding: 0 14px 12px; }
+.conn-form .input { max-width: 420px; }
+@media (max-width: 760px) { .conn-main { grid-template-columns: 1fr; } }

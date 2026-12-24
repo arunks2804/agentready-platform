@@ -16,6 +16,7 @@ tags:
   - { name: stages, description: "Stage outputs, versions, readiness and discussion" }
   - { name: inbox, description: Human checkpoints }
   - { name: standards, description: "Company goals, design systems, tech profiles and products (shapes in apps/web/src/api/standards.ts)" }
+  - { name: settings, description: "Connections: keys the platform uses, write-only" }
 paths:
   /healthz:
     get:
@@ -200,13 +201,47 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/MapProvider" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
+  /v1/connections:
+    get:
+      tags: [settings]
+      operationId: listConnections
+      summary: "Keys the platform uses and where each comes from (added in the app, the Keychain, or none). Keys are never returned; the change log is for platform admins only"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Connections" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+  /v1/connections/{id}:
+    parameters: [ { name: id, in: path, required: true, schema: { type: string, enum: [nvidia, groq, anthropic, openai, maptiler, stadia, mapbox, esri, thunderforest, github] } } ]
+    put:
+      tags: [settings]
+      operationId: setConnection
+      summary: "Add or replace a key (platform-admin). It's checked with one call to the provider, written to a cluster secret only the service using it mounts, and never returned"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [key], properties: { key: { type: string, minLength: 8, maxLength: 512, writeOnly: true } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Connections" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [settings]
+      operationId: removeConnection
+      summary: "Remove a key added in the app (platform-admin); a Keychain key, if any, is used again"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Connections" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/map-tiles/{provider}/{z}/{x}/{y}:
     get:
       tags: [standards]
       operationId: getMapTile
       summary: "One map tile from a provider, for the sandboxed previews (which have no network); cached"
       parameters:
-        - { name: provider, in: path, required: true, schema: { type: string, enum: [osm, maptiler-streets, maptiler-satellite, stadia-light, mapbox-streets] } }
+        - { name: provider, in: path, required: true, schema: { type: string, enum: [osm, maptiler-streets, maptiler-satellite, stadia-light, esri-imagery, thunderforest-atlas, mapbox-streets] } }
         - { name: z, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 20 } }
         - { name: x, in: path, required: true, schema: { type: integer, minimum: 0 } }
         - { name: y, in: path, required: true, schema: { type: integer, minimum: 0 } }
@@ -480,6 +515,32 @@ components:
       description: Error
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    Connections:
+      type: object
+      required: [connections, log, can_change, managed]
+      properties:
+        connections:
+          type: array
+          items:
+            type: object
+            required: [id, name, group, used_by, keychain, source]
+            properties:
+              id: { type: string }
+              name: { type: string }
+              group: { type: string, enum: [models, maps, code] }
+              used_by: { type: string }
+              keychain: { type: string, description: "The Keychain entry make secrets reads instead" }
+              get_key: { type: string }
+              free: { type: string }
+              source: { type: string, enum: [app, keychain, none] }
+              set_by: { type: string }
+              set_at: { type: string, format: date-time }
+              check: { type: object, properties: { ok: { type: boolean }, checked: { type: boolean }, note: { type: string }, at: { type: string, format: date-time } } }
+        log:
+          type: array
+          items: { type: object, properties: { at: { type: string, format: date-time }, by: { type: string }, action: { type: string, enum: [added, replaced, removed] }, connection: { type: string }, note: { type: string } } }
+        can_change: { type: boolean }
+        managed: { type: boolean, description: "False outside the cluster: keys come only from the Keychain" }
     MapProvider:
       type: object
       required: [id, name, kind, needs_key, ready, attribution]

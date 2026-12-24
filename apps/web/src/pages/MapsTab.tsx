@@ -1,6 +1,7 @@
 // What a design system's maps and floor plans are drawn on: built-in offline maps, the team's own uploads (site maps,
 // floor plans, GeoJSON), and map providers whose tiles the platform fetches. Previews never reach the network:
 // uploads are handed in with the page, and the platform fetches provider tiles and passes them in.
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { CircleAlert, Globe, Image as ImageIcon, KeyRound, Map as MapIcon, Star, Trash2, Upload } from "lucide-react";
 import { lazy, Suspense, useMemo, useRef, useState } from "react";
@@ -111,13 +112,15 @@ function ProviderRow({ p, added, onAdd }: { p: MapProvider; added: boolean; onAd
         {p.ready ? (
           <button type="button" className="btn btn-sm" disabled={added} onClick={onAdd}>{added ? "Added" : "Add"}</button>
         ) : (
-          <button type="button" className="btn btn-sm btn-ghost" aria-expanded={help} onClick={() => setHelp(!help)}><KeyRound size={14} aria-hidden /> How to add the key</button>
+          <button type="button" className="btn btn-sm btn-ghost" aria-expanded={help} onClick={() => setHelp(!help)}><KeyRound size={14} aria-hidden /> Add a key</button>
         )}
       </div>
       {p.note && <span className="tiny muted">{p.note}</span>}
       {help && p.keychain && (
         <div className="notice small" role="note" style={{ display: "grid", gap: 6 }}>
-          <span>Store the key in your Keychain (it asks for it; nothing is shown), then load it into the cluster:</span>
+          <span>
+            A platform admin adds it in <Link to="/settings">Settings → Connections</Link>. It's never shown again. Or, on the machine that runs the platform, use the Keychain:
+          </span>
           <code className="mono tiny">security add-generic-password -s {p.keychain} -a agentready -w</code>
           <code className="mono tiny">make secrets</code>
         </div>

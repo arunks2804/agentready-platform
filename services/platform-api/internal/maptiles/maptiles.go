@@ -39,6 +39,9 @@ func Known() []Provider {
 		{ID: "maptiler-streets", Name: "MapTiler Streets", Kind: "streets", NeedsKey: true, Keychain: "agentready-maptiler", env: "MAPTILER_API_KEY", Attribution: "© MapTiler © OpenStreetMap contributors", url: "https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key={key}", maxZoom: 20},
 		{ID: "maptiler-satellite", Name: "MapTiler Satellite", Kind: "satellite", NeedsKey: true, Keychain: "agentready-maptiler", env: "MAPTILER_API_KEY", Attribution: "© MapTiler © OpenStreetMap contributors", url: "https://api.maptiler.com/maps/satellite/256/{z}/{x}/{y}.jpg?key={key}", maxZoom: 20},
 		{ID: "stadia-light", Name: "Stadia Alidade Smooth", Kind: "light", NeedsKey: true, Keychain: "agentready-stadia", env: "STADIA_API_KEY", Attribution: "© Stadia Maps © OpenMapTiles © OpenStreetMap contributors", url: "https://tiles.stadiamaps.com/tiles/alidade_smooth/{z}/{x}/{y}.png?api_key={key}", maxZoom: 20},
+		{ID: "esri-imagery", Name: "Esri World Imagery", Kind: "satellite", NeedsKey: true, Keychain: "agentready-esri", env: "ESRI_API_KEY", Attribution: "Esri, Maxar, Earthstar Geographics, and the GIS User Community", url: "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}?token={key}", maxZoom: 19,
+			Note: "Sharp satellite imagery: good for industrial sites."},
+		{ID: "thunderforest-atlas", Name: "Thunderforest Atlas", Kind: "streets", NeedsKey: true, Keychain: "agentready-thunderforest", env: "THUNDERFOREST_API_KEY", Attribution: "© Thunderforest © OpenStreetMap contributors", url: "https://tile.thunderforest.com/atlas/{z}/{x}/{y}.png?apikey={key}", maxZoom: 20},
 		{ID: "mapbox-streets", Name: "Mapbox Streets", Kind: "streets", NeedsKey: true, Keychain: "agentready-mapbox", env: "MAPBOX_ACCESS_TOKEN", Attribution: "© Mapbox © OpenStreetMap contributors", url: "https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/256/{z}/{x}/{y}?access_token={key}", maxZoom: 20,
 			Note: "Check Mapbox's terms before using its tiles through the platform."},
 	}
@@ -64,6 +67,8 @@ type Proxy struct {
 	client    *http.Client
 	agent     string
 	slow      chan struct{}
+
+	keyMu sync.RWMutex
 
 	mu    sync.Mutex
 	cache map[string]*list.Element
@@ -95,10 +100,28 @@ func New(getenv func(string) string) *Proxy {
 func (p *Proxy) List() []Provider {
 	out := Known()
 	for i := range out {
+		p.keyMu.RLock()
 		_, has := p.keys[out[i].ID]
+		p.keyMu.RUnlock()
 		out[i].Ready = !out[i].NeedsKey || has
 	}
 	return out
+}
+
+// SetKey changes the key for every provider that reads env, without a restart; "" removes it. Cached tiles stay.
+func (p *Proxy) SetKey(env, value string) {
+	p.keyMu.Lock()
+	defer p.keyMu.Unlock()
+	for _, pr := range Known() {
+		if pr.env != env {
+			continue
+		}
+		if value == "" {
+			delete(p.keys, pr.ID)
+		} else {
+			p.keys[pr.ID] = value
+		}
+	}
 }
 
 // Get returns one tile, from the cache or the provider.
@@ -112,7 +135,10 @@ func (p *Proxy) Get(ctx context.Context, provider string, z, x, y int) (Tile, er
 	}
 	key := ""
 	if pr.NeedsKey {
-		if key = p.keys[provider]; key == "" {
+		p.keyMu.RLock()
+		key = p.keys[provider]
+		p.keyMu.RUnlock()
+		if key == "" {
 			return Tile{}, ErrNoKey
 		}
 	}

@@ -26,6 +26,7 @@ import { ago, money, plural } from "../format";
 import { useSession } from "../session";
 import { stageName, STAGES } from "../stages";
 import { useToast } from "../toast";
+import { ConnectionsSection } from "./ConnectionsSection";
 
 function PageHead({ eyebrow, title, children }: { eyebrow: string; title: string; children?: React.ReactNode }) {
   return (
@@ -474,26 +475,27 @@ export function SettingsPage() {
     },
   });
   const admin = has("platform-admin");
-  if (q.isError) return <ErrorBox error={q.error} />;
   const s = q.data;
   return (
     <div className="page">
-      <PageHead eyebrow="Settings" title="Models, GitHub and defaults">
-        Keys never pass through this page. Each one is read from the macOS Keychain into a Kubernetes secret that only the service that needs it can read.
+      <PageHead eyebrow="Settings" title="Connections, models and defaults">
+        Keys are write-only: add one once and it goes into a cluster secret that only the service using it can read.
       </PageHead>
-      {!s ? (
+      <ConnectionsSection />
+      {q.isError ? (
+        <ErrorBox error={q.error} />
+      ) : !s ? (
         <Loadingish />
       ) : (
         <div className="stack-lg">
           <section>
-            <SecTitle icon={KeyRound}>Model providers</SecTitle>
+            <SecTitle icon={KeyRound}>Models</SecTitle>
             <div className="card" style={{ overflow: "hidden" }}>
               <table className="tbl">
                 <thead>
                   <tr>
                     <th>Provider</th>
                     <th>Models</th>
-                    <th>Keychain secret</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -504,7 +506,6 @@ export function SettingsPage() {
                         <b>{p.name}</b>
                       </td>
                       <td className="small mono">{p.models.join(", ")}</td>
-                      <td className="small mono">{p.secret}</td>
                       <td>
                         <StatusPill status={p.status === "connected" ? "pass" : p.status === "degraded" ? "warn" : "fail"} label={p.status === "connected" ? `Connected${p.latency_ms ? ` · ${p.latency_ms} ms` : ""}` : p.status === "degraded" ? "Slow" : "Not set"} />
                       </td>
@@ -514,7 +515,7 @@ export function SettingsPage() {
               </table>
             </div>
             <p className="tiny muted" style={{ marginTop: 8 }}>
-              To add a key, run <code>security add-generic-password -s &lt;secret&gt; -a agentready -w</code> in a terminal (it prompts, so the key isn't saved in your shell history), then <code>make secrets</code>.
+              Add or replace model keys under Connections above.
             </p>
           </section>
 
@@ -524,7 +525,7 @@ export function SettingsPage() {
               <div className="row">
                 <StatusPill status={s.github.connected ? "pass" : "fail"} label={s.github.connected ? "Connected" : "Not connected"} />
                 <span className="small">
-                  as <b>{s.github.account}</b> · secret <span className="mono">{s.github.secret}</span>, mounted only in git-broker
+                  as <b>{s.github.account}</b> · key under Connections above, used only by git-broker
                 </span>
               </div>
               <div className="row-wrap" style={{ marginTop: 10 }}>

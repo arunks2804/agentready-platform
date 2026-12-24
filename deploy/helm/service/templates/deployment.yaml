@@ -11,7 +11,12 @@ spec:
     metadata:
       labels: {{- include "svc.labels" . | nindent 8 }}
     spec:
+      {{- if .Values.rbac.rules }}
+      serviceAccountName: {{ include "svc.name" . }}
+      automountServiceAccountToken: true
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       securityContext:
         runAsNonRoot: true
         seccompProfile: { type: RuntimeDefault }

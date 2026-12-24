@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/connections"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/maptiles"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
@@ -62,7 +63,9 @@ type Server struct {
 	Verifier     auth.Verifier
 	Log          *slog.Logger
 	Ready        func(context.Context) error
-	Tiles        *maptiles.Proxy // map tiles for previews; nil turns them off
+	Tiles        *maptiles.Proxy     // map tiles for previews; nil turns them off
+	Secrets      connections.Secrets // where keys added in the app go; nil outside the cluster
+	KeyCheck     *http.Client        // checks a key with its provider; nil uses a default client
 }
 
 func (s *Server) Routes() http.Handler {
@@ -91,6 +94,7 @@ func (s *Server) Routes() http.Handler {
 			r.Get("/inbox", s.inbox)
 			r.Post("/approvals/{approvalId}", s.decide)
 			s.standardsRoutes(r)
+			s.connectionRoutes(r)
 		})
 		// Agent tasks wait for a model; see orchestrator.TaskTimeout.
 		r.Group(func(r chi.Router) {

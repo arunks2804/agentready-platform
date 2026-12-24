@@ -7,6 +7,7 @@ import * as S from "./standards";
 import { askComponent as askLocal } from "../pages/componentAsk";
 import { localBrief } from "./brief";
 import { demoProviders, localGaps, localSpec } from "./componentAgent";
+import { createConnections } from "./connections";
 import { BY_ID } from "../prototype/componentCatalog";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -21,6 +22,7 @@ type StandardsApi = Pick<
   | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "designBrief" | "saveDesignSystemDraft"
   | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "askComponent" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
   | "publishTechProfile" | "listProducts" | "getProduct" | "setProductStandards" | "decideProduct" | "mapTile" | "mapProviders" | "componentSpec" | "gapCheck"
+  | "listConnections" | "setConnection" | "removeConnection"
 >;
 
 export function createStandardsApi(roles: () => string[], user: () => string): StandardsApi {
@@ -29,6 +31,7 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
   const systems = S.designSystems();
   const profiles = S.techProfiles();
   const products = S.products();
+  const conns = createConnections(roles, user);
 
   // "agent": the Design System agent picks domains from the company context (Nova is a payments company).
   const pickDomains = (ids: string[] | undefined, start: string): DesignSystemVersion["domains"] => {
@@ -156,7 +159,10 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
     },
     // Demo: matches the words of the options instead of calling the Design System agent.
     mapTile: async () => null, // demo mode: no platform to fetch tiles, so maps use their offline base
-    mapProviders: async () => (await latency(), demoProviders()),
+    mapProviders: async () => (await latency(), demoProviders(conns.mapReady())),
+    listConnections: async () => (await latency(), conns.view()),
+    setConnection: async (id, key) => (await sleep(700), conns.put(id, key)),
+    removeConnection: async (id) => (await latency(), conns.remove(id)),
     componentSpec: async (id, req) => {
       must("editing a design system", "design-lead");
       ds(id);

@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, MapProvider, NewDesignSystem, Pin, Product, SpecRequest, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, Pin, Product, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -112,6 +112,9 @@ export function createApi(getToken: TokenSource, base = "/api") {
     decideDesignSystem: (id: string, decision: string, option: string) =>
       call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/decisions/${encodeURIComponent(decision)}`, { option }),
     mapProviders: () => call<MapProvider[]>("GET", "/v1/map-providers"),
+    listConnections: () => call<Connections>("GET", "/v1/connections"),
+    setConnection: (id: string, key: string) => call<Connections>("PUT", `/v1/connections/${encodeURIComponent(id)}`, { key }),
+    removeConnection: (id: string) => call<Connections>("DELETE", `/v1/connections/${encodeURIComponent(id)}`),
     componentSpec: (id: string, body: SpecRequest) => call<ComponentSpec & { model?: string }>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/spec`, body),
     gapCheck: (id: string, components: DSComponent[]) =>
       call<GapCheck>("POST", `/v1/design-systems/${encodeURIComponent(id)}/gap-check`, {

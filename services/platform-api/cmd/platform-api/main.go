@@ -17,6 +17,7 @@ import (
 
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/api"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/connections"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/maptiles"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
@@ -65,6 +66,9 @@ func run(log *slog.Logger) error {
 		Log:          log,
 		Ready:        func(ctx context.Context) error { return pool.Ping(ctx) },
 		Tiles:        maptiles.New(os.Getenv),
+	}
+	if k := connections.InCluster(); k != nil {
+		s.Secrets = k
 	}
 	srv := &http.Server{Addr: ":" + env("PORT", "8080"), Handler: s.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Creates the cluster's secrets. Never prints a secret value.
 #  - Provider keys: read from the macOS Keychain on every run (agentready-nvidia, agentready-groq, agentready-anthropic, agentready-openai).
-#  - Map-tile keys, optional: agentready-maptiler, agentready-stadia, agentready-mapbox (platform-api only).
+#  - Map-tile keys, optional: agentready-maptiler, agentready-stadia, agentready-mapbox, agentready-esri,
+#    agentready-thunderforest (platform-api only).
+#  - Keys added in the app (Settings → Connections) live in the "-app" secrets; this script creates them empty once
+#    and never touches them again, so it never overwrites a key added in the app.
+#  - key-sources (a config map) lists which keys came from the Keychain: names only, never values.
 #  - Database, Keycloak admin and Grafana passwords: generated once per cluster.
 #  - Test-user login password: generated once and stored in the Keychain as agentready-dev-login.
 set -euo pipefail
@@ -29,18 +33,20 @@ if ! kubectl --context "$CTX" -n data get secret postgres-users >/dev/null 2>&1;
   echo "Generated database, Keycloak and Grafana passwords (stored only in cluster secrets)."
 fi
 
+sources=()
 keys=""
 for pair in "nvidia NVIDIA_NIM_API_KEY" "groq GROQ_API_KEY" "anthropic ANTHROPIC_API_KEY" "openai OPENAI_API_KEY"; do
   set -- $pair
   if v=$(security find-generic-password -s "agentready-$1" -w 2>/dev/null) && [ -n "$v" ]; then
     keys+="$2=$v"$'\n'
+    sources+=("--from-literal=$2=keychain")
     echo "Provider $1: key found in Keychain"
   else
     echo "Provider $1: no key (agentready-$1 not in Keychain)"
   fi
 done
 if [ -z "$keys" ]; then
-  echo "WARNING: no provider keys; agents cannot call models." >&2
+  echo "No provider keys in the Keychain; add them in Settings → Connections, or to the Keychain." >&2
   kubectl --context "$CTX" create secret generic provider-keys -n platform --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
 else
   printf '%s' "$keys" | apply_secret platform provider-keys
@@ -48,10 +54,11 @@ fi
 unset keys v
 # Map-tile keys (optional): only platform-api gets them, to fetch tiles for previews.
 mapkeys=""
-for pair in "maptiler MAPTILER_API_KEY" "stadia STADIA_API_KEY" "mapbox MAPBOX_ACCESS_TOKEN"; do
+for pair in "maptiler MAPTILER_API_KEY" "stadia STADIA_API_KEY" "mapbox MAPBOX_ACCESS_TOKEN" "esri ESRI_API_KEY" "thunderforest THUNDERFOREST_API_KEY"; do
   set -- $pair
   if v=$(security find-generic-password -s "agentready-$1" -w 2>/dev/null) && [ -n "$v" ]; then
     mapkeys+="$2=$v"$'\n'
+    sources+=("--from-literal=$2=keychain")
     echo "Map provider $1: key found in Keychain"
   fi
 done
@@ -60,7 +67,15 @@ if [ -z "$mapkeys" ]; then
 else
   printf '%s' "$mapkeys" | apply_secret platform map-keys
 fi
-unset mapkeys
+unset mapkeys v
+if security find-generic-password -s agentready-github -w >/dev/null 2>&1; then sources+=("--from-literal=GITHUB_TOKEN=keychain"); fi
+
+# Secrets for keys added in the app: created empty once, never overwritten here.
+for s in provider-keys-app map-keys-app github-app; do
+  kubectl --context "$CTX" -n platform get secret "$s" >/dev/null 2>&1 || kubectl --context "$CTX" create secret generic "$s" -n platform >/dev/null
+done
+# Which keys came from the Keychain (names only), for Settings → Connections.
+kubectl --context "$CTX" create configmap key-sources -n platform ${sources[@]+"${sources[@]}"} --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
 kubectl --context "$CTX" -n platform get deploy platform-api >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/platform-api >/dev/null || true
 
 # Pick up changed keys if the gateway is already running.

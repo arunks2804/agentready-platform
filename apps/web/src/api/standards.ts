@@ -201,6 +201,33 @@ export interface MapProvider {
   attribution: string;
   note?: string;
 }
+/** A key the platform uses. Keys are write-only: the API never returns one. */
+export interface Connection {
+  id: string;
+  name: string;
+  group: "models" | "maps" | "code";
+  used_by: string;
+  keychain: string;
+  get_key: string;
+  free: string;
+  source: "app" | "keychain" | "none";
+  set_by?: string;
+  set_at?: string;
+  check?: { ok: boolean; checked: boolean; note: string; at: string };
+}
+export interface ConnectionLog {
+  at: string;
+  by: string;
+  action: "added" | "replaced" | "removed";
+  connection: string;
+  note?: string;
+}
+export interface Connections {
+  connections: Connection[];
+  log: ConnectionLog[];
+  can_change: boolean;
+  managed: boolean; // false outside the cluster: keys come only from the Keychain
+}
 /** The agent's check of a design system against its products: components they need that it doesn't have. */
 export interface ComponentGap {
   component?: string; // a catalog id

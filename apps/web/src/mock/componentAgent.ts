@@ -76,10 +76,16 @@ export function localGaps(list: DSComponent[], products: Product[]): GapCheck {
 }
 
 /** The providers the platform knows, as the demo shows them: none can fetch tiles without the platform. */
-export const demoProviders = (): MapProvider[] => [
-  { id: "osm", name: "OpenStreetMap", kind: "streets", needs_key: false, ready: false, attribution: "© OpenStreetMap contributors", note: "Demo mode: the platform fetches tiles when it runs for real. Light use only, under the OpenStreetMap tile policy." },
-  { id: "maptiler-streets", name: "MapTiler Streets", kind: "streets", needs_key: true, ready: false, keychain: "agentready-maptiler", attribution: "© MapTiler © OpenStreetMap contributors" },
-  { id: "maptiler-satellite", name: "MapTiler Satellite", kind: "satellite", needs_key: true, ready: false, keychain: "agentready-maptiler", attribution: "© MapTiler © OpenStreetMap contributors" },
-  { id: "stadia-light", name: "Stadia Alidade Smooth", kind: "light", needs_key: true, ready: false, keychain: "agentready-stadia", attribution: "© Stadia Maps © OpenMapTiles © OpenStreetMap contributors" },
-  { id: "mapbox-streets", name: "Mapbox Streets", kind: "streets", needs_key: true, ready: false, keychain: "agentready-mapbox", attribution: "© Mapbox © OpenStreetMap contributors", note: "Check Mapbox's terms before using its tiles through the platform." },
-];
+export const demoProviders = (keys: Set<string> = new Set()): MapProvider[] => {
+  const k = (conn: string) => keys.has(conn);
+  const demo = "Demo mode: no real tiles; the platform fetches them when it runs for real.";
+  return [
+    { id: "osm", name: "OpenStreetMap", kind: "streets", needs_key: false, ready: false, attribution: "© OpenStreetMap contributors", note: `${demo} Light use only, under the OpenStreetMap tile policy.` },
+    { id: "maptiler-streets", name: "MapTiler Streets", kind: "streets", needs_key: true, ready: k("maptiler"), keychain: "agentready-maptiler", attribution: "© MapTiler © OpenStreetMap contributors" },
+    { id: "maptiler-satellite", name: "MapTiler Satellite", kind: "satellite", needs_key: true, ready: k("maptiler"), keychain: "agentready-maptiler", attribution: "© MapTiler © OpenStreetMap contributors" },
+    { id: "stadia-light", name: "Stadia Alidade Smooth", kind: "light", needs_key: true, ready: k("stadia"), keychain: "agentready-stadia", attribution: "© Stadia Maps © OpenMapTiles © OpenStreetMap contributors" },
+    { id: "esri-imagery", name: "Esri World Imagery", kind: "satellite", needs_key: true, ready: k("esri"), keychain: "agentready-esri", attribution: "Esri, Maxar, Earthstar Geographics, and the GIS User Community", note: "Sharp satellite imagery: good for industrial sites." },
+    { id: "thunderforest-atlas", name: "Thunderforest Atlas", kind: "streets", needs_key: true, ready: k("thunderforest"), keychain: "agentready-thunderforest", attribution: "© Thunderforest © OpenStreetMap contributors" },
+    { id: "mapbox-streets", name: "Mapbox Streets", kind: "streets", needs_key: true, ready: k("mapbox"), keychain: "agentready-mapbox", attribution: "© Mapbox © OpenStreetMap contributors", note: "Check Mapbox's terms before using its tiles through the platform." },
+  ];
+};

@@ -347,12 +347,33 @@ describe("Platform pages", () => {
     people: [{ name: "ada", email: "ada@nova.test", roles: ["platform-admin"] }],
   };
 
-  it("settings name the Keychain secret and never ask for a key", async () => {
-    renderWith(<SettingsPage />, { api: fakeApi({ getSettings: vi.fn().mockResolvedValue(settings) }), roles: ["pm"] });
-    expect(await screen.findByText("agentready-groq")).toBeInTheDocument();
-    expect(screen.queryByLabelText(/key|token/i)).not.toBeInTheDocument();
+  const conns = (can_change: boolean) => ({
+    connections: [{ id: "groq", name: "Groq", group: "models", used_by: "model-gateway", keychain: "agentready-groq", get_key: "https://console.groq.com/keys", free: "Free plan", source: "keychain" }],
+    log: [],
+    can_change,
+    managed: true,
+  });
+
+  it("settings show where each key comes from, and only admins get a key field", async () => {
+    renderWith(<SettingsPage />, { api: fakeApi({ getSettings: vi.fn().mockResolvedValue(settings), listConnections: vi.fn().mockResolvedValue(conns(false)) }), roles: ["pm"] });
+    expect(await screen.findByText("Key from Keychain")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Add key|Replace/ })).not.toBeInTheDocument();
     expect(document.querySelector('input[type="password"]')).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Use the Keychain" }));
+    expect(screen.getByText(/agentready-groq/)).toBeInTheDocument();
     expect(screen.getByRole("checkbox", { name: /Autopilot promotes/ })).toBeDisabled();
+  });
+
+  it("a platform admin adds a key, and the field is cleared", async () => {
+    const setConnection = vi.fn().mockResolvedValue(conns(true));
+    renderWith(<SettingsPage />, { api: fakeApi({ getSettings: vi.fn().mockResolvedValue(settings), listConnections: vi.fn().mockResolvedValue(conns(true)), setConnection }), roles: ["platform-admin"] });
+    await userEvent.click(await screen.findByRole("button", { name: "Add key" }));
+    const field = screen.getByLabelText("Groq key");
+    expect(field).toHaveAttribute("type", "password");
+    await userEvent.type(field, "gsk-test-0123456789");
+    await userEvent.click(screen.getByRole("button", { name: "Check and save" }));
+    expect(setConnection).toHaveBeenCalledWith("groq", "gsk-test-0123456789");
+    expect(screen.queryByLabelText("Groq key")).not.toBeInTheDocument();
   });
 
   it("a platform admin changes run defaults", async () => {
