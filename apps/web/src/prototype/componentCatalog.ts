@@ -896,6 +896,7 @@ export function catalogForAgents() {
     id: c.id,
     title: c.title,
     group: c.group,
+    family: FAMILIES.find((f) => f.groups.includes(c.group))?.id ?? "core",
     about: c.about,
     ...(c.follows ? { follows: c.follows } : {}),
     options: Object.fromEntries(c.opts.map((o) => [o.key, { label: o.label, values: o.values.map(([v]) => v), default: o.default }])),

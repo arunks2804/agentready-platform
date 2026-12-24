@@ -54,11 +54,13 @@ func (s *Store) SetStageStatus(ctx context.Context, in activities.SetStageStatus
 
 func (s *Store) LoadInputs(ctx context.Context, in activities.LoadInputsInput) (activities.Inputs, error) {
 	out := activities.Inputs{Stages: map[int]json.RawMessage{}}
-	err := s.DB.QueryRow(ctx, `SELECT title, start_from, brief, prd FROM runs WHERE id=$1`, in.RunID).
-		Scan(&out.Title, &out.StartFrom, &out.Brief, &out.PRD)
+	var product []byte
+	err := s.DB.QueryRow(ctx, `SELECT title, start_from, brief, prd, product FROM runs WHERE id=$1`, in.RunID).
+		Scan(&out.Title, &out.StartFrom, &out.Brief, &out.PRD, &product)
 	if err != nil {
 		return out, fmt.Errorf("load run: %w", err)
 	}
+	out.Product = StripUploads(product)
 	if len(in.Deps) == 0 {
 		return out, nil
 	}
@@ -204,4 +206,28 @@ func (s *Store) FinishRun(ctx context.Context, in activities.FinishRunInput) err
 		_, err := tx.Exec(ctx, `UPDATE approvals SET status='superseded', decided_at=now() WHERE run_id=$1 AND status='waiting'`, in.RunID)
 		return err
 	})
+}
+
+// StripUploads drops uploaded map files from a product snapshot, keeping the rest of each map source.
+func StripUploads(product []byte) json.RawMessage {
+	if len(product) == 0 {
+		return nil
+	}
+	var snap map[string]any
+	if json.Unmarshal(product, &snap) != nil {
+		return nil
+	}
+	if look, ok := snap["look"].(map[string]any); ok {
+		if maps, ok := look["maps"].([]any); ok {
+			for _, m := range maps {
+				if mm, ok := m.(map[string]any); ok {
+					if up, ok := mm["upload"].(map[string]any); ok {
+						delete(up, "data")
+					}
+				}
+			}
+		}
+	}
+	b, _ := json.Marshal(snap)
+	return b
 }

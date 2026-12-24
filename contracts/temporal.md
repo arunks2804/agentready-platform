@@ -67,7 +67,7 @@ Runs one agent task outside a run and returns its result. Input `{ task, input }
 | `ask_stage` | `{ run_id, story_id, stage, agent, question, output, history }` | `{ answer, model, cost_usd }` |
 | `agent_task` | `{ task, input }` | `{ output, model, cost_usd }` |
 
-`inputs` is `{ title, start_from, brief, prd, stages: { "<n>": <approved output of stage n> } }`. `requests` are the change requests and answers since the last version; `resolutions` are the `resolve` events for the current readiness check.
+`inputs` is `{ title, start_from, brief, prd, product, stages: { "<n>": <approved output of stage n> } }`. `product` is the snapshot taken when the run started (`{ id, name, description, kind, repos, look }`, where `look` is the product's combined design system), without uploaded map files; it's absent for a run with no product. Stage 2 (`ux-designer`) copies `look.brand`, `look.styles` and `look.maps` onto the prototype. `requests` are the change requests and answers since the last version; `resolutions` are the `resolve` events for the current readiness check.
 
 Readiness item status is `pass`, `fail`, `warn` (non-blocking failure), `resolved` (answered) or `accepted` (risk accepted with a reason).
 

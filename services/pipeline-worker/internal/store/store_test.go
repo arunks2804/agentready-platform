@@ -103,3 +103,12 @@ func TestStoreLifecycle(t *testing.T) {
 	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM approvals WHERE id=$1`, open).Scan(&status))
 	require.Equal(t, "superseded", status, "open inbox items close when the run ends")
 }
+
+func TestStripUploadsKeepsTheRest(t *testing.T) {
+	in := []byte(`{"name":"Ops","look":{"maps":[{"id":"site","upload":{"type":"image","data":"data:image/png;base64,AAAA","bounds":[1,2,3,4]}},{"id":"world","kind":"builtin"}]}}`)
+	out := string(StripUploads(in))
+	require.NotContains(t, out, "base64")
+	require.Contains(t, out, `"bounds":[1,2,3,4]`)
+	require.Contains(t, out, `"world"`)
+	require.Nil(t, StripUploads(nil))
+}

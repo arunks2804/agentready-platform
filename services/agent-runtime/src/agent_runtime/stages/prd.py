@@ -7,7 +7,7 @@ import json
 from ..runner import run_json_agent
 from ..schemas import PRDDraft, PRDReview
 from ..specs import load_spec
-from . import Deps, StageInput, StageResult, data, requests_block
+from . import Deps, StageInput, StageResult, data, product_block, requests_block
 
 MAX_PRD_CHARS = 200_000
 
@@ -53,6 +53,8 @@ async def run_prd(inp: StageInput, deps: Deps) -> StageResult:
                     )
         writer = load_spec("prd-writer")
         body = data("prd", prd)
+        if product := product_block(inp):
+            body += "\n\n" + product
         if prev.get("review"):
             body += "\n\n" + data("previous_review", json.dumps(prev["review"])[:10000])
         mrd = (inp.inputs.get("stages") or {}).get("0")
@@ -65,6 +67,8 @@ async def run_prd(inp: StageInput, deps: Deps) -> StageResult:
 
     reviewer = load_spec("prd-reviewer")
     user = data("prd", prd)
+    if product := product_block(inp):
+        user += "\n\n" + product + "\nCheck the PRD fits this product: its users, and whether it's new or existing."
     if answered:
         user += "\n\n" + data("already_answered", json.dumps(answered)[:6000]) + "\nDon't ask these again."
     review = await run_json_agent(reviewer, PRDReview, user, gateway=deps.gateway, run_id=inp.run_id)

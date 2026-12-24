@@ -350,3 +350,29 @@ func TestUnknownApproval(t *testing.T) {
 	_, _, h := setup()
 	require.Equal(t, http.StatusNotFound, do(h, "POST", "/v1/approvals/33333333-3333-4333-8333-333333333333", "pm", map[string]any{"decision": "approve"}).Code)
 }
+
+func TestCreateRunKeepsAProductSnapshot(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Depot heatmap", "start_from": "idea", "brief": "Show where vehicles wait at the depot", "product_id": "ops-console"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	n := st.created[len(st.created)-1]
+	require.Equal(t, "ops-console", n.ProductID)
+	var snap struct {
+		Name string `json:"name"`
+		Look struct {
+			DesignSystem struct {
+				DesignSystem string `json:"design_system"`
+				Version      int    `json:"version"`
+			} `json:"design_system"`
+		} `json:"look"`
+	}
+	require.NoError(t, json.Unmarshal(n.Product, &snap))
+	require.Equal(t, "Ops Console", snap.Name)
+	require.Equal(t, "nova-internal", snap.Look.DesignSystem.DesignSystem)
+
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "x", "prd": "# PRD", "product_id": "nope"})
+	require.Equal(t, http.StatusNotFound, rec.Code)
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "No product", "prd": "# PRD"})
+	require.Equal(t, http.StatusCreated, rec.Code, "a run without a product still works")
+	require.Nil(t, st.created[len(st.created)-1].Product)
+}

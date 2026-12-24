@@ -85,6 +85,7 @@ type Run struct {
 	CreatedBy    string    `json:"created_by"`
 	CreatedAt    time.Time `json:"created_at"`
 	CostUSD      float64   `json:"cost_usd"`
+	ProductID    string    `json:"product_id"`
 }
 
 type Stage struct {
@@ -110,6 +111,8 @@ type RunDetail struct {
 	PRD    string  `json:"prd"`
 	Brief  string  `json:"brief"`
 	Stages []Stage `json:"stages"`
+	// Product is the snapshot of the product and its combined design system taken when the run started.
+	Product json.RawMessage `json:"product,omitempty"`
 }
 
 type VersionMeta struct {
@@ -177,6 +180,8 @@ type Approval struct {
 type NewRun struct {
 	ID, Title, StartFrom, Brief, PRD, Mode, User string
 	PauseAfter                                   []int
+	ProductID                                    string
+	Product                                      json.RawMessage // snapshot; nil for a run without a product
 }
 
 // StageNames are stage 0 (MRD, optional) and the 13 stages, in order.
@@ -185,11 +190,11 @@ var StageNames = []string{"MRD", "PRD", "Design", "Breakdown", "Service discover
 
 type Store struct{ Pool *pgxpool.Pool }
 
-const runCols = `id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd`
+const runCols = `id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd, product_id`
 
 func scanRun(row pgx.Row, extra ...any) (Run, error) {
 	var r Run
-	dest := append([]any{&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.StartFrom, &r.Mode, &r.PauseAfter, &r.Paused, &r.CreatedBy, &r.CreatedAt, &r.CostUSD}, extra...)
+	dest := append([]any{&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.StartFrom, &r.Mode, &r.PauseAfter, &r.Paused, &r.CreatedBy, &r.CreatedAt, &r.CostUSD, &r.ProductID}, extra...)
 	err := row.Scan(dest...)
 	return r, err
 }
@@ -204,9 +209,17 @@ func (s *Store) CreateRun(ctx context.Context, n NewRun) (Run, error) {
 		first = 0
 	}
 	return scanRun(s.Pool.QueryRow(ctx, `
-		INSERT INTO runs (id, title, prd, brief, start_from, mode, pause_after, status, current_stage, created_by)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9) RETURNING `+runCols,
-		n.ID, n.Title, n.PRD, n.Brief, n.StartFrom, n.Mode, pa, first, n.User))
+		INSERT INTO runs (id, title, prd, brief, start_from, mode, pause_after, status, current_stage, created_by, product_id, product)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10,$11) RETURNING `+runCols,
+		n.ID, n.Title, n.PRD, n.Brief, n.StartFrom, n.Mode, pa, first, n.User, n.ProductID, nullJSON(n.Product)))
+}
+
+// nullJSON stores an empty snapshot as SQL NULL.
+func nullJSON(b json.RawMessage) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return []byte(b)
 }
 
 func (s *Store) MarkRunFailed(ctx context.Context, id, msg string) error {
@@ -242,7 +255,11 @@ func scanStage(row pgx.Row) (Stage, error) {
 
 func (s *Store) GetRun(ctx context.Context, id string) (RunDetail, error) {
 	var d RunDetail
-	r, err := scanRun(s.Pool.QueryRow(ctx, `SELECT `+runCols+`, prd, brief FROM runs WHERE id=$1`, id), &d.PRD, &d.Brief)
+	var product []byte
+	r, err := scanRun(s.Pool.QueryRow(ctx, `SELECT `+runCols+`, prd, brief, product FROM runs WHERE id=$1`, id), &d.PRD, &d.Brief, &product)
+	if len(product) > 0 {
+		d.Product = product
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return d, ErrNotFound
 	}

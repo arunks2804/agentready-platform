@@ -37,7 +37,7 @@ export const STAGES: StageDef[] = [
 export const STAGE_INFO: Record<number, string> = {
   0: "Researches the market on the web and writes a short MRD with sources, then drafts the PRD.",
   1: "Reviews the PRD the way AgentReady reviews a repository, asks what's missing, and revises it from your answers.",
-  2: "Drafts the architecture, the decisions behind it, API changes and the UX flow.",
+  2: "Designs a working prototype from the approved PRD in the product's design system, plus the architecture, decisions and API changes.",
   3: "Breaks the work into stories small enough for one pull request each, with testable acceptance criteria.",
   4: "Maps each story to the services it touches, from their catalog files and API contracts, and opens an issue in each.",
   5: "Checks the story's repository has what coding agents need: tests, docs, an API contract, CI.",

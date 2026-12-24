@@ -1,7 +1,7 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, ListChecks, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Layers, ListChecks, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
@@ -24,7 +24,7 @@ import { useToast } from "../toast";
 
 // The frame pulls in SQLite and the component foundation (~0.6 MB), so it loads only when a preview is shown.
 const LazyFrame = lazy(() => import("../prototype/PrototypeFrame").then((m) => ({ default: m.PrototypeFrame })));
-function PrototypeFrame(props: React.ComponentProps<typeof LazyFrame>) {
+export function PrototypeFrame(props: React.ComponentProps<typeof LazyFrame>) {
   return (
     <Suspense fallback={<Skeleton h={props.height ?? 600} r={14} />}>
       <LazyFrame {...props} />
@@ -189,6 +189,8 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
   const toast = useToast();
   const [f, setF] = useState<NewDesignSystem>({ name: "", description: "", start: "agent", guidelines: "", preferences: { library: "agent", feel: "" }, domains: ["agent"] });
   const packs = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
+  const systems = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
+  const copyable = (systems.data ?? []).filter((d) => d.current > 0);
   const [err, setErr] = useState<string | null>(null);
   const create = useMutation({
     mutationFn: () => api.createDesignSystem(f),
@@ -203,6 +205,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
     { id: "agent", title: "Let an agent propose it", body: "Reads your company goals and products, then proposes branding and libraries with reasons. You review every part.", icon: Sparkles },
     { id: "import", title: "Bring your own guidelines", body: "Paste brand guidelines, colours, fonts or a link. The agent turns them into a draft you check.", icon: BookOpen },
     { id: "manual", title: "Start from the defaults", body: "The platform's accessible defaults, ready to adjust by hand.", icon: Palette },
+    ...(copyable.length ? [{ id: "copy" as const, title: "Start from a copy", body: "Copies another design system's latest version: brand, components, maps and rules. Change what's different, like a darker look for operations.", icon: Copy }] : []),
   ];
   return (
     <div className="drawer-wrap" role="presentation" onClick={onClose} onKeyDown={(e) => e.key === "Escape" && onClose()}>
@@ -215,6 +218,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
         onSubmit={(e) => {
           e.preventDefault();
           if (!f.name.trim()) return setErr("Give the design system a name, like the product family it's for.");
+          if (f.start === "copy" && !f.from) return setErr("Pick the design system to copy.");
           if (f.start === "agent" && !f.description.trim()) return setErr("Tell the agent what it's for, in a sentence. It checks this against your north star.");
           setErr(null);
           // The agent talks it through first: what it understood, its questions, then suggestions per area.
@@ -238,7 +242,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
           <legend className="small" style={{ fontWeight: 500, marginBottom: 6 }}>How to start</legend>
           {starts.map((s) => (
             <label key={s.id} className={`choice-card${f.start === s.id ? " on" : ""}`}>
-              <input type="radio" name="start" value={s.id} checked={f.start === s.id} onChange={() => setF({ ...f, start: s.id })} />
+              <input type="radio" name="start" value={s.id} checked={f.start === s.id} onChange={() => setF({ ...f, start: s.id, from: s.id === "copy" ? (f.from ?? copyable[0]?.id) : undefined })} />
               <s.icon size={18} aria-hidden />
               <span className="stack" style={{ gap: 2 }}>
                 <b>{s.title}{s.id === "agent" && <span className="pill t-grad" style={{ marginLeft: 8 }}>Recommended</span>}</b>
@@ -247,7 +251,16 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
             </label>
           ))}
         </fieldset>
-        {f.start !== "agent" && <DomainPicker packs={packs.data ?? []} value={f.domains ?? []} agent={f.start !== "manual"} onChange={(domains) => setF({ ...f, domains })} />}
+        {f.start === "copy" && (
+          <label className="stack" style={{ gap: 6 }}>
+            <span className="small" style={{ fontWeight: 500 }}>Copy</span>
+            <select className="input" value={f.from ?? ""} onChange={(e) => setF({ ...f, from: e.target.value })}>
+              {copyable.map((d) => <option key={d.id} value={d.id}>{d.name} v{d.current}</option>)}
+            </select>
+            <span className="tiny muted">The copy is a new draft with its own versions. Changes to the original don't reach it.</span>
+          </label>
+        )}
+        {f.start !== "agent" && f.start !== "copy" && <DomainPicker packs={packs.data ?? []} value={f.domains ?? []} agent={f.start !== "manual"} onChange={(domains) => setF({ ...f, domains })} />}
         {f.start === "agent" && (
           <div className="notice" role="note" style={{ margin: 0 }}>
             <MessageCircle size={15} aria-hidden />
@@ -288,6 +301,8 @@ export function DesignSystemPage() {
   const q = useQuery({ queryKey: ["design-system", id], queryFn: () => api.getDesignSystem(id) });
   const cat = useQuery({ queryKey: ["library-catalog"], queryFn: api.libraryCatalog });
   const packsQ = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
+  const allQ = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
+  const systemsName = (sid: string) => allQ.data?.find((x) => x.id === sid)?.name ?? sid;
   const [tabSel, setTab] = useState<Tab | null>(null);
   const [viewing, setViewing] = useState<number | null>(null);
   const [work, setWork] = useState<Work | null>(null);
@@ -345,6 +360,7 @@ export function DesignSystemPage() {
             Design system · owned by {d.owner}
             {d.source === "agent" && <span className="pill t-lav"><Sparkles aria-hidden /> Started by an agent</span>}
             {d.source === "imported" && <span className="pill t-stone"><BookOpen aria-hidden /> Imported</span>}
+            {d.source.startsWith("copy:") && <span className="pill t-stone"><Copy aria-hidden /> Copied from {systemsName(d.source.slice(5))}</span>}
           </span>
         }
         title={d.name}
@@ -395,7 +411,7 @@ export function DesignSystemPage() {
       )}
       {tab === "domain" && <DomainTab packs={packs} value={work.domains} editable={editable} onChange={(next: DSDomain[]) => change({ domains: next })} onPreview={() => setTab("components")} />}
       {tab === "components" && <ComponentsTab dsId={d.id} work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} onOpenBrand={() => setTab("brand")} onOpenList={() => setTab("list")} />}
-      {tab === "list" && <ComponentListTab dsId={d.id} work={work} editable={editable} onChange={change} onOpenComponents={() => setTab("components")} />}
+      {tab === "list" && <ComponentListTab dsId={d.id} work={work} requests={d.requests ?? []} editable={editable} onChange={change} onOpenComponents={() => setTab("components")} />}
       {tab === "maps" && <MapsTab work={work} editable={editable} onChange={change} onPreview={() => setTab("components")} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}

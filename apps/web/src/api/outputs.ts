@@ -58,6 +58,10 @@ export interface Prototype {
 
 export interface DesignOutput {
   prototype?: Prototype;
+  /** The product's design system the prototype was designed with (real runs). */
+  design_system?: { id?: string; design_system?: string; name: string; version: number } | null;
+  /** The automatic design checks (real runs). */
+  lint?: { ok: boolean; passed: string[]; issues: { rule: string; detail: string; severity: "high" | "medium" | "low" }[] };
   doc: string; // Markdown: approach, scope, risks. Edited in the WYSIWYG editor.
   architecture: { nodes: ArchNode[]; edges: { from: string; to: string; label?: string; change?: "new" | "same" }[] };
   decisions: { id: string; title: string; status: "proposed" | "accepted"; context: string; decision: string; consequences: string[] }[];

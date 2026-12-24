@@ -72,7 +72,38 @@ def requests_block(inp: StageInput) -> str:
     return data("requests", "\n".join(parts)) if parts else ""
 
 
+def product_of(inp: StageInput) -> dict:
+    """The run's product snapshot (who it's for and its combined design system), or {} for a run without one."""
+    p = inp.inputs.get("product")
+    if isinstance(p, str):
+        try:
+            p = json.loads(p)
+        except ValueError:
+            return {}
+    return p if isinstance(p, dict) else {}
+
+
+def product_block(inp: StageInput) -> str:
+    """What the product is, as data, so research and the PRD fit it. Empty for a run without a product."""
+    p = product_of(inp)
+    if not p.get("name"):
+        return ""
+    look = p.get("look") or {}
+    lines = [
+        f"name: {p.get('name')}",
+        f"what it is: {p.get('description', '')}",
+        f"kind: {'new, no code yet' if p.get('kind') == 'new' else 'existing'}",
+    ]
+    if p.get("repos"):
+        lines.append("repositories: " + ", ".join(p["repos"][:10]))
+    if look.get("design_system"):
+        ds = look["design_system"]
+        lines.append(f"design system: {ds.get('name')} v{ds.get('version')}")
+    return data("product", "\n".join(lines)[:3000])
+
+
+from .design import run_design  # noqa: E402
 from .mrd import run_mrd  # noqa: E402
 from .prd import run_prd  # noqa: E402
 
-HANDLERS = {"research-agent": run_mrd, "prd-reviewer": run_prd}
+HANDLERS = {"research-agent": run_mrd, "prd-reviewer": run_prd, "ux-designer": run_design}

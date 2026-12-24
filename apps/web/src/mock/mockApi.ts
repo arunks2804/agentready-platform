@@ -17,6 +17,7 @@ import type {
   Version,
 } from "../api/client";
 import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
+import type { Look } from "../api/standards";
 import { STAGES } from "../stages";
 import * as C from "./content";
 import { createStandardsApi } from "./standardsApi";
@@ -164,8 +165,16 @@ export function createMockApi(currentUser: () => string): Api {
         const answered = [...prev.filter((p) => !fresh.some((a) => a.question === p.question)), ...fresh];
         return { output: C.prdOutput(m.run.title, v, answered), summary: v > 1 ? "1 question (0 blocking), 0 suggested edits" : "3 questions (2 blocking), 1 suggested edit" };
       }
-      case 2:
-        return { output: C.designFor(m.run.title, v), summary: "6 parts, 3 decisions, 4 API changes, 3 screens" };
+      case 2: {
+        const out = C.designFor(m.run.title, v);
+        const look = (m.run.product as { look?: Look } | undefined)?.look;
+        if (look && out.prototype) {
+          // As in real runs: the product's combined look goes on the prototype, not the agent's own choices.
+          out.prototype = { ...out.prototype, theme: look.brand, component_styles: look.styles, map_sources: look.maps.length ? look.maps : undefined };
+          out.design_system = { ...look.design_system };
+        }
+        return { output: out, summary: "6 parts, 3 decisions, 4 API changes, 3 screens" + (look ? `, with ${look.design_system.name} v${look.design_system.version}` : "") };
+      }
       case 3: {
         const o = C.breakdownFor(m.run.title);
         return { output: o, summary: `${o.stories.length} stories, each one pull request` };
@@ -389,6 +398,7 @@ export function createMockApi(currentUser: () => string): Api {
   drive(waiting, waitingAt(1), 34);
 
   // ---------- the API ----------
+  const standards = createStandardsApi(() => USER_ROLES[currentUser()] ?? [], currentUser);
   const ok = async <T,>(v: T) => {
     await latency();
     return clone(v);
@@ -417,7 +427,18 @@ export function createMockApi(currentUser: () => string): Api {
     getRun: async (id) => ok(find(id).run),
     createRun: async (body) => {
       if (!body.title?.trim()) throw fail(400, "A title is required.");
+      let product: Record<string, unknown> | undefined;
+      if (body.product_id) {
+        const p = await standards.getProduct(body.product_id).catch(() => null);
+        if (!p) throw fail(404, "Not found: that product doesn't exist.");
+        const look = p.design_system ? await standards.productLook(p.id).catch(() => null) : null;
+        product = { id: p.id, name: p.name, description: p.description, kind: p.kind, repos: p.repos, ...(look ? { look } : {}) };
+      }
       const m = newRun(body);
+      if (product) {
+        m.run.product_id = body.product_id;
+        m.run.product = product;
+      }
       start(m);
       return ok(m.run);
     },
@@ -503,7 +524,7 @@ export function createMockApi(currentUser: () => string): Api {
     listAgents: () => ok(C.agentsInfo()),
     insights: () => ok(C.insights()),
     getSettings: () => ok({ ...C.settings(), defaults }),
-    ...createStandardsApi(() => USER_ROLES[currentUser()] ?? [], currentUser),
+    ...standards,
     updateSettings: async (patch) => {
       if (!USER_ROLES[currentUser()]?.includes("platform-admin")) throw fail(403, "Forbidden: changing settings needs the platform-admin role.");
       Object.assign(defaults, patch);

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, FileText, Lightbulb, Pause, Play, SlidersHorizontal, Zap } from "lucide-react";
+import { Eye, FileText, Lightbulb, Package, Pause, Play, SlidersHorizontal, Zap } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
 import type { Control, Mode, RunDetail } from "../api/client";
 import type { BreakdownOutput, Story } from "../api/outputs";
@@ -86,6 +86,7 @@ export function RunDetailPage() {
             <span>
               {run.start_from === "idea" ? <Lightbulb aria-hidden /> : <FileText aria-hidden />} Started from {run.start_from === "idea" ? "an idea" : "a PRD"} by {run.created_by} · {ago(run.created_at)}
             </span>
+            <RunProduct product={run.product} />
             {hasStories && <span>{plural(stories.length, "story", "stories")}</span>}
             <span className="num">{money(run.cost_usd)} so far</span>
           </div>
@@ -196,5 +197,20 @@ function RunControls({ run }: { run: RunDetail }) {
       </div>
       {m.isError && <ErrorBox error={m.error} />}
     </div>
+  );
+}
+
+type RunProductSnapshot = { id?: string; name?: string; look?: { design_system?: { name?: string; version?: number } } };
+
+/** The product the run is for, and the design system version its look was taken from when it started. */
+function RunProduct({ product }: { product?: Record<string, unknown> }) {
+  const p = product as RunProductSnapshot | undefined;
+  if (!p?.id) return null;
+  const ds = p.look?.design_system;
+  return (
+    <span>
+      <Package aria-hidden /> <Link to={`/products/${encodeURIComponent(p.id)}`}>{p.name ?? p.id}</Link>
+      {ds?.name && <> · {ds.name} v{ds.version}</>}
+    </span>
   );
 }

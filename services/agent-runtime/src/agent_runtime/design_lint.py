@@ -9,6 +9,7 @@ A `high` issue sends the prototype back to the agent with the reasons; the rest 
 
 from __future__ import annotations
 
+import json
 import re
 import sqlite3
 from dataclasses import dataclass, field
@@ -233,3 +234,57 @@ def lint_prototype(p: dict) -> LintResult:
             "low",
         )
     return r
+
+
+# The foundation's spatial, chart, live and media components, by the catalog id a design system lists them under.
+_COMPONENTS: dict[str, str] = {
+    "MapView": "map",
+    "MapMarkers": "marker",
+    "MapRoute": "route",
+    "MapZone": "geofence",
+    "MapHeat": "heatmap",
+    "FloorPlan": "floorplan",
+    "MapPeople": "movement",
+    "MapPath": "pathway",
+    "ReplayTimeline": "replay",
+    "MapLegend": "maplegend",
+    "LineChart": "line_chart",
+    "BarChart": "bar_chart",
+    "Sparkline": "sparkline",
+    "Gauge": "gauge",
+    "LiveStatus": "live_status",
+    "LiveFeed": "live_feed",
+    "DeviceCard": "device_card",
+    "AlertStream": "alert_stream",
+    "CameraTile": "camera",
+    "Snapshots": "snapshots",
+}
+
+
+def lint_against_look(p: dict, look: dict, r: LintResult) -> None:
+    """Checks against the product's design system: only components it has, and its words."""
+    js = _strip_comments(str(p.get("app_js", "")))
+    have = {c.get("id") for c in look.get("components") or []}
+    used = {cid for name, cid in _COMPONENTS.items() if re.search(r"\$\{" + name + r"\b", js)}
+    missing = sorted(used - have)
+    if missing:
+        r.add(
+            "Design system",
+            f"Uses {', '.join(missing)}, which the product's design system doesn't have. Use what it has, "
+            "or the product asks its design team for it.",
+            "high",
+        )
+    else:
+        r.passed.append("Only the design system's components")
+    # What people read: text between tags in html`` templates, quoted strings, and the seed data.
+    shown = re.findall(r">([^<>${}]{2,300})<", js) + re.findall(r"[\"']([^\"'\n]{2,200})[\"']", js)
+    texts = " ".join(shown) + " " + json.dumps(p.get("seed_sql", ""))
+    wrong = []
+    for w in ((look.get("voice") or {}).get("use") or [])[:40]:
+        avoid, say = str(w.get("avoid") or "").strip(), str(w.get("say") or "").strip()
+        if avoid and re.search(r"\b" + re.escape(avoid) + r"\b", texts, re.I):
+            wrong.append(f'"{avoid}" (say "{say}")' if say else f'"{avoid}"')
+    if wrong:
+        r.add("Words", "Uses words the design system avoids: " + ", ".join(wrong[:5]) + ".", "medium")
+    elif (look.get("voice") or {}).get("use"):
+        r.passed.append("The design system's words")

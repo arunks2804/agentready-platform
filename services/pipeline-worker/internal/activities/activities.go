@@ -49,6 +49,9 @@ type Inputs struct {
 	Brief     string                  `json:"brief"`
 	PRD       string                  `json:"prd"`
 	Stages    map[int]json.RawMessage `json:"stages"`
+	// Product is the run's product and its combined design system, as snapshotted when the run started.
+	// Uploaded map images are left out: agents don't need them, and they would make the activity payload large.
+	Product json.RawMessage `json:"product,omitempty"`
 }
 
 type LoadVersionInput struct {

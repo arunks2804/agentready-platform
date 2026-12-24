@@ -36,10 +36,12 @@ type StageDef struct {
 	Deps   []int  `json:"deps"`
 }
 
-// RunStages are the stages that run once per run, in order.
+// RunStages are the stages that run once per run, in order. Stage 2 designs a working prototype from the approved
+// PRD with the product's combined design system; the stages after it aren't connected yet, so a run completes there.
 var RunStages = []StageDef{
 	{Number: 0, Key: "mrd", Name: "MRD", Agent: "research-agent", Role: "pm"},
 	{Number: 1, Key: "prd", Name: "PRD", Agent: "prd-reviewer", Role: "pm", Deps: []int{0}},
+	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "tech-lead", Deps: []int{1}},
 }
 
 // DefaultPauseAfter is what "custom" starts from: the checkpoints the design calls for.

@@ -53,6 +53,7 @@ type Library struct {
 type componentOptions struct {
 	ID      string `json:"id"`
 	Title   string `json:"title"`
+	Family  string `json:"family"`
 	Options map[string]struct {
 		Values  []string `json:"values"`
 		Default string   `json:"default"`
@@ -203,6 +204,8 @@ type DesignSystem struct {
 	Versions    []DSVersion `json:"versions"`
 	Decisions   []Decision  `json:"decisions"`
 	UsedBy      []UsedBy    `json:"used_by"`
+	// Requests are what products using this design system asked the design team for (filled in when served).
+	Requests []ProductRequest `json:"requests,omitempty"`
 	// Brief is what the design lead agreed with the agent before it was created: its understanding, the answers,
 	// and the choice per area with the agent's reasons. Shown on the design system so people see why.
 	Brief json.RawMessage `json:"brief,omitempty"`
@@ -238,6 +241,12 @@ type Product struct {
 	Stack        json.RawMessage `json:"stack"`
 	Decisions    []Decision      `json:"decisions"`
 	Runs         int             `json:"runs"`
+	// Addons bring component families from other design systems; brand, rules and words stay the main one's.
+	Addons []Addon `json:"addons"`
+	// Adjustments are small per-product changes to component options, each with a reason.
+	Adjustments []Adjustment `json:"adjustments"`
+	// Requests are components the product asked the design team for.
+	Requests []Request `json:"requests"`
 }
 
 // Seed is the demo company the server starts with (data/seed.json).

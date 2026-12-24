@@ -10,7 +10,7 @@ from ..runner import run_json_agent
 from ..schemas import MRD, PRDDraft, ResearchPlan
 from ..specs import load_spec
 from ..web import WebError
-from . import Deps, StageInput, StageResult, data, requests_block
+from . import Deps, StageInput, StageResult, data, product_block, requests_block
 
 log = logging.getLogger(__name__)
 
@@ -71,9 +71,11 @@ async def run_mrd(inp: StageInput, deps: Deps) -> StageResult:
     calls = []
     prev = inp.previous or {}
     req = requests_block(inp)
+    product = product_block(inp)
+    about = ("\n\n" + product) if product else ""
 
     planner = load_spec("research-planner")
-    plan_input = data("brief", brief) + ("\n" + req if req else "")
+    plan_input = data("brief", brief) + about + ("\n" + req if req else "")
     if prev.get("mrd"):
         plan_input += "\n" + data("previous_mrd_summary", str(prev["mrd"].get("summary", "")))
     plan = await run_json_agent(planner, ResearchPlan, plan_input, gateway=deps.gateway, run_id=inp.run_id)
@@ -85,6 +87,7 @@ async def run_mrd(inp: StageInput, deps: Deps) -> StageResult:
     writer = load_spec("research-agent")
     body = (
         data("brief", brief)
+        + about
         + "\n\n"
         + (_sources_block(sources) if sources else "<sources>none: web research was unavailable</sources>")
     )
@@ -100,6 +103,7 @@ async def run_mrd(inp: StageInput, deps: Deps) -> StageResult:
     prd_writer = load_spec("prd-writer")
     draft_in = (
         data("brief", brief)
+        + about
         + "\n\n"
         + data("mrd", json.dumps(mrd_out)[:15000])
         + "\n\nWrite a first draft of the PRD from this brief and MRD."

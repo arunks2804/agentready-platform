@@ -21,6 +21,7 @@ import (
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/maptiles"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
+	st "github.com/arunks2804/agentready-platform/services/platform-api/internal/standards"
 )
 
 const (
@@ -129,6 +130,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		PRD        string `json:"prd"`
 		Mode       string `json:"mode"`
 		PauseAfter []int  `json:"pause_after"`
+		ProductID  string `json:"product_id"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -160,9 +162,14 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "invalid mode", "mode must be review, autopilot or custom; pause_after holds stage numbers 0 to 13")
 		return
 	}
+	snapshot, err := s.productSnapshot(r.Context(), in.ProductID)
+	if err != nil {
+		s.docError(w, "that product", err)
+		return
+	}
 	id := uuid.NewString()
 	run, err := s.Store.CreateRun(r.Context(), db.NewRun{ID: id, Title: in.Title, StartFrom: in.StartFrom, Brief: in.Brief,
-		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name})
+		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot})
 	if err != nil {
 		s.internal(w, "create run", err)
 		return
@@ -175,6 +182,34 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, run)
+}
+
+// productSnapshot is what a run keeps of its product: who it's for and its combined design system at the start.
+// Stages read it, so a later change to the product or its design systems doesn't change a run in flight.
+func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessage, error) {
+	if id == "" {
+		return nil, nil
+	}
+	if s.Docs == nil {
+		return nil, st.ErrBadRequest("products aren't available")
+	}
+	p, err := load[st.Product](ctx, s.Docs, st.KindProduct, id)
+	if err != nil {
+		return nil, err
+	}
+	snap := map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "kind": p.Kind, "repos": nonNil(p.Repos)}
+	if p.DesignSystem != nil {
+		get, err := s.getter(ctx)
+		if err != nil {
+			return nil, err
+		}
+		look, err := st.Resolve(p, get)
+		if err != nil {
+			return nil, err
+		}
+		snap["look"] = look
+	}
+	return json.Marshal(snap)
 }
 
 func validMode(mode string, pauseAfter []int) bool {

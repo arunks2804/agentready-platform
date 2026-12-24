@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
@@ -59,6 +60,10 @@ func (s *Server) standardsRoutes(r chi.Router) {
 	r.Get("/products", s.listProducts)
 	r.Get("/products/{id}", s.getProduct)
 	r.Patch("/products/{id}", s.setProductStandards)
+	r.Get("/products/{id}/look", s.productLook)
+	r.Post("/products/{id}/adjustments/{component}/approve", s.approveAdjustment)
+	r.Post("/products/{id}/requests", s.addRequest)
+	r.Delete("/products/{id}/requests/{request}", s.removeRequest)
 	r.Post("/products/{id}/decisions/{decision}", s.decideProduct)
 }
 
@@ -173,7 +178,57 @@ func (s *Server) writeDS(w http.ResponseWriter, r *http.Request, d st.DesignSyst
 	}
 	d.UsedBy = nonNil(used[d.ID])
 	d.Decisions = nonNil(d.Decisions)
+	reqs, err := s.requestsFor(r.Context(), d.ID)
+	if err != nil {
+		s.internal(w, "products", err)
+		return
+	}
+	d.Requests = reqs
 	writeJSON(w, http.StatusOK, d)
+}
+
+// requestsFor collects what products using a design system (as their main one) asked its design team for.
+func (s *Server) requestsFor(ctx context.Context, id string) ([]st.ProductRequest, error) {
+	products, err := list[st.Product](ctx, s.Docs, st.KindProduct)
+	if err != nil {
+		return nil, err
+	}
+	out := []st.ProductRequest{}
+	for _, p := range products {
+		if p.DesignSystem == nil || p.DesignSystem.ID != id {
+			continue
+		}
+		for _, q := range p.Requests {
+			out = append(out, st.ProductRequest{Request: q, Product: p.ID, ProductName: p.Name})
+		}
+	}
+	return out, nil
+}
+
+// getter loads every design system up front for the product rules. Loading them inside a product update would
+// read the store while the product is locked.
+func (s *Server) getter(ctx context.Context) (st.Getter, error) {
+	all, err := list[st.DesignSystem](ctx, s.Docs, st.KindDesignSystem)
+	if err != nil {
+		return nil, err
+	}
+	byID := map[string]st.DesignSystem{}
+	for _, d := range all {
+		byID[d.ID] = d
+	}
+	return func(id string) (st.DesignSystem, error) {
+		if d, ok := byID[id]; ok {
+			return d, nil
+		}
+		return st.DesignSystem{}, db.ErrNotFound
+	}, nil
+}
+
+// productJSON fills in empty lists, so clients never see null.
+func productJSON(p st.Product) st.Product {
+	p.Addons, p.Adjustments, p.Requests = nonNil(p.Addons), nonNil(p.Adjustments), nonNil(p.Requests)
+	p.Decisions = nonNil(p.Decisions)
+	return p
 }
 
 func (s *Server) writeTP(w http.ResponseWriter, r *http.Request, t st.TechProfile) {
@@ -361,6 +416,7 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 		Preferences map[string]string `json:"preferences"`
 		Domains     []string          `json:"domains"`
 		Brief       json.RawMessage   `json:"brief"`
+		From        string            `json:"from"` // for start "copy": the design system to copy
 	}
 	if !decode(w, r, &in) {
 		return
@@ -377,8 +433,11 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 	case in.Name == "" || len(in.Name) > maxTitle:
 		problem(w, http.StatusBadRequest, "bad request", "give the design system a name (up to 200 characters)")
 		return
-	case in.Start != "agent" && in.Start != "import" && in.Start != "manual":
-		problem(w, http.StatusBadRequest, "bad request", "start must be agent, import or manual")
+	case in.Start != "agent" && in.Start != "import" && in.Start != "manual" && in.Start != "copy":
+		problem(w, http.StatusBadRequest, "bad request", "start must be agent, import, manual or copy")
+		return
+	case in.Start == "copy" && in.From == "":
+		problem(w, http.StatusBadRequest, "bad request", "pick the design system to copy")
 		return
 	case in.Start == "import" && in.Guidelines == "":
 		problem(w, http.StatusBadRequest, "bad request", "paste your brand guidelines to import them")
@@ -400,7 +459,19 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := st.DesignSystem{ID: id, Name: in.Name, Description: in.Description, Owner: u.Name, Source: "manual", Decisions: []st.Decision{}}
-	if in.Start == "manual" {
+	if in.Start == "copy" {
+		from, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, in.From)
+		if err != nil {
+			s.docError(w, "that design system", err)
+			return
+		}
+		v, ok := from.VersionOf(from.Current)
+		if !ok {
+			problem(w, http.StatusBadRequest, "bad request", "that design system has no published version to copy")
+			return
+		}
+		d.Versions, d.Source = []st.DSVersion{st.CopyVersion(v, from.Name)}, "copy:"+from.ID
+	} else if in.Start == "manual" {
 		v := st.Defaults()
 		v.Version, v.State, v.Changelog = 1, "draft", []string{"Started from the platform defaults."}
 		v.Brand["logo_text"] = strings.ToUpper(in.Name[:1])
@@ -654,6 +725,9 @@ func (s *Server) listProducts(w http.ResponseWriter, r *http.Request) {
 		s.internal(w, "list products", err)
 		return
 	}
+	for i := range ps {
+		ps[i] = productJSON(ps[i])
+	}
 	writeJSON(w, http.StatusOK, ps)
 }
 
@@ -663,18 +737,25 @@ func (s *Server) getProduct(w http.ResponseWriter, r *http.Request) {
 		s.docError(w, "that product", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	writeJSON(w, http.StatusOK, productJSON(p))
 }
 
 func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.can(w, r, "changing a product's standards", "pm", "tech-lead"); !ok {
+	u, ok := s.can(w, r, "changing a product's standards", "pm", "tech-lead", "design-lead")
+	if !ok {
 		return
 	}
 	var in struct {
-		DesignSystem json.RawMessage `json:"design_system"`
-		TechProfile  json.RawMessage `json:"tech_profile"`
+		DesignSystem json.RawMessage  `json:"design_system"`
+		TechProfile  json.RawMessage  `json:"tech_profile"`
+		Addons       *[]st.Addon      `json:"addons"`
+		Adjustments  *[]st.Adjustment `json:"adjustments"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if (in.DesignSystem != nil || in.TechProfile != nil) && !u.Has("pm") && !u.Has("tech-lead") {
+		problem(w, http.StatusForbidden, "forbidden", "changing a product's design system or tech profile needs the pm or tech-lead role")
 		return
 	}
 	pin := func(raw json.RawMessage) (*st.Pin, bool, error) { // pin, set?, error
@@ -700,8 +781,13 @@ func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
 		s.docError(w, "that pin", err)
 		return
 	}
+	get, err := s.getter(r.Context())
+	if err != nil {
+		s.internal(w, "design systems", err)
+		return
+	}
 	if dsPin != nil {
-		d, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, dsPin.ID)
+		d, err := get(dsPin.ID)
 		if err != nil {
 			s.docError(w, "that design system", err)
 			return
@@ -714,17 +800,133 @@ func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
 	p, err := update(r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"), func(p *st.Product) error {
 		if dsSet {
 			p.DesignSystem = dsPin
+			if dsPin == nil {
+				p.Addons = nil // add-ons only make sense on top of a main design system
+			}
 		}
 		if tpSet {
 			p.TechProfile = tpPin
 		}
+		if in.Addons != nil {
+			p.Addons = *in.Addons
+		}
+		if in.Adjustments != nil {
+			p.Adjustments = st.MergeAdjustments(p.Adjustments, *in.Adjustments, u.Name, u.Has("design-lead"), now())
+		}
+		return st.CheckProduct(*p, get)
+	})
+	if err != nil {
+		s.docError(w, "that product", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, productJSON(p))
+}
+
+// productLook serves a product's combined design system: what its prototypes are designed with.
+func (s *Server) productLook(w http.ResponseWriter, r *http.Request) {
+	p, err := load[st.Product](r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"))
+	if err != nil {
+		s.docError(w, "that product", err)
+		return
+	}
+	get, err := s.getter(r.Context())
+	if err != nil {
+		s.internal(w, "design systems", err)
+		return
+	}
+	look, err := st.Resolve(p, get)
+	if err != nil {
+		s.docError(w, "that product's design system", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, look)
+}
+
+func (s *Server) approveAdjustment(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.can(w, r, "approving a product's adjustment", "design-lead")
+	if !ok {
+		return
+	}
+	comp := chi.URLParam(r, "component")
+	p, err := update(r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"), func(p *st.Product) error {
+		for i := range p.Adjustments {
+			if p.Adjustments[i].Component == comp {
+				p.Adjustments[i].ApprovedBy = u.Name
+				return nil
+			}
+		}
+		return db.ErrNotFound
+	})
+	if err != nil {
+		s.docError(w, "that adjustment", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, productJSON(p))
+}
+
+func (s *Server) addRequest(w http.ResponseWriter, r *http.Request) {
+	u, ok := s.can(w, r, "asking the design team for a component", "pm", "tech-lead", "design-lead")
+	if !ok {
+		return
+	}
+	var in struct {
+		Component string `json:"component"`
+		Name      string `json:"name"`
+		About     string `json:"about"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Name, in.About = strings.TrimSpace(in.Name), strings.TrimSpace(in.About)
+	switch {
+	case in.Component != "" && !st.HasComponent(in.Component):
+		problem(w, http.StatusBadRequest, "bad request", "unknown component")
+		return
+	case in.Name == "" || len(in.Name) > 80:
+		problem(w, http.StatusBadRequest, "bad request", "name the component (up to 80 characters)")
+		return
+	case len(in.About) > 1500:
+		problem(w, http.StatusBadRequest, "bad request", "keep the description under 1500 characters")
+		return
+	}
+	p, err := update(r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"), func(p *st.Product) error {
+		if p.DesignSystem == nil {
+			return st.ErrBadRequest("pick the product's design system first: requests go to its design team")
+		}
+		if len(p.Requests) >= st.MaxRequests {
+			return st.ErrBadRequest("this product has too many open requests")
+		}
+		if in.Component != "" && slices.ContainsFunc(p.Requests, func(q st.Request) bool { return q.Component == in.Component }) {
+			return st.ErrBadRequest("this product already asked for that component")
+		}
+		p.Requests = append(p.Requests, st.Request{ID: uuid.NewString(), Component: in.Component, Name: in.Name, About: in.About, By: u.Name, At: now()})
 		return nil
 	})
 	if err != nil {
 		s.docError(w, "that product", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, p)
+	writeJSON(w, http.StatusOK, productJSON(p))
+}
+
+func (s *Server) removeRequest(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "removing a component request", "pm", "tech-lead", "design-lead"); !ok {
+		return
+	}
+	id := chi.URLParam(r, "request")
+	p, err := update(r.Context(), s.Docs, st.KindProduct, chi.URLParam(r, "id"), func(p *st.Product) error {
+		n := len(p.Requests)
+		p.Requests = slices.DeleteFunc(p.Requests, func(q st.Request) bool { return q.ID == id })
+		if len(p.Requests) == n {
+			return db.ErrNotFound
+		}
+		return nil
+	})
+	if err != nil {
+		s.docError(w, "that request", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, productJSON(p))
 }
 
 func (s *Server) decideProduct(w http.ResponseWriter, r *http.Request) {

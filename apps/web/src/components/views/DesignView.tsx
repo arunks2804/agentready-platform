@@ -230,6 +230,23 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
       {out.prototype && !editor && <PrototypeSection p={out.prototype} storageKey={storageKey} onComment={onComment} />}
       <div className="doc-page">{editor ?? <Markdown text={out.doc} onComment={onComment} />}</div>
 
+      {out.design_system && (
+        <p className="tiny muted" style={{ margin: 0 }}>
+          Designed with {out.design_system.name} v{out.design_system.version}: its brand, component styles and maps are applied by the platform, not chosen by the agent.
+        </p>
+      )}
+      {out.lint && !out.lint.ok && (
+        <div className="card card-pad small row" role="status" style={{ gap: 8, borderColor: "var(--rose)" }}>
+          <TriangleAlert size={15} className="rose-ink" aria-hidden /> The design checks still found serious problems after one retry. See the Design critic, and request changes.
+        </div>
+      )}
+      {!out.architecture.nodes.length && !out.decisions.length && !out.api_changes.length ? (
+        <section>
+          <SecTitle icon={Network}>Architecture, decisions and API changes</SecTitle>
+          <div className="card card-pad small muted">Not produced yet. The architecture step isn't connected to the pipeline; today the Design stage delivers the prototype and the design note above.</div>
+        </section>
+      ) : (
+      <>
       <section>
         <SecTitle icon={Network}>Architecture</SecTitle>
         <div className="card card-pad">
@@ -305,6 +322,8 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
           </table>
         </div>
       </section>
+      </>
+      )}
       <p className="tiny muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
         <Layers size={13} aria-hidden /> Approving the design lets the Planning Agent break it into stories.
       </p>

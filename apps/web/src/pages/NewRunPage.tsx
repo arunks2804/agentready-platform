@@ -1,5 +1,5 @@
-import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Check, Eye, FileText, Lightbulb, SlidersHorizontal, Upload, Zap } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ArrowRight, Check, Eye, FileText, Lightbulb, Package, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CreateRun, Mode } from "../api/client";
@@ -32,6 +32,11 @@ export function NewRunPage() {
   const [prd, setPrd] = useState(PRD_TEMPLATE);
   const [mode, setMode] = useState<Mode>("review");
   const [pauseAfter, setPauseAfter] = useState<number[]>(DEFAULT_PAUSE);
+  const products = useQuery({ queryKey: ["products"], queryFn: api.listProducts });
+  const systems = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
+  const [productId, setProductId] = useState(params.get("product") ?? "");
+  const product = products.data?.find((p) => p.id === productId);
+  const productDS = product?.design_system && systems.data?.find((d) => d.id === product.design_system!.id);
   const m = useMutation({
     mutationFn: (body: CreateRun) => api.createRun(body),
     onSuccess: (run) => {
@@ -51,6 +56,7 @@ export function NewRunPage() {
     e.preventDefault();
     if (!ok) return;
     const body: CreateRun = { title: title.trim(), start_from: startFrom, mode };
+    if (productId) body.product_id = productId;
     if (startFrom === "idea") body.brief = brief.trim();
     else body.prd = prd;
     if (mode === "custom") body.pause_after = pauseAfter;
@@ -59,10 +65,12 @@ export function NewRunPage() {
   const togglePause = (n: number) => setPauseAfter((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n].sort((a, b) => a - b)));
   const untouched = prd.trim() === PRD_TEMPLATE.trim();
   const words = prd.trim() ? prd.trim().split(/\s+/).length : 0;
+  const needsProduct = (products.data?.length ?? 0) > 0 && !productId;
   const ok =
+    !needsProduct &&
     !!title.trim() &&
     (startFrom === "idea" ? brief.trim().length >= 10 && brief.length <= MAX_BRIEF : !!prd.trim() && !untouched && prd.length <= MAX_PRD);
-  const missing = !title.trim() ? "Give it a title" : startFrom === "idea" ? (brief.trim().length < 10 ? "Describe the idea" : "") : untouched ? "Fill in the PRD" : "";
+  const missing = needsProduct ? "Pick the product" : !title.trim() ? "Give it a title" : startFrom === "idea" ? (brief.trim().length < 10 ? "Describe the idea" : "") : untouched ? "Fill in the PRD" : "";
 
   return (
     <form onSubmit={submit} className="page-narrow" onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && submit(e)}>
@@ -76,7 +84,24 @@ export function NewRunPage() {
         Before each agent starts, it checks it has what it needs. If something is missing, it asks you instead of guessing.
       </p>
 
-      <div className="choices" role="group" aria-label="Start from" style={{ marginTop: 28 }}>
+      <div className="card card-pad stack" style={{ marginTop: 28, gap: 8 }}>
+        <label className="stack" style={{ gap: 6 }} htmlFor="product">
+          <span className="small" style={{ fontWeight: 500 }}><Package size={14} aria-hidden style={{ verticalAlign: -2 }} /> Which product is it for?</span>
+          <select id="product" className="input" value={productId} onChange={(e) => setProductId(e.target.value)}>
+            <option value="" disabled>Pick a product</option>
+            {products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+          </select>
+        </label>
+        {product && (
+          <p className="tiny muted" style={{ margin: 0 }}>
+            {productDS
+              ? <>Designed with {productDS.name} v{product.design_system!.version}{product.addons?.length ? `, plus ${product.addons.length} add-on${product.addons.length > 1 ? "s" : ""}` : ""}{product.adjustments?.some((a) => a.approved_by) ? " and its own changes" : ""}. The run keeps this look even if the product changes later. <Link to={`/products/${product.id}`}>See the look</Link></>
+              : <>{product.name} has no design system: the Design agent follows its existing screens, or the platform's defaults for a new product.</>}
+          </p>
+        )}
+      </div>
+
+      <div className="choices" role="group" aria-label="Start from" style={{ marginTop: 18 }}>
         <button type="button" className="choice" aria-pressed={startFrom === "idea"} onClick={() => setStartFrom("idea")}>
           <span className="tick">{startFrom === "idea" && <Check size={13} aria-hidden />}</span>
           <span className="choice-icon">

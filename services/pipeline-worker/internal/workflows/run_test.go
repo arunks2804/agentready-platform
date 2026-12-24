@@ -33,7 +33,18 @@ type harness struct {
 	finished  []string
 }
 
+// newHarness runs the engine over the MRD and PRD stages: the engine's behaviour doesn't depend on which stage it is.
+// fullHarness runs every stage the pipeline has.
 func newHarness(t *testing.T) *harness {
+	orig := RunStages
+	RunStages = RunStages[:2]
+	t.Cleanup(func() { RunStages = orig })
+	return harnessFor(t)
+}
+
+func fullHarness(t *testing.T) *harness { return harnessFor(t) }
+
+func harnessFor(t *testing.T) *harness {
 	var s testsuite.WorkflowTestSuite
 	h := &harness{t: t, env: s.NewTestWorkflowEnvironment(), ready: map[int][]bool{}, failAgent: map[int]int{},
 		agentRuns: map[int][]activities.RunStageInput{}, closed: map[string]string{}}
@@ -339,3 +350,16 @@ func TestStateQuery(t *testing.T) {
 }
 
 var _ = errors.New
+
+func TestDesignStageRunsAfterTheApprovedPRD(t *testing.T) {
+	h := fullHarness(t)
+	h.at(time.Hour, func() { h.approve(0) })
+	h.at(2*time.Hour, func() { h.approve(1) })
+	h.at(3*time.Hour, func() { h.approve(2) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", Title: "t", StartFrom: "idea", Brief: "depot heatmap", Mode: "review"})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[2], 1)
+	require.Equal(t, "ux-designer", h.agentRuns[2][0].Agent)
+	require.Len(t, h.approvals, 3)
+	require.Equal(t, "tech-lead", h.approvals[2].Role, "the tech lead approves the design")
+}

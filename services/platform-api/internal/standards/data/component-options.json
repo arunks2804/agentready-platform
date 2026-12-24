@@ -3,6 +3,7 @@
     "id": "button",
     "title": "Button",
     "group": "Actions",
+    "family": "core",
     "about": "Main and secondary actions.",
     "options": {
       "shape": {
@@ -53,6 +54,7 @@
     "id": "menu",
     "title": "Menu",
     "group": "Actions",
+    "family": "core",
     "about": "Dropdown menus and the list a select opens.",
     "options": {
       "density": {
@@ -88,6 +90,7 @@
     "id": "link",
     "title": "Link",
     "group": "Actions",
+    "family": "core",
     "about": "Text that goes somewhere.",
     "options": {
       "colour": {
@@ -113,6 +116,7 @@
     "id": "input",
     "title": "Text field",
     "group": "Forms",
+    "family": "core",
     "about": "Text, number and money fields. Selects and date pickers look the same.",
     "options": {
       "style": {
@@ -172,6 +176,7 @@
     "id": "select",
     "title": "Select",
     "group": "Forms",
+    "family": "core",
     "about": "Pick one of many. Follows the text field and menu settings.",
     "follows": [
       "input",
@@ -192,6 +197,7 @@
     "id": "checkbox",
     "title": "Checkbox",
     "group": "Forms",
+    "family": "core",
     "about": "Choices saved with a form.",
     "options": {
       "corners": {
@@ -226,6 +232,7 @@
     "id": "radio",
     "title": "Radio",
     "group": "Forms",
+    "family": "core",
     "about": "One choice of 2–5.",
     "options": {
       "size": {
@@ -250,6 +257,7 @@
     "id": "switch",
     "title": "Switch",
     "group": "Forms",
+    "family": "core",
     "about": "On or off, applied at once.",
     "options": {
       "size": {
@@ -276,6 +284,7 @@
     "id": "datepicker",
     "title": "Date picker",
     "group": "Forms",
+    "family": "core",
     "about": "Pick a date from a calendar. The field follows the text field settings.",
     "follows": [
       "input",
@@ -314,6 +323,7 @@
     "id": "upload",
     "title": "File upload",
     "group": "Forms",
+    "family": "core",
     "about": "Choose or drop a file.",
     "options": {
       "size": {
@@ -346,6 +356,7 @@
     "id": "alert",
     "title": "Alert",
     "group": "Feedback",
+    "family": "core",
     "about": "The state of a page or section.",
     "options": {
       "style": {
@@ -380,6 +391,7 @@
     "id": "toast",
     "title": "Toast",
     "group": "Feedback",
+    "family": "core",
     "about": "A short note that an action finished.",
     "options": {
       "position": {
@@ -406,6 +418,7 @@
     "id": "progress",
     "title": "Progress bar",
     "group": "Feedback",
+    "family": "core",
     "about": "How far a task has got.",
     "options": {
       "height": {
@@ -440,6 +453,7 @@
     "id": "skeleton",
     "title": "Skeleton",
     "group": "Feedback",
+    "family": "core",
     "about": "A placeholder while content loads.",
     "options": {
       "animation": {
@@ -464,6 +478,7 @@
     "id": "empty",
     "title": "Empty state",
     "group": "Feedback",
+    "family": "core",
     "about": "What to do when there's nothing yet.",
     "options": {
       "align": {
@@ -496,6 +511,7 @@
     "id": "table",
     "title": "Table",
     "group": "Data",
+    "family": "core",
     "about": "Lists people scan and compare.",
     "options": {
       "density": {
@@ -547,6 +563,7 @@
     "id": "badge",
     "title": "Status badge",
     "group": "Data",
+    "family": "core",
     "about": "A status in a word and a colour.",
     "options": {
       "shape": {
@@ -589,6 +606,7 @@
     "id": "stat",
     "title": "Stat card",
     "group": "Data",
+    "family": "core",
     "about": "The few numbers that say whether it's working.",
     "options": {
       "size": {
@@ -631,6 +649,7 @@
     "id": "card",
     "title": "Card",
     "group": "Data",
+    "family": "core",
     "about": "A box that groups related content.",
     "options": {
       "edge": {
@@ -666,6 +685,7 @@
     "id": "avatar",
     "title": "Avatar",
     "group": "Data",
+    "family": "core",
     "about": "A person or business, as initials or a photo.",
     "options": {
       "shape": {
@@ -692,6 +712,7 @@
     "id": "pagination",
     "title": "Pagination",
     "group": "Data",
+    "family": "core",
     "about": "Moving through long lists.",
     "options": {
       "style": {
@@ -717,6 +738,7 @@
     "id": "tabs",
     "title": "Tabs",
     "group": "Navigation",
+    "family": "core",
     "about": "Views of the same thing.",
     "options": {
       "style": {
@@ -741,6 +763,7 @@
     "id": "sidenav",
     "title": "Side navigation",
     "group": "Navigation",
+    "family": "core",
     "about": "Moving between sections of an app or settings.",
     "options": {
       "selected": {
@@ -766,6 +789,7 @@
     "id": "breadcrumbs",
     "title": "Breadcrumbs",
     "group": "Navigation",
+    "family": "core",
     "about": "Where you are, and the way back.",
     "options": {
       "separator": {
@@ -782,6 +806,7 @@
     "id": "stepper",
     "title": "Steps",
     "group": "Navigation",
+    "family": "core",
     "about": "Progress through a task in steps.",
     "options": {
       "done": {
@@ -815,6 +840,7 @@
     "id": "dialog",
     "title": "Dialog",
     "group": "Overlays",
+    "family": "core",
     "about": "A decision that needs full attention.",
     "options": {
       "width": {
@@ -851,6 +877,7 @@
     "id": "sheet",
     "title": "Side panel",
     "group": "Overlays",
+    "family": "core",
     "about": "Details or a short task without leaving the page.",
     "options": {
       "side": {
@@ -876,6 +903,7 @@
     "id": "popover",
     "title": "Popover",
     "group": "Overlays",
+    "family": "core",
     "about": "A small panel next to what opened it.",
     "options": {
       "corners": {
@@ -902,6 +930,7 @@
     "id": "tooltip",
     "title": "Tooltip",
     "group": "Overlays",
+    "family": "core",
     "about": "Names an icon-only button.",
     "options": {
       "style": {
@@ -927,6 +956,7 @@
     "id": "line_chart",
     "title": "Line chart",
     "group": "Charts",
+    "family": "charts",
     "about": "A measure over time, up to four series, with a hover readout.",
     "options": {
       "width": {
@@ -977,6 +1007,7 @@
     "id": "bar_chart",
     "title": "Bar chart",
     "group": "Charts",
+    "family": "charts",
     "about": "One measure across categories or days.",
     "options": {
       "corners": {
@@ -1011,6 +1042,7 @@
     "id": "sparkline",
     "title": "Sparkline",
     "group": "Charts",
+    "family": "charts",
     "about": "A tiny trend next to a number, with no axes.",
     "options": {
       "area": {
@@ -1036,6 +1068,7 @@
     "id": "gauge",
     "title": "Sensor reading",
     "group": "Charts",
+    "family": "charts",
     "about": "One reading against its safe range, with a word for its state.",
     "options": {
       "style": {
@@ -1060,6 +1093,7 @@
     "id": "map",
     "title": "Map",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "The base map: drag to move, buttons or Ctrl and scroll to zoom. Its look sets the mood for every layer on it.",
     "options": {
       "style": {
@@ -1095,6 +1129,7 @@
     "id": "marker",
     "title": "Markers",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "Things at a place: vehicles, sensors, sites. Close ones are grouped with a count.",
     "options": {
       "shape": {
@@ -1128,6 +1163,7 @@
     "id": "route",
     "title": "Routes and trajectories",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "Where a vehicle went or will go, with its direction. In a replay the part ahead is lighter.",
     "options": {
       "width": {
@@ -1169,6 +1205,7 @@
     "id": "geofence",
     "title": "Geofences and zones",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "Areas with a meaning: allowed, restricted, a site, a charging area.",
     "options": {
       "fill": {
@@ -1202,6 +1239,7 @@
     "id": "heatmap",
     "title": "Heatmap",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "Where things happen most: emissions, people, stops, alerts. Light is low, dark is high.",
     "options": {
       "scale": {
@@ -1237,6 +1275,7 @@
     "id": "floorplan",
     "title": "Floor plan",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "A building floor in metres, from your own plan. Every map layer works on it too.",
     "options": {
       "style": {
@@ -1270,6 +1309,7 @@
     "id": "movement",
     "title": "People movement",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "Where people or assets are, the trail behind them, and flows between places (width shows how many).",
     "options": {
       "trails": {
@@ -1304,6 +1344,7 @@
     "id": "pathway",
     "title": "Pathways and wayfinding",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "The way to walk or drive somewhere, with numbered steps.",
     "options": {
       "line": {
@@ -1329,6 +1370,7 @@
     "id": "replay",
     "title": "Replay timeline",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "Play back what happened: a scrubber, play and pause, speed, and events along the way.",
     "options": {
       "events": {
@@ -1361,6 +1403,7 @@
     "id": "maplegend",
     "title": "Map legend and layers",
     "group": "Maps and spatial",
+    "family": "maps",
     "about": "What the colours and lines mean, with switches to show or hide layers.",
     "options": {
       "position": {
@@ -1385,6 +1428,7 @@
     "id": "live_status",
     "title": "Live status",
     "group": "Live operations",
+    "family": "live",
     "about": "Says the data is live, and how fresh it is.",
     "options": {
       "style": {
@@ -1401,6 +1445,7 @@
     "id": "live_feed",
     "title": "Live event feed",
     "group": "Live operations",
+    "family": "live",
     "about": "Events as they happen, newest first.",
     "options": {
       "density": {
@@ -1433,6 +1478,7 @@
     "id": "device_card",
     "title": "Device and vehicle status",
     "group": "Live operations",
+    "family": "live",
     "about": "One vehicle, sensor or machine: its state, battery, signal and key facts.",
     "options": {
       "layout": {
@@ -1465,6 +1511,7 @@
     "id": "alert_stream",
     "title": "Alert stream",
     "group": "Live operations",
+    "family": "live",
     "about": "Alerts by severity, each with what to do: acknowledge it.",
     "options": {
       "mark": {
@@ -1490,6 +1537,7 @@
     "id": "camera",
     "title": "Camera tile",
     "group": "Media",
+    "family": "media",
     "about": "A camera or video feed with its name, state and time.",
     "options": {
       "corners": {
@@ -1523,6 +1571,7 @@
     "id": "snapshots",
     "title": "Snapshots",
     "group": "Media",
+    "family": "media",
     "about": "Pictures from an event or inspection, in a grid.",
     "options": {
       "columns": {

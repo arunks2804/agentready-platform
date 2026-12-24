@@ -354,3 +354,75 @@ func TestMapTilesOffWithoutProxy(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Equal(t, "[]\n", rec.Body.String())
 }
+
+func TestProductAddonsAdjustmentsAndLook(t *testing.T) {
+	_, _, h := setup()
+	path := "/v1/products/ops-console"
+	// An add-on from the same design system as the main one is refused.
+	rec := do(h, "PATCH", path, "pm", map[string]any{"addons": []map[string]any{{"id": "nova-internal", "version": 1, "families": []string{"maps"}}}})
+	require.Equal(t, http.StatusBadRequest, rec.Code, rec.Body.String())
+	rec = do(h, "PATCH", path, "pm", map[string]any{"addons": []map[string]any{{"id": "nova-merchant", "version": 2, "families": []string{"charts"}}}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+
+	// A PM's adjustment waits for a design lead; the look leaves it out until then.
+	adj := []map[string]any{{"component": "table", "options": map[string]string{"density": "compact"}, "why": "Operators scan long lists"}}
+	rec = do(h, "PATCH", path, "pm", map[string]any{"adjustments": adj})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var p standards.Product
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+	require.Equal(t, "priya", p.Adjustments[0].By)
+	require.Empty(t, p.Adjustments[0].ApprovedBy)
+
+	rec = do(h, "GET", path+"/look", "viewer", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var look standards.Look
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &look))
+	require.Equal(t, "nova-internal", look.DesignSystem.DesignSystem)
+	require.Len(t, look.Pending, 1)
+
+	require.Equal(t, http.StatusForbidden, do(h, "POST", path+"/adjustments/table/approve", "pm", nil).Code)
+	require.Equal(t, http.StatusOK, do(h, "POST", path+"/adjustments/table/approve", "dl", nil).Code)
+	rec = do(h, "GET", path+"/look", "viewer", nil)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &look))
+	require.Equal(t, "compact", look.Styles["table"]["density"])
+	require.Equal(t, "adjusted", look.StyleSources["table"].Kind)
+	require.Empty(t, look.Pending)
+
+	// A design lead may adjust, but can't re-pin the product.
+	require.Equal(t, http.StatusOK, do(h, "PATCH", path, "dl", map[string]any{"adjustments": adj}).Code)
+	require.Equal(t, http.StatusForbidden, do(h, "PATCH", path, "dl", map[string]any{"design_system": nil}).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "PATCH", path, "pm", map[string]any{"adjustments": []map[string]any{{"component": "table", "options": map[string]string{"density": "huge"}, "why": "Operators scan long lists"}}}).Code)
+}
+
+func TestProductRequestsShowOnTheDesignSystem(t *testing.T) {
+	_, _, h := setup()
+	path := "/v1/products/ops-console/requests"
+	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "viewer", map[string]any{"name": "Heatmap"}).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", path, "pm", map[string]any{"component": "nope", "name": "x"}).Code)
+	rec := do(h, "POST", path, "pm", map[string]any{"component": "heatmap", "name": "Heatmap", "about": "Where vehicles wait longest"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", path, "pm", map[string]any{"component": "heatmap", "name": "Heatmap"}).Code, "asked once")
+	var p standards.Product
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+
+	rec = do(h, "GET", "/v1/design-systems/nova-internal", "viewer", nil)
+	d := decodeDS(t, rec.Body.Bytes())
+	require.Len(t, d.Requests, 1)
+	require.Equal(t, "Ops Console", d.Requests[0].ProductName)
+	require.Equal(t, "priya", d.Requests[0].By)
+
+	require.Equal(t, http.StatusOK, do(h, "DELETE", path+"/"+p.Requests[0].ID, "pm", nil).Code)
+	require.Equal(t, http.StatusNotFound, do(h, "DELETE", path+"/"+p.Requests[0].ID, "pm", nil).Code)
+}
+
+func TestCreateDesignSystemFromACopy(t *testing.T) {
+	_, _, h := setup()
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "Nova Ops", "start": "copy"}).Code)
+	rec := do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "Nova Ops", "start": "copy", "from": "nova-merchant"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	d := decodeDS(t, rec.Body.Bytes())
+	require.Equal(t, "copy:nova-merchant", d.Source)
+	require.Equal(t, "draft", d.Versions[0].State)
+	require.Contains(t, d.Versions[0].Changelog[0], "Nova Merchant v2")
+	require.NotEmpty(t, d.Versions[0].Components)
+}

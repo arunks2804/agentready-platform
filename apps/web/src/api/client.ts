@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, Pin, Product, SpecRequest, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, Pin, Product, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -128,8 +128,15 @@ export function createApi(getToken: TokenSource, base = "/api") {
     publishTechProfile: (id: string, changelog: string[]) => call<TechProfile>("POST", `/v1/tech-profiles/${encodeURIComponent(id)}/publish`, { changelog }),
     listProducts: () => call<Product[]>("GET", "/v1/products"),
     getProduct: (id: string) => call<Product>("GET", `/v1/products/${encodeURIComponent(id)}`),
-    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null }) =>
+    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[] }) =>
       call<Product>("PATCH", `/v1/products/${encodeURIComponent(id)}`, body),
+    productLook: (id: string) => call<Look>("GET", `/v1/products/${encodeURIComponent(id)}/look`),
+    approveAdjustment: (id: string, component: string) =>
+      call<Product>("POST", `/v1/products/${encodeURIComponent(id)}/adjustments/${encodeURIComponent(component)}/approve`),
+    addComponentRequest: (id: string, body: { component?: string; name: string; about: string }) =>
+      call<Product>("POST", `/v1/products/${encodeURIComponent(id)}/requests`, body),
+    removeComponentRequest: (id: string, request: string) =>
+      call<Product>("DELETE", `/v1/products/${encodeURIComponent(id)}/requests/${encodeURIComponent(request)}`),
     decideProduct: (id: string, decision: string, option: string) =>
       call<Product>("POST", `/v1/products/${encodeURIComponent(id)}/decisions/${encodeURIComponent(decision)}`, { option }),
   };

@@ -267,11 +267,12 @@ export interface DesignSystem {
   name: string;
   description: string;
   owner: string;
-  source: "agent" | "imported" | "manual";
+  source: "agent" | "imported" | "manual" | `copy:${string}`; // copy:<id> when started from a copy of another
   current: number; // latest published version
   versions: DesignSystemVersion[]; // includes a draft if one exists
   decisions: DecisionRecord[];
   used_by: { product: string; name: string; version: number }[];
+  requests?: ProductRequest[]; // components products using it asked its design team for
   brief?: SavedBrief; // what the design lead agreed with the agent before it was created
 }
 
@@ -386,6 +387,38 @@ export interface Product {
   stack: { source: "profile" | "repos" | "company" | "decision" | "none"; items: string[]; note: string };
   decisions: DecisionRecord[];
   runs: number;
+  addons?: Addon[]; // component families from other design systems
+  adjustments?: Adjustment[]; // small per-product changes to component options
+  requests?: ComponentRequest[]; // components asked of the design team
+}
+
+// ---------- A product's combined look ----------
+export type Family = "core" | "charts" | "maps" | "live" | "media";
+/** Brings some component families from another design system. Brand, rules and words stay the main one's. */
+export interface Addon { id: string; version: number; families: Family[] }
+/** A per-product change to one component's options. Reaches prototypes once a design lead approves it. */
+export interface Adjustment { component: string; options: Record<string, string>; why: string; by?: string; at?: string; approved_by?: string }
+/** A component a product asked its design team for. */
+export interface ComponentRequest { id: string; component?: string; name: string; about: string; by: string; at: string }
+export interface ProductRequest extends ComponentRequest { product: string; product_name: string }
+/** Where a part of a product's look comes from. */
+export interface LookSource { kind: "main" | "addon" | "adjusted"; design_system: string; name: string; version: number }
+/** A product's combined design system: what its prototypes are designed with. */
+export interface Look {
+  product: string;
+  product_name: string;
+  design_system: LookSource;
+  brand: BrandTokens;
+  voice: Voice;
+  libraries: DSLibraryChoice[];
+  rules: DSRule[];
+  domains: DSDomain[];
+  components: (DSComponent & { source: LookSource })[]; // "needed later" ones are left out
+  styles: ComponentStyles;
+  style_sources: Record<string, LookSource>;
+  maps: (MapSource & { source: LookSource })[];
+  addons: Addon[];
+  pending: Adjustment[];
 }
 
 /** The Design System agent's answer to "Ask about this component": that component's new settings, previewed first. */
@@ -400,7 +433,8 @@ export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voi
 export interface NewDesignSystem {
   name: string;
   description: string;
-  start: "agent" | "import" | "manual";
+  start: "agent" | "import" | "manual" | "copy";
+  from?: string; // for "copy": the design system to copy
   guidelines?: string; // pasted brand guidelines or a website address, for "import"
   preferences?: { library?: string; feel?: string }; // for "agent"
   domains?: string[]; // domain pack ids, or ["agent"] to let the agent pick from the company context

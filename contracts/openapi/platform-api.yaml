@@ -477,14 +477,79 @@ paths:
     patch:
       tags: [standards]
       operationId: setProductStandards
-      summary: Pin a published design system or tech profile version, or null to unpin (pm or tech-lead)
+      summary: Pin a design system or tech profile version (pm or tech-lead), or set add-ons and adjustments (also design-lead)
+      description: |
+        Add-ons bring component families from other design systems; brand, rules and words stay the main one's.
+        Adjustments change one component's options for this product; a design lead's are approved at once, anyone else's
+        wait for a design lead. An unchanged adjustment keeps its approval.
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, properties: { design_system: { $ref: "#/components/schemas/Pin" }, tech_profile: { $ref: "#/components/schemas/Pin" } } } } }
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                design_system: { $ref: "#/components/schemas/Pin" }
+                tech_profile: { $ref: "#/components/schemas/Pin" }
+                addons: { type: array, maxItems: 4, items: { $ref: "#/components/schemas/Addon" } }
+                adjustments: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Adjustment" } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
         "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/look:
+    get:
+      tags: [standards]
+      operationId: productLook
+      summary: The product's combined design system, as its prototypes are designed with
+      description: The main design system, the families add-ons bring (the main one wins on conflicts) and approved adjustments, each part with where it comes from.
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/adjustments/{component}/approve:
+    post:
+      tags: [standards]
+      operationId: approveAdjustment
+      summary: Approve a product's adjustment (design-lead)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: component, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/requests:
+    post:
+      tags: [standards]
+      operationId: addComponentRequest
+      summary: Ask the product's design team for a component (pm, tech-lead or design-lead)
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                component: { type: string, description: A catalog component id; empty for one the catalog doesn't have }
+                name: { type: string, maxLength: 80 }
+                about: { type: string, maxLength: 1500 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/products/{id}/requests/{request}:
+    delete:
+      tags: [standards]
+      operationId: removeComponentRequest
+      summary: Remove a component request
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: request, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
   /v1/products/{id}/decisions/{decision}:
@@ -598,13 +663,31 @@ components:
       type: object
       required: [option]
       properties: { option: { type: string } }
+    Addon:
+      type: object
+      required: [id, version, families]
+      properties:
+        id: { type: string, description: Another design system }
+        version: { type: integer, description: A published version of it }
+        families: { type: array, minItems: 1, items: { type: string, enum: [core, charts, maps, live, media] } }
+    Adjustment:
+      type: object
+      required: [component, options, why]
+      properties:
+        component: { type: string }
+        options: { type: object, additionalProperties: { type: string } }
+        why: { type: string, minLength: 5, maxLength: 500 }
+        by: { type: string, readOnly: true }
+        at: { type: string, format: date-time, readOnly: true }
+        approved_by: { type: string, readOnly: true }
     NewDesignSystem:
       type: object
       required: [name, start]
       properties:
         name: { type: string, maxLength: 200 }
         description: { type: string, maxLength: 5000 }
-        start: { type: string, enum: [agent, import, manual] }
+        start: { type: string, enum: [agent, import, manual, copy] }
+        from: { type: string, description: "For copy: the design system whose latest version to copy" }
         guidelines: { type: string, maxLength: 20000, description: Pasted brand guidelines; required for import }
         preferences: { type: object, properties: { library: { type: string }, feel: { type: string } } }
         domains: { type: array, items: { type: string }, description: 'Domain pack ids, or ["agent"] to let the agent pick' }
@@ -646,6 +729,7 @@ components:
         prd: { type: string, maxLength: 200000, description: "PRD in Markdown, when start_from is prd" }
         mode: { $ref: "#/components/schemas/Mode" }
         pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
+        product_id: { type: string, description: "The product it's for. The run keeps a snapshot of the product and its combined design system." }
     Control:
       type: object
       required: [action]
@@ -671,6 +755,7 @@ components:
         created_by: { type: string }
         created_at: { type: string, format: date-time }
         cost_usd: { type: number }
+        product_id: { type: string, description: Empty for a run without a product }
     StageStatus:
       type: string
       enum: [pending, checking, needs_input, running, waiting, done, stale, rejected, failed, skipped]
@@ -702,6 +787,10 @@ components:
             prd: { type: string }
             brief: { type: string }
             stages: { type: array, items: { $ref: "#/components/schemas/Stage" } }
+            product:
+              type: object
+              additionalProperties: true
+              description: "Snapshot when the run started: id, name, description, kind, repos, and look (the product's combined design system)"
     VersionMeta:
       type: object
       required: [version, source, cost_usd, latency_ms, created_by, created_at]

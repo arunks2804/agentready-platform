@@ -12,6 +12,7 @@ import { ago, plural } from "../format";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 import { plainError } from "./DesignSystemPages";
+import { ProductLook } from "./ProductLook";
 
 function Head({ eyebrow, title, children, actions }: { eyebrow: ReactNode; title: string; children?: ReactNode; actions?: ReactNode }) {
   return (
@@ -103,7 +104,13 @@ export function ProductPage() {
   return (
     <div className="page page-wide">
       <nav className="crumbs small" aria-label="Breadcrumb"><Link to="/products">Products</Link> / <span>{p.name}</span></nav>
-      <Head eyebrow={p.kind === "new" ? "New product · no code yet" : `Product · ${p.repos.join(", ")}`} title={p.name}>{p.description}</Head>
+      <Head
+        eyebrow={p.kind === "new" ? "New product · no code yet" : `Product · ${p.repos.join(", ")}`}
+        title={p.name}
+        actions={has("pm") && <Link className="btn btn-primary" to={`/runs/new?product=${encodeURIComponent(p.id)}`}><Rocket size={15} aria-hidden /> Start a run</Link>}
+      >
+        {p.description}
+      </Head>
       {!canEdit && <div className="notice" role="status">Read only: changing a product's standards needs the PM or tech-lead role.</div>}
       <div className="two-col" style={{ alignItems: "start" }}>
         <section className="card card-pad stack">
@@ -131,6 +138,7 @@ export function ProductPage() {
           </div>
         </section>
       </div>
+      {p.design_system && <ProductLook p={p} systems={ds.data} />}
       {p.decisions.length > 0 && (
         <section className="stack" style={{ marginTop: 28 }}>
           <SecTitle icon={Sparkles}>Decisions</SecTitle>
