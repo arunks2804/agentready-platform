@@ -17,7 +17,8 @@ platform-api:
     OIDC_ISSUER: http://localhost:8080/auth/realms/agentready
     OIDC_JWKS_URL: http://keycloak.identity.svc:8080/auth/realms/agentready/protocol/openid-connect/certs
     OIDC_CLIENT_ID: agentready-web
-  envFromSecrets: [platform-db]
+  # Map-tile keys (optional) are mounted only here: platform-api fetches tiles for the sandboxed previews.
+  envFromSecrets: [platform-db, map-keys]
   resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
   ingress: { enabled: true, host: localhost, path: /api, middlewares: platform-strip-api@kubernetescrd }
 

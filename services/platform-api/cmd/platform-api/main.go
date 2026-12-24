@@ -18,6 +18,7 @@ import (
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/api"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/maptiles"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/standards"
 )
@@ -63,6 +64,7 @@ func run(log *slog.Logger) error {
 		Verifier:     auth.NewOIDC(ctx, issuer, env("OIDC_JWKS_URL", issuer+"/protocol/openid-connect/certs"), env("OIDC_CLIENT_ID", "agentready-web")),
 		Log:          log,
 		Ready:        func(ctx context.Context) error { return pool.Ping(ctx) },
+		Tiles:        maptiles.New(os.Getenv),
 	}
 	srv := &http.Server{Addr: ":" + env("PORT", "8080"), Handler: s.Routes(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {

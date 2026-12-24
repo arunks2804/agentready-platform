@@ -274,6 +274,154 @@
   },
   {
     "support": "guidance",
+    "id": "maplibre",
+    "name": "MapLibre GL JS",
+    "kind": "maps",
+    "url": "https://maplibre.org",
+    "summary": "Open-source vector maps in the browser, with styles you own.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "Style JSON",
+    "license": "BSD-3-Clause",
+    "notes": [
+      "Works with any tile source: your own PMTiles files, MapTiler, Stadia or self-hosted OpenStreetMap.",
+      "Needs WebGL."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "react-map-gl",
+    "name": "react-map-gl",
+    "kind": "maps",
+    "url": "https://visgl.github.io/react-map-gl/",
+    "summary": "React components for MapLibre or Mapbox maps.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "Style JSON",
+    "license": "MIT",
+    "notes": [
+      "A wrapper: pick MapLibre (open) or Mapbox (paid) underneath."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "leaflet",
+    "name": "Leaflet",
+    "kind": "maps",
+    "url": "https://leafletjs.com",
+    "summary": "Small, simple raster maps with markers and shapes.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "CSS",
+    "license": "BSD-2-Clause",
+    "notes": [
+      "Easy to start; slows down with many thousands of points or live data."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "openlayers",
+    "name": "OpenLayers",
+    "kind": "maps",
+    "url": "https://openlayers.org",
+    "summary": "A full mapping toolkit: projections, GIS formats, large data.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "Code",
+    "license": "BSD-2-Clause",
+    "notes": [
+      "The most GIS features; more code for simple maps."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "mapbox-gl",
+    "name": "Mapbox GL JS",
+    "kind": "maps",
+    "url": "https://www.mapbox.com/mapbox-gljs",
+    "summary": "Polished vector maps and satellite imagery from Mapbox.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "Style JSON",
+    "license": "Mapbox terms (proprietary since v2)",
+    "notes": [
+      "Paid by map loads, with a free tier; needs a Mapbox account and key.",
+      "Check Mapbox's terms before caching or passing its tiles through your own servers."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "deckgl",
+    "name": "deck.gl",
+    "kind": "spatial",
+    "url": "https://deck.gl",
+    "summary": "Fast WebGL layers for large data: heatmaps, trajectories, hexagons, arcs.",
+    "frameworks": [
+      "React",
+      "Any"
+    ],
+    "styling": "Props",
+    "license": "MIT",
+    "notes": [
+      "Has a TripsLayer for vehicle trajectories and a HeatmapLayer.",
+      "Draws on top of MapLibre, Mapbox or Google maps."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "kepler",
+    "name": "kepler.gl",
+    "kind": "spatial",
+    "url": "https://kepler.gl",
+    "summary": "A ready-made app for exploring location data, built on deck.gl.",
+    "frameworks": [
+      "React"
+    ],
+    "styling": "Theme",
+    "license": "MIT",
+    "notes": [
+      "Best for analysts exploring data; heavy to embed in a product screen."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "h3",
+    "name": "H3",
+    "kind": "spatial",
+    "url": "https://h3geo.org",
+    "summary": "Hexagon grid for grouping points into areas (density, coverage).",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "None",
+    "license": "Apache-2.0",
+    "notes": [
+      "A data tool, not a drawing library: pair it with deck.gl or MapLibre."
+    ]
+  },
+  {
+    "support": "guidance",
+    "id": "turf",
+    "name": "Turf.js",
+    "kind": "spatial",
+    "url": "https://turfjs.org",
+    "summary": "Geospatial maths: distances, areas, inside a geofence or not.",
+    "frameworks": [
+      "Any"
+    ],
+    "styling": "None",
+    "license": "MIT",
+    "notes": [
+      "A data tool, not a drawing library."
+    ]
+  },
+  {
+    "support": "guidance",
     "id": "radix",
     "name": "Radix UI",
     "kind": "headless",

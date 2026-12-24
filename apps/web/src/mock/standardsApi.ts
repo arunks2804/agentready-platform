@@ -6,6 +6,7 @@ import { allAreas, DOMAIN_PACKS } from "./domains";
 import * as S from "./standards";
 import { askComponent as askLocal } from "../pages/componentAsk";
 import { localBrief } from "./brief";
+import { demoProviders, localGaps, localSpec } from "./componentAgent";
 import { BY_ID } from "../prototype/componentCatalog";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -19,7 +20,7 @@ type StandardsApi = Pick<
   Api,
   | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "designBrief" | "saveDesignSystemDraft"
   | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "askComponent" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
-  | "publishTechProfile" | "listProducts" | "getProduct" | "setProductStandards" | "decideProduct"
+  | "publishTechProfile" | "listProducts" | "getProduct" | "setProductStandards" | "decideProduct" | "mapTile" | "mapProviders" | "componentSpec" | "gapCheck"
 >;
 
 export function createStandardsApi(roles: () => string[], user: () => string): StandardsApi {
@@ -154,6 +155,21 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       return out(d);
     },
     // Demo: matches the words of the options instead of calling the Design System agent.
+    mapTile: async () => null, // demo mode: no platform to fetch tiles, so maps use their offline base
+    mapProviders: async () => (await latency(), demoProviders()),
+    componentSpec: async (id, req) => {
+      must("editing a design system", "design-lead");
+      ds(id);
+      if (!req.name.trim() || !req.about.trim()) throw fail(400, "Bad request: give the component a name and say what it does.");
+      await sleep(1200);
+      return localSpec(req);
+    },
+    gapCheck: async (id, components) => {
+      must("editing a design system", "design-lead");
+      ds(id);
+      await sleep(1100);
+      return localGaps(components, products);
+    },
     askComponent: async (id, component, question, settings) => {
       must("editing a design system", "design-lead");
       ds(id);

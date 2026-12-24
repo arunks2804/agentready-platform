@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Creates the cluster's secrets. Never prints a secret value.
 #  - Provider keys: read from the macOS Keychain on every run (agentready-nvidia, agentready-groq, agentready-anthropic, agentready-openai).
+#  - Map-tile keys, optional: agentready-maptiler, agentready-stadia, agentready-mapbox (platform-api only).
 #  - Database, Keycloak admin and Grafana passwords: generated once per cluster.
 #  - Test-user login password: generated once and stored in the Keychain as agentready-dev-login.
 set -euo pipefail
@@ -45,6 +46,23 @@ else
   printf '%s' "$keys" | apply_secret platform provider-keys
 fi
 unset keys v
+# Map-tile keys (optional): only platform-api gets them, to fetch tiles for previews.
+mapkeys=""
+for pair in "maptiler MAPTILER_API_KEY" "stadia STADIA_API_KEY" "mapbox MAPBOX_ACCESS_TOKEN"; do
+  set -- $pair
+  if v=$(security find-generic-password -s "agentready-$1" -w 2>/dev/null) && [ -n "$v" ]; then
+    mapkeys+="$2=$v"$'\n'
+    echo "Map provider $1: key found in Keychain"
+  fi
+done
+if [ -z "$mapkeys" ]; then
+  kubectl --context "$CTX" create secret generic map-keys -n platform --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+else
+  printf '%s' "$mapkeys" | apply_secret platform map-keys
+fi
+unset mapkeys
+kubectl --context "$CTX" -n platform get deploy platform-api >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/platform-api >/dev/null || true
+
 # Pick up changed keys if the gateway is already running.
 kubectl --context "$CTX" -n platform get deploy model-gateway >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/model-gateway >/dev/null || true
 

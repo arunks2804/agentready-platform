@@ -56,7 +56,7 @@ export interface DecisionRecord {
 }
 
 // ---------- Component-library catalog ----------
-export type LibraryKind = "primary" | "tables" | "charts" | "editor" | "diagrams" | "headless";
+export type LibraryKind = "primary" | "tables" | "charts" | "editor" | "diagrams" | "headless" | "maps" | "spatial";
 export type Support = "live" | "guidance";
 export interface LibraryEntry {
   id: string;
@@ -147,12 +147,78 @@ export interface DSLibraryChoice {
   status: ItemStatus;
   reason: string;
 }
+/** Where a component is in its life: wanted but not yet planned, planned, a spec drafted, approved, built in code. */
+export type ComponentStage = "later" | "planned" | "proposed" | "approved" | "built";
+/** What a new component is, drafted by the Design System agent from the team's description. */
+export interface ComponentSpec {
+  purpose: string;
+  parts: string[];
+  states: string[];
+  data: string[];
+  interactions: string[];
+  accessibility: string[];
+  mobile: string[];
+  options: { name: string; values: string[] }[];
+  similar?: string; // a catalog component it builds on
+  notes?: string;
+}
 export interface DSComponent {
-  id: string;
+  id: string; // a catalog id, or "custom-<name>" for the team's own
   name: string;
   from: string; // library id or "custom"
   status: ItemStatus;
   note?: string;
+  family?: string; // core, charts, maps, live, media
+  stage?: ComponentStage; // missing: follows `status`
+  products?: string[]; // product ids that need it
+  custom?: boolean; // the team's own, not in the catalog
+  about?: string;
+  spec?: ComponentSpec;
+  model?: string; // the model that drafted the spec
+}
+
+// ---------- Map sources: what maps and floor plans are drawn on ----------
+export interface MapSource {
+  id: string;
+  name: string;
+  kind: "builtin" | "upload" | "provider";
+  use: "map" | "floor";
+  builtin?: "world" | "sample_site" | "sample_floor";
+  provider?: string; // a map provider id; the platform fetches its tiles
+  attribution?: string;
+  /** An uploaded site map, floor plan or GeoJSON. Images need where they sit: map bounds, or a floor's size in metres. */
+  upload?: { type: "image" | "geojson"; data: string; bounds?: [number, number, number, number]; width_m?: number; height_m?: number; file?: string };
+  status: ItemStatus;
+}
+/** A map-tile provider the platform can fetch from. Keys live in the Keychain and the cluster, never here. */
+export interface MapProvider {
+  id: string;
+  name: string;
+  kind: "streets" | "satellite" | "light";
+  needs_key: boolean;
+  ready: boolean; // the key is set, or none is needed
+  keychain?: string; // the Keychain entry that holds its key
+  attribution: string;
+  note?: string;
+}
+/** The agent's check of a design system against its products: components they need that it doesn't have. */
+export interface ComponentGap {
+  component?: string; // a catalog id
+  custom?: { name: string; family: string; about: string };
+  products: string[];
+  why: string;
+  when: "now" | "later";
+}
+export interface GapCheck {
+  summary: string;
+  gaps: ComponentGap[];
+  model?: string;
+}
+export interface SpecRequest {
+  name: string;
+  family: string;
+  about: string;
+  products: string[];
 }
 export interface DesignSystemVersion {
   version: number;
@@ -167,6 +233,7 @@ export interface DesignSystemVersion {
   rules: DSRule[];
   domains: DSDomain[];
   styles: ComponentStyles;
+  maps?: MapSource[];
 }
 export interface DesignSystem {
   id: string;
@@ -302,7 +369,7 @@ export interface ComponentAnswer {
 }
 
 /** What a person can change on a design system draft. */
-export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles">>;
+export type DesignSystemDraft = Partial<Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles" | "maps">>;
 export interface NewDesignSystem {
   name: string;
   description: string;

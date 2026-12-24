@@ -1403,5 +1403,961 @@
         "avoid": "SKU"
       }
     ]
+  },
+  {
+    "id": "fleet",
+    "name": "Fleet and mobility",
+    "icon": "Car",
+    "summary": "Vehicles and UTVs on a site or road: trips, routes, battery, geofences and drivers.",
+    "tables": [
+      {
+        "id": "vehicle",
+        "name": "Vehicle",
+        "align": "left",
+        "format": "Fleet number, then the type.",
+        "samples": [
+          "UTV 07 · Electric",
+          "UTV 21 · Diesel",
+          "Van 3 · Electric"
+        ]
+      },
+      {
+        "id": "battery",
+        "name": "Battery",
+        "align": "right",
+        "format": "Percent and range left, never colour alone.",
+        "samples": [
+          "82% · 41 km",
+          "18% · 9 km",
+          "64% · 32 km"
+        ]
+      },
+      {
+        "id": "speed",
+        "name": "Speed",
+        "align": "right",
+        "format": "With units; the site limit beside it when over.",
+        "samples": [
+          "12 km/h",
+          "24 km/h (limit 15)",
+          "0 km/h"
+        ]
+      },
+      {
+        "id": "last_seen",
+        "name": "Last seen",
+        "align": "left",
+        "format": "How long ago, and where.",
+        "samples": [
+          "3 s ago · North Yard",
+          "2 min ago · Charging",
+          "1 h ago · Depot"
+        ]
+      }
+    ],
+    "forms": [
+      {
+        "id": "zone",
+        "label": "Zone name",
+        "kind": "text",
+        "placeholder": "e.g. Loading bay",
+        "hint": "Draw the zone on the map, then name it."
+      },
+      {
+        "id": "limit",
+        "label": "Speed limit in the zone (km/h)",
+        "kind": "number",
+        "placeholder": "15",
+        "hint": "Drivers get an alert above this."
+      },
+      {
+        "id": "rule",
+        "label": "When a vehicle enters",
+        "kind": "select",
+        "options": [
+          "Alert the supervisor",
+          "Alert the driver",
+          "Log only"
+        ],
+        "hint": "You can change this later."
+      }
+    ],
+    "statuses": [
+      {
+        "id": "moving",
+        "label": "Moving",
+        "tone": "default",
+        "meaning": "Driving now."
+      },
+      {
+        "id": "idle",
+        "label": "Idle",
+        "tone": "secondary",
+        "meaning": "Stopped with the engine on."
+      },
+      {
+        "id": "charging",
+        "label": "Charging",
+        "tone": "secondary",
+        "meaning": "At a charger."
+      },
+      {
+        "id": "low_battery",
+        "label": "Low battery",
+        "tone": "warning",
+        "meaning": "Under 20%; send it to charge."
+      },
+      {
+        "id": "offline",
+        "label": "Offline",
+        "tone": "destructive",
+        "meaning": "No position for over 5 minutes."
+      }
+    ],
+    "charts": [
+      {
+        "id": "distance",
+        "name": "Distance per day",
+        "unit": "km",
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri",
+          "Sat"
+        ],
+        "values": [
+          412,
+          455,
+          398,
+          471,
+          502,
+          210
+        ]
+      },
+      {
+        "id": "utilisation",
+        "name": "Fleet utilisation",
+        "unit": "%",
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri",
+          "Sat"
+        ],
+        "values": [
+          71,
+          76,
+          69,
+          80,
+          84,
+          42
+        ]
+      }
+    ],
+    "components": [
+      {
+        "id": "vehicle_row",
+        "name": "Vehicle row",
+        "purpose": "One vehicle: where it is and what it's doing.",
+        "layout": "row",
+        "data": {
+          "title": "UTV 07",
+          "subtitle": "North Yard · driver Sam K.",
+          "value": "82%",
+          "badge": "Moving",
+          "tone": "default"
+        }
+      },
+      {
+        "id": "trip_timeline",
+        "name": "Trip timeline",
+        "purpose": "A trip's stops, in order.",
+        "layout": "timeline",
+        "data": {
+          "steps": [
+            {
+              "label": "Left Depot",
+              "time": "08:02",
+              "done": true
+            },
+            {
+              "label": "Loading bay",
+              "time": "08:14 · 6 min stop",
+              "done": true
+            },
+            {
+              "label": "Back at Depot",
+              "time": "Expected 08:40",
+              "done": false
+            }
+          ]
+        }
+      },
+      {
+        "id": "battery_meter",
+        "name": "Battery meter",
+        "purpose": "Charge left and how far it goes.",
+        "layout": "meter",
+        "data": {
+          "label": "UTV 21 battery",
+          "value": 18,
+          "max": 100,
+          "unit": "%"
+        }
+      },
+      {
+        "id": "vehicle_card",
+        "name": "Vehicle card",
+        "purpose": "One vehicle at a glance.",
+        "layout": "card",
+        "data": {
+          "title": "UTV 21",
+          "subtitle": "Stores · 2 min ago",
+          "value": "18% · 9 km",
+          "badge": "Low battery",
+          "tone": "warning"
+        }
+      }
+    ],
+    "rules": [
+      "Every position shows how old it is; a position over 5 minutes old says Offline.",
+      "Speed and distance always have units, in the site's system (km or miles).",
+      "A vehicle's colour on the map follows the vehicle, not its rank, and keeps its label.",
+      "A geofence alert says which vehicle, which zone, and what to do."
+    ],
+    "words": [
+      {
+        "say": "vehicle",
+        "avoid": "asset"
+      },
+      {
+        "say": "trip",
+        "avoid": "journey session"
+      },
+      {
+        "say": "zone",
+        "avoid": "polygon"
+      }
+    ]
+  },
+  {
+    "id": "buildings",
+    "name": "Smart buildings and venues",
+    "icon": "Building2",
+    "summary": "Floors, rooms, occupancy, people flow, desks and building systems.",
+    "tables": [
+      {
+        "id": "space",
+        "name": "Space",
+        "align": "left",
+        "format": "Floor, then the room name.",
+        "samples": [
+          "L3 · Meeting B",
+          "L1 · Lobby",
+          "L2 · Lab"
+        ]
+      },
+      {
+        "id": "occupancy",
+        "name": "Occupancy",
+        "align": "right",
+        "format": "People and capacity; percent beside it.",
+        "samples": [
+          "18 of 24 · 75%",
+          "4 of 10 · 40%",
+          "62 of 60 · 103%"
+        ]
+      },
+      {
+        "id": "temp",
+        "name": "Temperature",
+        "align": "right",
+        "format": "One decimal with the unit.",
+        "samples": [
+          "21.4 °C",
+          "23.9 °C",
+          "19.8 °C"
+        ]
+      },
+      {
+        "id": "co2",
+        "name": "CO₂",
+        "align": "right",
+        "format": "ppm, with the state word.",
+        "samples": [
+          "620 ppm · Good",
+          "1,120 ppm · High",
+          "840 ppm · Fair"
+        ]
+      }
+    ],
+    "forms": [
+      {
+        "id": "room",
+        "label": "Room",
+        "kind": "select",
+        "options": [
+          "L3 · Meeting A",
+          "L3 · Meeting B",
+          "L2 · Lab"
+        ],
+        "hint": "Only rooms you can book are shown."
+      },
+      {
+        "id": "people",
+        "label": "Number of people",
+        "kind": "number",
+        "placeholder": "e.g. 6",
+        "hint": "We suggest a room that fits."
+      },
+      {
+        "id": "issue",
+        "label": "What's wrong?",
+        "kind": "text",
+        "placeholder": "e.g. Too warm in Meeting B",
+        "hint": "Facilities see it straight away."
+      }
+    ],
+    "statuses": [
+      {
+        "id": "free",
+        "label": "Free",
+        "tone": "success",
+        "meaning": "Nobody in it, nothing booked."
+      },
+      {
+        "id": "busy",
+        "label": "In use",
+        "tone": "secondary",
+        "meaning": "People in it or booked now."
+      },
+      {
+        "id": "crowded",
+        "label": "Over capacity",
+        "tone": "warning",
+        "meaning": "More people than it's meant for."
+      },
+      {
+        "id": "fault",
+        "label": "Fault",
+        "tone": "destructive",
+        "meaning": "A building system needs attention."
+      }
+    ],
+    "charts": [
+      {
+        "id": "people",
+        "name": "People in the building",
+        "unit": "",
+        "labels": [
+          "08",
+          "10",
+          "12",
+          "14",
+          "16",
+          "18"
+        ],
+        "values": [
+          120,
+          410,
+          520,
+          480,
+          350,
+          90
+        ]
+      },
+      {
+        "id": "desks",
+        "name": "Desk use",
+        "unit": "%",
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri"
+        ],
+        "values": [
+          58,
+          81,
+          84,
+          77,
+          39
+        ]
+      }
+    ],
+    "components": [
+      {
+        "id": "room_row",
+        "name": "Room row",
+        "purpose": "One room: who's in it and how it feels.",
+        "layout": "row",
+        "data": {
+          "title": "L3 · Meeting B",
+          "subtitle": "21.4 °C · 620 ppm",
+          "value": "18 of 24",
+          "badge": "In use",
+          "tone": "secondary"
+        }
+      },
+      {
+        "id": "occupancy_meter",
+        "name": "Occupancy meter",
+        "purpose": "People against capacity for a space.",
+        "layout": "meter",
+        "data": {
+          "label": "Level 3",
+          "value": 142,
+          "max": 180,
+          "unit": "people"
+        }
+      },
+      {
+        "id": "space_header",
+        "name": "Space header",
+        "purpose": "A floor or room with its key facts.",
+        "layout": "header",
+        "data": {
+          "name": "Level 3",
+          "facts": [
+            {
+              "label": "Rooms",
+              "value": "14"
+            },
+            {
+              "label": "People",
+              "value": "142"
+            },
+            {
+              "label": "Temperature",
+              "value": "21.6 °C"
+            }
+          ]
+        }
+      },
+      {
+        "id": "visit_timeline",
+        "name": "Visit timeline",
+        "purpose": "A visitor's way through the building.",
+        "layout": "timeline",
+        "data": {
+          "steps": [
+            {
+              "label": "Checked in at reception",
+              "time": "09:02",
+              "done": true
+            },
+            {
+              "label": "Escorted to L3",
+              "time": "09:06",
+              "done": true
+            },
+            {
+              "label": "Checked out",
+              "time": "Not yet",
+              "done": false
+            }
+          ]
+        }
+      }
+    ],
+    "rules": [
+      "Show people as counts and flows, never as identifiable individuals.",
+      "Floor plans always have a text or table version for screen readers.",
+      "Occupancy shows people and capacity, not just a colour.",
+      "Readings show their unit, their state in words, and when they were taken."
+    ],
+    "words": [
+      {
+        "say": "people",
+        "avoid": "occupants"
+      },
+      {
+        "say": "room",
+        "avoid": "asset space"
+      },
+      {
+        "say": "too warm",
+        "avoid": "thermal deviation"
+      }
+    ]
+  },
+  {
+    "id": "environment",
+    "name": "Environmental monitoring",
+    "icon": "Leaf",
+    "summary": "Sensors and readings for air, water, noise and weather, with thresholds and alerts.",
+    "tables": [
+      {
+        "id": "sensor",
+        "name": "Sensor",
+        "align": "left",
+        "format": "Sensor ID and where it is.",
+        "samples": [
+          "S-4 · North fence",
+          "S-11 · River inlet",
+          "S-2 · Roof"
+        ],
+        "mono": true
+      },
+      {
+        "id": "reading",
+        "name": "Reading",
+        "align": "right",
+        "format": "Value with unit, then the state word.",
+        "samples": [
+          "38 µg/m³ · Moderate",
+          "7.2 pH · Normal",
+          "71 dB · High"
+        ]
+      },
+      {
+        "id": "limit",
+        "name": "Limit",
+        "align": "right",
+        "format": "The threshold that applies here.",
+        "samples": [
+          "50 µg/m³",
+          "6.5–8.5 pH",
+          "65 dB (day)"
+        ]
+      },
+      {
+        "id": "taken",
+        "name": "Taken",
+        "align": "left",
+        "format": "Local time; minutes ago when recent.",
+        "samples": [
+          "4 min ago",
+          "Today 09:10",
+          "Yesterday 22:40"
+        ]
+      }
+    ],
+    "forms": [
+      {
+        "id": "threshold",
+        "label": "Alert above",
+        "kind": "number",
+        "placeholder": "e.g. 50",
+        "hint": "In the sensor's unit. Uses the legal limit if empty."
+      },
+      {
+        "id": "period",
+        "label": "Average over",
+        "kind": "select",
+        "options": [
+          "15 minutes",
+          "1 hour",
+          "24 hours"
+        ],
+        "hint": "Limits are often set for an average, not a single reading."
+      },
+      {
+        "id": "notes",
+        "label": "Field note",
+        "kind": "text",
+        "placeholder": "What you saw on site",
+        "hint": "Saved with the reading."
+      }
+    ],
+    "statuses": [
+      {
+        "id": "normal",
+        "label": "Normal",
+        "tone": "success",
+        "meaning": "Within the limit."
+      },
+      {
+        "id": "moderate",
+        "label": "Moderate",
+        "tone": "secondary",
+        "meaning": "Near the limit; keep watching."
+      },
+      {
+        "id": "exceeded",
+        "label": "Limit exceeded",
+        "tone": "destructive",
+        "meaning": "Above the limit; the response plan applies."
+      },
+      {
+        "id": "no_data",
+        "label": "No data",
+        "tone": "warning",
+        "meaning": "The sensor hasn't reported."
+      }
+    ],
+    "charts": [
+      {
+        "id": "pm25",
+        "name": "PM2.5 per hour",
+        "unit": "µg/m³",
+        "labels": [
+          "06",
+          "09",
+          "12",
+          "15",
+          "18",
+          "21"
+        ],
+        "values": [
+          18,
+          34,
+          41,
+          38,
+          52,
+          29
+        ]
+      },
+      {
+        "id": "noise",
+        "name": "Noise per day",
+        "unit": "dB",
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri"
+        ],
+        "values": [
+          61,
+          63,
+          66,
+          71,
+          62
+        ]
+      }
+    ],
+    "components": [
+      {
+        "id": "reading_row",
+        "name": "Reading row",
+        "purpose": "One sensor's latest reading against its limit.",
+        "layout": "row",
+        "data": {
+          "title": "S-4 · North fence",
+          "subtitle": "PM2.5 · 1 h average",
+          "value": "38 µg/m³",
+          "badge": "Moderate",
+          "tone": "secondary"
+        }
+      },
+      {
+        "id": "limit_meter",
+        "name": "Limit meter",
+        "purpose": "How close a reading is to its limit.",
+        "layout": "meter",
+        "data": {
+          "label": "PM2.5 today",
+          "value": 38,
+          "max": 50,
+          "unit": "µg/m³"
+        }
+      },
+      {
+        "id": "incident_timeline",
+        "name": "Incident timeline",
+        "purpose": "An exceedance from alert to closed.",
+        "layout": "timeline",
+        "data": {
+          "steps": [
+            {
+              "label": "Limit exceeded at S-4",
+              "time": "18:00 · 52 µg/m³",
+              "done": true
+            },
+            {
+              "label": "Site manager notified",
+              "time": "18:02",
+              "done": true
+            },
+            {
+              "label": "Back under the limit",
+              "time": "Not yet",
+              "done": false
+            }
+          ]
+        }
+      }
+    ],
+    "rules": [
+      "Every reading has its unit, its averaging period and when it was taken.",
+      "Say the state in words next to the colour; never colour alone.",
+      "Heat scales go light to dark for low to high, with a legend and units.",
+      "Missing data shows as a gap, never as zero."
+    ],
+    "words": [
+      {
+        "say": "reading",
+        "avoid": "datapoint"
+      },
+      {
+        "say": "limit",
+        "avoid": "threshold value"
+      },
+      {
+        "say": "air quality",
+        "avoid": "AQ index metric"
+      }
+    ]
+  },
+  {
+    "id": "industrial",
+    "name": "Industrial IoT and operations",
+    "icon": "Factory",
+    "summary": "Machines, lines and devices on a site: status, alarms, work orders and uptime.",
+    "tables": [
+      {
+        "id": "machine",
+        "name": "Machine",
+        "align": "left",
+        "format": "Line and machine name.",
+        "samples": [
+          "Line 2 · Press 4",
+          "Line 1 · Conveyor",
+          "Pump house · P-3"
+        ]
+      },
+      {
+        "id": "uptime",
+        "name": "Uptime",
+        "align": "right",
+        "format": "Percent for the shift.",
+        "samples": [
+          "98.2%",
+          "86.0%",
+          "100%"
+        ]
+      },
+      {
+        "id": "output",
+        "name": "Output",
+        "align": "right",
+        "format": "Units per hour, with the target.",
+        "samples": [
+          "412 / 450 per h",
+          "980 / 900 per h",
+          "0 / 300 per h"
+        ]
+      },
+      {
+        "id": "alarm",
+        "name": "Last alarm",
+        "align": "left",
+        "format": "Code, words, how long ago.",
+        "samples": [
+          "E-21 Overheat · 4 min",
+          "None today",
+          "E-03 Jam · 1 h"
+        ]
+      }
+    ],
+    "forms": [
+      {
+        "id": "work_order",
+        "label": "What needs doing?",
+        "kind": "text",
+        "placeholder": "e.g. Replace belt on Conveyor 1",
+        "hint": "Maintenance sees it in their queue."
+      },
+      {
+        "id": "priority",
+        "label": "Priority",
+        "kind": "select",
+        "options": [
+          "Safety: now",
+          "Stops the line: today",
+          "Can wait: this week"
+        ],
+        "hint": "Safety issues also page the shift lead."
+      },
+      {
+        "id": "downtime",
+        "label": "Downtime (minutes)",
+        "kind": "number",
+        "placeholder": "e.g. 25",
+        "hint": "Leave empty if the line kept running."
+      }
+    ],
+    "statuses": [
+      {
+        "id": "running",
+        "label": "Running",
+        "tone": "success",
+        "meaning": "Producing normally."
+      },
+      {
+        "id": "idle",
+        "label": "Idle",
+        "tone": "secondary",
+        "meaning": "On, not producing."
+      },
+      {
+        "id": "maintenance",
+        "label": "Maintenance",
+        "tone": "warning",
+        "meaning": "Stopped on purpose for work."
+      },
+      {
+        "id": "alarm",
+        "label": "Alarm",
+        "tone": "destructive",
+        "meaning": "Stopped by a fault; action needed."
+      }
+    ],
+    "charts": [
+      {
+        "id": "oee",
+        "name": "OEE per shift",
+        "unit": "%",
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri"
+        ],
+        "values": [
+          72,
+          78,
+          69,
+          81,
+          76
+        ]
+      },
+      {
+        "id": "alarms",
+        "name": "Alarms per day",
+        "unit": "",
+        "labels": [
+          "Mon",
+          "Tue",
+          "Wed",
+          "Thu",
+          "Fri"
+        ],
+        "values": [
+          12,
+          8,
+          15,
+          6,
+          9
+        ]
+      }
+    ],
+    "components": [
+      {
+        "id": "machine_row",
+        "name": "Machine row",
+        "purpose": "One machine: state, output, last alarm.",
+        "layout": "row",
+        "data": {
+          "title": "Line 2 · Press 4",
+          "subtitle": "E-21 Overheat · 4 min ago",
+          "value": "412 / 450 per h",
+          "badge": "Alarm",
+          "tone": "destructive"
+        }
+      },
+      {
+        "id": "shift_summary",
+        "name": "Shift summary",
+        "purpose": "What a shift produced and lost.",
+        "layout": "summary",
+        "data": {
+          "lines": [
+            {
+              "label": "Planned",
+              "value": "3,600 units"
+            },
+            {
+              "label": "Made",
+              "value": "3,312 units"
+            },
+            {
+              "label": "Downtime",
+              "value": "38 min"
+            }
+          ],
+          "total": {
+            "label": "OEE",
+            "value": "76%"
+          }
+        }
+      },
+      {
+        "id": "alarm_timeline",
+        "name": "Alarm timeline",
+        "purpose": "An alarm from trip to fixed.",
+        "layout": "timeline",
+        "data": {
+          "steps": [
+            {
+              "label": "E-21 Overheat on Press 4",
+              "time": "10:12",
+              "done": true
+            },
+            {
+              "label": "Acknowledged by Lee",
+              "time": "10:14",
+              "done": true
+            },
+            {
+              "label": "Fixed and restarted",
+              "time": "Not yet",
+              "done": false
+            }
+          ]
+        }
+      },
+      {
+        "id": "line_header",
+        "name": "Line header",
+        "purpose": "A production line with its key facts.",
+        "layout": "header",
+        "data": {
+          "name": "Line 2",
+          "facts": [
+            {
+              "label": "Shift",
+              "value": "Early"
+            },
+            {
+              "label": "OEE",
+              "value": "76%"
+            },
+            {
+              "label": "Open alarms",
+              "value": "1"
+            }
+          ]
+        }
+      }
+    ],
+    "rules": [
+      "An alarm says what stopped, why, and the first thing to do.",
+      "Safety alarms come first and can't be dismissed without acknowledging them.",
+      "Machine state is a word and an icon, never colour alone.",
+      "Live values show when they were last updated."
+    ],
+    "words": [
+      {
+        "say": "machine",
+        "avoid": "asset node"
+      },
+      {
+        "say": "alarm",
+        "avoid": "event code"
+      },
+      {
+        "say": "work order",
+        "avoid": "maintenance ticket entity"
+      }
+    ]
   }
 ]

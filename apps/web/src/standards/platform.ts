@@ -2,6 +2,7 @@
 // from. Real reference data, not demo data: the server ships it too (services/platform-api/internal/standards/data,
 // generated from here by src/test/catalogSync.test.ts).
 import type { DesignSystemVersion } from "../api/standards";
+import { defaultMaps } from "./components";
 
 export const PLATFORM_RULES = [
   "One primary action per screen, for the screen's main job.",
@@ -22,6 +23,8 @@ export const defaultVersion = (): Omit<DesignSystemVersion, "version" | "state" 
     { kind: "charts", library: "none", status: "guidance", reason: "Choose one when a product needs charts." },
     { kind: "editor", library: "none", status: "guidance", reason: "Choose one when a product needs rich text." },
     { kind: "diagrams", library: "none", status: "guidance", reason: "Choose one when a product needs diagrams." },
+    { kind: "maps", library: "none", status: "guidance", reason: "Choose one when a product needs maps. Prototypes draw maps offline either way." },
+    { kind: "spatial", library: "none", status: "guidance", reason: "Choose one when a product needs heatmaps, trajectories or large spatial data." },
   ],
   components: [
     { id: "button", name: "Button", from: "shadcn", status: "proposed" },
@@ -36,4 +39,5 @@ export const defaultVersion = (): Omit<DesignSystemVersion, "version" | "state" 
   rules: PLATFORM_RULES.map((text, i) => ({ id: `p${i}`, text, source: "platform", status: "guidance" })),
   domains: [],
   styles: {},
+  maps: defaultMaps(),
 });

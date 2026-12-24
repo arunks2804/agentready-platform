@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 
 from .gateway import GatewayClient
 from .runner import AgentResult, run_json_agent
-from .schemas import ComponentEdit, DesignBrief, DesignSystemProposal
+from .schemas import ComponentEdit, ComponentSpec, DesignBrief, DesignSystemProposal, GapCheck
 from .specs import default_dirs, load_spec
 from .stages import data
 
@@ -179,8 +179,65 @@ async def ask_component(inp: dict, gateway: GatewayClient) -> AgentResult:
     return await run_json_agent(spec, ComponentEdit, user, gateway=gateway)
 
 
+def _catalog_components() -> list[dict]:
+    """The catalog's components, compact: id, title, family and what it's for."""
+    return [
+        {k: c[k] for k in ("id", "title", "group", "about") if k in c}
+        for c in _component_options()
+        if isinstance(c, dict)
+    ]
+
+
+async def component_spec(inp: dict, gateway: GatewayClient) -> AgentResult:
+    """A reviewable spec for a component the team described in their own words; nothing is saved."""
+    comp = inp.get("component") or {}
+    if not str(comp.get("name") or "").strip() or not str(comp.get("about") or "").strip():
+        raise TaskError("the component needs a name and a description")
+    spec = load_spec(AGENT)
+    user = "\n\n".join(
+        [
+            data("design_system", _dump(inp.get("design_system") or {}, 2000)),
+            data("component", _dump({k: str(comp.get(k) or "")[:1500] for k in ("name", "family", "about")}, 2000)),
+            data("products", _dump(_products(inp.get("products") or []), 4000)),
+            data("catalog_components", _dump(_catalog_components(), 8000)),
+            "Follow 'Components: specs and gaps'. Draft the spec for this component. If a catalog component is close,"
+            " name its id in `similar` and build on it. Return only the ComponentSpec JSON object.",
+        ]
+    )
+    return await run_json_agent(spec, ComponentSpec, user, gateway=gateway)
+
+
+async def gap_check(inp: dict, gateway: GatewayClient) -> AgentResult:
+    """Which components the products need that the design system doesn't have yet, now or later."""
+    spec = load_spec(AGENT)
+    have = [
+        {k: str(c.get(k) or "")[:300] for k in ("id", "name", "stage", "family", "about") if c.get(k)}
+        for c in (inp.get("components") or [])[:200]
+        if isinstance(c, dict)
+    ]
+    user = "\n\n".join(
+        [
+            data("design_system", _dump(inp.get("design_system") or {}, 2000)),
+            data("company", _dump(inp.get("company") or {}, 6000)),
+            data("products", _dump(_products(inp.get("products") or []), 6000)),
+            data("has_components", _dump(have, 8000)),
+            data("catalog_components", _dump(_catalog_components(), 8000)),
+            "Follow 'Components: specs and gaps'. List up to 8 gaps, most needed first. Use a catalog id in"
+            " `component` when one fits; otherwise describe a new one in `custom`. Skip what it already has (any"
+            " stage). Return only the GapCheck JSON object.",
+        ]
+    )
+    known = {c["id"] for c in _component_options() if isinstance(c, dict)}
+    result = await run_json_agent(spec, GapCheck, user, gateway=gateway)
+    # A gap that names an unknown catalog id is dropped, not guessed at.
+    result.output["gaps"] = [g for g in result.output.get("gaps", []) if g.get("custom") or g.get("component") in known]
+    return result
+
+
 TASKS: dict[str, Callable[[dict, GatewayClient], Awaitable[AgentResult]]] = {
     "design_system.propose": propose,
     "design_system.ask_component": ask_component,
     "design_system.brief": brief,
+    "design_system.component_spec": component_spec,
+    "design_system.gap_check": gap_check,
 }

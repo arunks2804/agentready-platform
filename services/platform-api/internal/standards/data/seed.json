@@ -37,7 +37,7 @@
     ],
     "scale": "40,000 merchants, about 2 million payments a day, growing 8% a month",
     "updated_by": "ada",
-    "updated_at": "2026-12-02T15:27:32.210Z"
+    "updated_at": "2026-12-03T07:15:55.307Z"
   },
   "design_systems": [
     {
@@ -51,7 +51,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-04-27T15:27:32.203Z",
+          "published_at": "2026-04-28T07:15:55.302Z",
           "published_by": "dana",
           "changelog": [
             "First version, proposed by the Design System agent and refined by Dana."
@@ -252,7 +252,7 @@
         {
           "version": 2,
           "state": "published",
-          "published_at": "2026-12-09T15:27:32.203Z",
+          "published_at": "2026-12-10T07:15:55.303Z",
           "published_by": "dana",
           "changelog": [
             "Brand refresh: Nova green replaces indigo.",
@@ -786,7 +786,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-08-25T15:27:32.210Z",
+          "published_at": "2026-08-26T07:15:55.307Z",
           "published_by": "dana",
           "changelog": [
             "Imported from the ops team's existing MUI theme."
@@ -966,7 +966,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-10-24T15:27:32.210Z",
+          "published_at": "2026-10-25T07:15:55.307Z",
           "changelog": [
             "First version, from the stack of Nova's 7 existing services and the cloud decision."
           ],

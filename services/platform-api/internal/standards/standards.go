@@ -190,6 +190,7 @@ type DSVersion struct {
 	Rules       []map[string]any             `json:"rules"`
 	Domains     []json.RawMessage            `json:"domains"`
 	Styles      map[string]map[string]string `json:"styles"`
+	Maps        []map[string]any             `json:"maps,omitempty"`
 }
 
 type DesignSystem struct {
@@ -344,9 +345,16 @@ type DraftPatch struct {
 	Components []map[string]any             `json:"components"`
 	Domains    []json.RawMessage            `json:"domains"`
 	Styles     map[string]map[string]string `json:"styles"`
+	Maps       []map[string]any             `json:"maps"`
 }
 
 func (p DraftPatch) Check() error {
+	if err := CheckComponents(p.Components); err != nil {
+		return ErrBadRequest(err.Error())
+	}
+	if err := CheckMaps(p.Maps); err != nil {
+		return ErrBadRequest(err.Error())
+	}
 	if p.Brand != nil {
 		if s, _ := p.Brand["primary"].(string); !hex.MatchString(s) {
 			return ErrBadRequest("the brand's main colour must be a hex colour like #2563eb")
@@ -390,6 +398,9 @@ func (p DraftPatch) Apply(v *DSVersion) {
 	}
 	if p.Styles != nil {
 		v.Styles = p.Styles
+	}
+	if p.Maps != nil {
+		v.Maps = p.Maps
 	}
 }
 

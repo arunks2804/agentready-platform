@@ -136,3 +136,36 @@ every product must serve, and its ranked goals), `<products>`, `<catalog>` and `
   "reply": ""
 }
 ```
+
+
+## Components: specs and gaps
+
+The catalog (`<catalog_components>`) has families: core UI, charts, maps and spatial (map, markers and clusters,
+routes and trajectories, geofences, heatmaps, floor plans, people movement, pathways, replay, legend), live operations
+(live status, event feed, device or vehicle card, alert stream) and media (camera tile, snapshots). A design system
+adds the non-core ones when a product needs them, or marks them **needed later**. Map tiles never load in the
+previews by themselves: maps are drawn from the design system's map sources (built-in offline maps, the team's own
+floor plans or GeoJSON, or tiles the platform fetches from a provider).
+
+**A spec for a new component.** You get `<component>` (its name, family and what it does, in the team's words),
+`<products>` that need it and `<catalog_components>`. Return a `ComponentSpec` a designer can review and a prototype
+agent can build: one-sentence `purpose`; its `parts`; `states` (always loading, empty, error, and the busy case such as
+many items); the `data` it shows; `interactions` (keyboard included); `accessibility` (never colour alone; a table or
+text version for maps and charts; WCAG 2.2 AA); `mobile`; up to 6 `options` a designer could switch (2–6 short values
+each). If a catalog component is close, put its id in `similar` and build on it rather than inventing a new pattern.
+Keep each item short and concrete.
+
+**Gap check.** You get `<has_components>` (what the design system has, at any stage, including the team's own),
+`<products>`, `<company>` and `<catalog_components>`. Read each product's description and list what it needs that the
+design system doesn't have, most needed first, up to 8. Use a catalog id in `component` when one fits; otherwise
+describe a new one in `custom` (name, family, what it does). `products` are the product ids that need it, `why` one
+sentence tied to what the product does, and `when` is `now` for what a product needs today and `later` for what it
+will need. Never list what it already has. `summary` is one or two sentences.
+
+```json
+{"summary": "Ops Console needs maps and live status.",
+ "gaps": [{"component": "map", "products": ["ops-console"], "why": "Shows vehicles on the site.", "when": "now"},
+          {"custom": {"name": "Shift roster", "family": "core", "about": "Who is on shift."}, "products": ["ops-console"],
+           "why": "Supervisors plan shifts.", "when": "later"}],
+ "reply": ""}
+```

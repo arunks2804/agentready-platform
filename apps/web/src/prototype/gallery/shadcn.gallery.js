@@ -6,11 +6,18 @@ const { html, icons: I, Button, Badge, Card, CardHeader, CardTitle, CardDescript
   DialogHeader, DialogTitle, DialogDescription, DialogFooter, DialogClose, DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
   DropdownMenuItem, DropdownMenuSeparator, Tooltip, Alert, AlertTitle, AlertDescription, Progress, Skeleton, Separator, Avatar, Table,
   TableHeader, TableBody, TableRow, TableHead, TableCell, Empty, Link, StatCard, Popover, PopoverTrigger, PopoverContent, DatePicker,
-  FileUpload, Pagination, Breadcrumbs, Stepper, SideNav, SheetContent, React } = ui;
+  FileUpload, Pagination, Breadcrumbs, Stepper, SideNav, SheetContent, React, MapView, FloorPlan, MapMarkers, MapRoute, MapZone, MapHeat,
+  MapPeople, MapFlows, MapPath, MapLegend, ReplayTimeline, LineChart, Sparkline, Gauge, LiveStatus, LiveFeed, DeviceCard, AlertStream, CameraTile,
+  Snapshots, sitePoint } = ui;
 
-// DS is set by the host: { title, brand, domains, editable }. Each domain carries only the component groups the designer switched on.
+// DS is set by the host: { title, brand, domains, editable, enabled, custom }. Each domain carries only the component groups
+// the designer switched on; `enabled` lists the optional components (charts, maps, live, media) the design system has added,
+// and `custom` the team's own components that only have a spec so far.
 const CFG = typeof DS !== "undefined" ? DS : { title: "Component library", brand: "◆", domains: [] };
 const DOMAINS = CFG.domains || [];
+const ON = new Set(CFG.enabled || []);
+const CUSTOM = CFG.custom || [];
+const has = (...ids) => ids.some((id) => ON.has(id));
 
 ui.app({
   title: CFG.title || "Component library",
@@ -24,7 +31,12 @@ ui.app({
     { id: "data", label: "Data display", icon: "LayoutDashboard" },
     { id: "navigation", label: "Navigation", icon: "Menu" },
     { id: "overlays", label: "Overlays", icon: "Layers" },
+    ...(has("line_chart", "bar_chart", "sparkline", "gauge") ? [{ id: "charts", label: "Charts", icon: "BarChart3" }] : []),
+    ...(has("map", "marker", "route", "geofence", "heatmap", "floorplan", "movement", "pathway", "replay", "maplegend") ? [{ id: "maps", label: "Maps and spatial", icon: "MapPin" }] : []),
+    ...(has("live_status", "live_feed", "device_card", "alert_stream") ? [{ id: "live", label: "Live operations", icon: "Activity" }] : []),
+    ...(has("camera", "snapshots") ? [{ id: "media", label: "Media", icon: "Image" }] : []),
     { id: "patterns", label: "Patterns", icon: "Sparkles" },
+    ...(CUSTOM.length ? [{ id: "custom", label: "Your components", icon: "Blocks" }] : []),
     ...(DOMAINS.length ? [{ id: "domain", label: DOMAINS.length === 1 ? DOMAINS[0].name : "Domain", icon: "Blocks" }] : []),
   ],
 });
@@ -271,7 +283,7 @@ const DSection = (d, id, name, when, children) => html`<section data-component=$
   <div class="ds-demo rounded-xl border border-border bg-background p-6">${children}</div>
 </section>`;
 
-const BarChart = (c) => {
+const MiniBars = (c) => {
   const max = Math.max(...c.values) || 1;
   const fmtv = (v) => (c.unit === "€" ? "€" + v.toLocaleString("en-GB") : v.toLocaleString("en-GB") + (c.unit ? (c.unit === "%" ? "%" : " " + c.unit) : ""));
   return html`<figure class="grid gap-3">
@@ -342,12 +354,169 @@ ui.screen("domain", {
           <p class="mt-4 grid gap-1 text-xs text-muted-foreground">${d.tables.map((t) => html`<span><b class="font-medium text-foreground">${t.name}:</b> ${t.format}</span>`)}</p>`) : ""}
         ${d.forms ? DSection(d, "input", "Form fields", "labels above, a hint that says what's expected", html`<div class="grid max-w-md gap-5">${d.forms.map((f) => DomainField(d, f))}</div>`) : ""}
         ${d.statuses ? DSection(d, "badge", "Status badges", "a word and a colour, never colour alone", html`<div class="grid gap-3">${d.statuses.map((st) => html`<div class="flex items-center gap-3"><span class="w-40 shrink-0"><${Badge} variant=${st.tone}>${st.label}<//></span><span class="text-sm text-muted-foreground">${st.meaning}</span></div>`)}</div>`) : ""}
-        ${d.charts ? DSection(d, null, "Charts", "one measure per chart, with units", html`<div class="grid gap-8 md:grid-cols-2">${d.charts.map(BarChart)}</div>
+        ${d.charts ? DSection(d, null, "Charts", "one measure per chart, with units", html`<div class="grid gap-8 md:grid-cols-2">${d.charts.map(MiniBars)}</div>
           <p class="mt-4 text-xs text-muted-foreground">A simple stand-in drawn in your brand; the chosen charts library is used at the Build stage.</p>`) : ""}
         ${d.components ? DSection(d, "card", "Domain components", "made from the basic components, so a brand change updates them too", html`<div class="grid gap-8">${d.components.map((c) => html`<div class="grid gap-2"><div class="flex flex-wrap items-baseline gap-x-3"><h3 class="text-sm font-semibold">${c.name}</h3><span class="text-sm text-muted-foreground">${c.purpose}</span></div><div class="max-w-xl">${DomainComponent(c)}</div></div>`)}</div>`) : ""}
         ${d.rules ? DSection(d, null, "Rules and words", "agents follow these when they design for this domain", html`<ul class="grid list-disc gap-1.5 pl-5 text-sm">${d.rules.map((r) => html`<li>${r}</li>`)}</ul>
           <div class="mt-4 flex flex-wrap gap-2">${(d.words || []).map((w) => html`<span class="rounded-md bg-muted px-2 py-1 text-xs">Say <b class="font-medium">${w.say}</b>, not ${w.avoid}</span>`)}</div>`) : ""}
       `)}`,
     );
+  },
+});
+
+// ---------- Optional families: only the components the design system added ----------
+const When = (id, name, when, children, dont) => (ON.has(id) ? Section(id, name, when, children, dont) : "");
+const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+
+ui.screen("charts", {
+  title: "Charts",
+  render() {
+    return Page("Charts", "One measure per chart, with units. Light to dark means less to more; status colours only for status.", html`
+      ${When("line_chart", "Line chart", "a measure over time; up to four series, each named", html`
+        <${LineChart} label="Methane readings this week" unit="ppm" labels=${days} series=${[{ name: "North yard", values: [2.1, 2.4, 2.2, 3.1, 2.8, 2.3, 2.0] }, { name: "Depot", values: [1.6, 1.8, 1.7, 1.9, 2.4, 2.1, 1.8] }]}/>`, "two different units on one chart")}
+      ${When("bar_chart", "Bar chart", "one measure across a few categories or days", html`<${ui.BarChart} label="Trips per day" labels=${days} values=${[120, 140, 132, 151, 190, 240, 210]}/>`, "more than about 12 bars")}
+      ${When("sparkline", "Sparkline", "a trend next to a number, when the exact values don't matter", html`
+        <div class="flex flex-wrap gap-8">${[["Fleet uptime", "98.4%", [96, 97, 97, 98, 97, 99, 98]], ["Active vehicles", "42", [30, 34, 38, 41, 39, 44, 42]], ["Open alerts", "3", [9, 7, 6, 6, 4, 5, 3]]].map(([l, v, vals]) => html`
+          <div class="grid gap-1"><span class="text-sm text-muted-foreground">${l}</span><div class="flex items-end gap-3"><b class="text-2xl font-semibold tabular-nums">${v}</b><${Sparkline} values=${vals}/></div></div>`)}</div>`)}
+      ${When("gauge", "Sensor reading", "one live reading against its safe range; always with a word for the state", html`
+        <div class="flex flex-wrap gap-10"><${Gauge} label="Methane" value=${2.1} max=${10} unit="ppm" warn=${5} danger=${8}/><${Gauge} label="Battery temp" value=${41} max=${60} unit="°C" warn=${40} danger=${50}/><${Gauge} label="Tyre pressure" value=${3.4} max=${4} unit="bar" warn=${3.2} danger=${3.6}/></div>`, "colour alone for the state")}
+    `);
+  },
+});
+
+// Sample data on the sample site (metres from its centre), so maps have something real to show offline.
+const P = (pts) => pts.map(([x, y]) => sitePoint(x, y));
+const UTV_ROUTE = P([[-390, 45], [-210, 10], [-210, -140], [-60, -140], [150, -10], [150, 150], [300, 150], [380, 60]]);
+const UTV2 = P([[350, -180], [170, -180], [170, 120], [-190, 120], [-190, 230]]);
+const FLEET = [
+  { id: 1, at: sitePoint(-190, 0), label: "UTV 07", tone: "success" },
+  { id: 2, at: sitePoint(150, 150), label: "UTV 12", tone: "warning" },
+  { id: 3, at: sitePoint(300, -185), label: "UTV 03", tone: "success" },
+  { id: 4, at: sitePoint(-100, -185), label: "UTV 21", tone: "destructive" },
+  { id: 5, at: sitePoint(-95, -175), label: "UTV 22", tone: "success" },
+  { id: 6, at: sitePoint(250, 200), label: "Sensor S-4", tone: "default" },
+];
+const HEAT = Array.from({ length: 140 }, (_, i) => {
+  const a = (i * 137.5 * Math.PI) / 180, r = 18 + ((i * 7919) % 120);
+  const [cx, cy] = i % 3 ? [-100, -180] : [230, 180];
+  return [...sitePoint(cx + Math.cos(a) * r, cy + Math.sin(a) * r * 0.7), 1 + (i % 4)];
+});
+const ZONES = [
+  { polygon: P([[-160, -230], [-30, -230], [-30, -140], [-160, -140]]), label: "Charging", tone: "success" },
+  { polygon: P([[190, 160], [300, 160], [300, 240], [190, 240]]), label: "No entry", tone: "destructive" },
+];
+const MAPS = () => ui.useHost("maps", []);
+const ownMap = () => MAPS().find((m) => m.use === "map" && m.kind === "upload");
+
+ui.screen("maps", {
+  title: "Maps and spatial",
+  render() {
+    const [t, setT] = React.useState(0.45);
+    const [layers, setLayers] = React.useState({ heat: true, zones: true, fleet: true });
+    const toggle = (id) => setLayers((l) => ({ ...l, [id]: !l[id] }));
+    const own = ownMap(); // a hook: called once, at the top
+    const fit = own ? undefined : [...UTV_ROUTE, ...UTV2];
+    const people = [
+      { at: [14, 18], trail: [[4, 19], [9, 19], [12, 18]] }, { at: [30, 22], trail: [[18, 22], [24, 22]] }, { at: [34, 8], trail: [[28, 14], [31, 10]] },
+      { at: [50, 5] }, { at: [52, 14], trail: [[44, 22], [48, 18]] }, { at: [28, 30], trail: [[20, 22], [24, 26]] }, { at: [33, 28] }, { at: [42, 30] }, { at: [55, 28], tone: "warning", label: "Visitor" },
+    ];
+    return Page("Maps and spatial", "Where things are, where they went, and where it's busiest. Every layer works on a map and on a floor plan. Drag to move; Ctrl and scroll, or the buttons, to zoom.", html`
+      ${When("map", "Map", "the base for everything spatial; keep it quiet so the data stands out", html`
+        <${MapView} label="North Yard" height=${340} fit=${fit}>
+          ${has("geofence") && layers.zones ? ZONES.map((z) => html`<${MapZone} ...${z}/>`) : ""}
+          ${has("heatmap") && layers.heat ? html`<${MapHeat} points=${HEAT} radius=${45} label="Emissions"/>` : ""}
+          ${has("route") ? html`<${MapRoute} path=${UTV_ROUTE} label="UTV 07 today"/>` : ""}
+          ${has("marker") && layers.fleet ? html`<${MapMarkers} points=${FLEET}/>` : ""}
+          ${has("maplegend") ? html`<${MapLegend} title="North Yard" items=${[{ label: "Route", kind: "line" }, { label: "Charging zone", kind: "area", tone: "success" }, { label: "Needs a look", kind: "dot", tone: "warning" }]} scale=${has("heatmap") ? { low: "Low", high: "High", label: "Methane" } : undefined} layers=${[{ id: "fleet", label: "Vehicles", on: layers.fleet }, { id: "zones", label: "Zones", on: layers.zones }, { id: "heat", label: "Heatmap", on: layers.heat }]} onToggle=${toggle}/>` : ""}
+        <//>
+        <p class="mt-3 text-xs text-muted-foreground">${own ? "Your map: " + own.name + ". The sample layers are placed on the sample site." : "The sample site, drawn offline. Add your own site map, floor plan or a map provider in the Maps tab."}</p>`, "a busy, colourful base map under data")}
+      ${When("marker", "Markers", "things at a place; close ones group with a count; state is a word in the label too", html`
+        <${MapView} label="Vehicles" height=${260} fit=${fit}><${MapMarkers} points=${FLEET}/><//>`)}
+      ${When("route", "Routes and trajectories", "where something went, with direction; in a replay the part ahead is lighter", html`
+        <div class="grid gap-3"><${MapView} label="UTV 07 replay" height=${280} fit=${fit}>
+          <${MapRoute} path=${UTV2} tone="muted" label="UTV 12"/><${MapRoute} path=${UTV_ROUTE} progress=${t} label="UTV 07"/>
+        <//>${has("replay") ? "" : html`<input type="range" min="0" max="100" value=${t * 100} onInput=${(e) => setT(e.target.value / 100)} aria-label="Position along the route"/>`}</div>`)}
+      ${When("geofence", "Geofences and zones", "areas with a meaning; the name says what it means, not just the colour", html`
+        <${MapView} label="Zones" height=${260} fit=${fit}>${ZONES.map((z) => html`<${MapZone} ...${z}/>`)}<//>`, "more than a few overlapping zones")}
+      ${When("heatmap", "Heatmap", "where it's busiest or highest; always with a legend that says what and how much", html`
+        <${MapView} label="Emissions heatmap" height=${280} fit=${fit}><${MapHeat} points=${HEAT} radius=${45}/>${has("maplegend") ? html`<${MapLegend} scale=${{ low: "0 ppm", high: "8 ppm", label: "Methane" }}/>` : ""}<//>`, "a rainbow scale")}
+      ${When("floorplan", "Floor plan", "indoor spaces in metres; your own plan in the Maps tab", html`
+        <${FloorPlan} label="Level 2" height=${300}>
+          ${has("heatmap") ? html`<${MapHeat} points=${[[30, 10, 3], [34, 8, 4], [36, 12, 2], [28, 30, 3], [32, 28, 2], [52, 6, 2]]} radius=${4}/>` : ""}
+          ${has("pathway") ? html`<${MapPath} path=${[[4, 19], [15, 22], [43, 22], [43, 15], [52, 15]]} steps=${["Entrance", "Lobby", "Corridor", "Lifts", "Meeting B"]} label="To Meeting B"/>` : ""}
+          ${has("movement") ? html`<${MapPeople} people=${people}/>` : ""}
+        <//>`)}
+      ${When("movement", "People movement", "where people are and how they move; flows show how many went where", html`
+        <${FloorPlan} label="Level 2 flows" height=${280}>
+          <${MapFlows} flows=${[{ from: [4, 19], to: [15, 19], value: 120, label: "Entrance to Lobby: 120" }, { from: [15, 19], to: [34, 10], value: 80, label: "Lobby to Open office: 80" }, { from: [15, 19], to: [31, 30], value: 45, label: "Lobby to Café: 45" }, { from: [34, 10], to: [53, 5], value: 20, label: "Office to Meeting A: 20" }]}/>
+          <${MapPeople} people=${people}/>
+        <//>`, "show people as identifiable individuals without a reason")}
+      ${When("pathway", "Pathways and wayfinding", "the way to go, with numbered steps that match the written directions", html`
+        <div class="grid gap-4 md:grid-cols-[1fr_14rem]"><${FloorPlan} label="Way to Meeting B" height=${260}><${MapPath} path=${[[4, 19], [15, 22], [43, 22], [43, 15], [52, 15]]} steps=${["Entrance", "Lobby", "Corridor", "Lifts", "Meeting B"]}/><//>
+          <ol class="grid list-decimal gap-1.5 pl-5 text-sm"><li>Go in at the Entrance</li><li>Cross the Lobby</li><li>Follow the corridor</li><li>Pass the lifts</li><li>Meeting B is on your right</li></ol></div>`)}
+      ${When("replay", "Replay timeline", "play back a period; events on the track say what happened when", html`
+        <div class="grid gap-3">
+          ${has("map") ? html`<${MapView} label="Replay" height=${240} fit=${fit}><${MapRoute} path=${UTV_ROUTE} progress=${t} label="UTV 07"/><//>` : ""}
+          <${ReplayTimeline} start="2026-01-12T08:00:00" end="2026-01-12T12:00:00" value=${t} onChange=${setT} events=${[{ at: 0.22, label: "Stopped 6 min" }, { at: 0.6, label: "Entered No entry zone", tone: "destructive" }, { at: 0.83, label: "Charging" }]}/>
+        </div>`)}
+      ${When("maplegend", "Map legend and layers", "say what every colour and line means; let people switch layers off", html`
+        <${MapView} label="Legend" height=${240} fit=${fit}>${has("geofence") ? ZONES.map((z) => html`<${MapZone} ...${z}/>`) : ""}<${MapLegend} title="Layers" items=${[{ label: "Route", kind: "line" }, { label: "Zone", kind: "area", tone: "success" }, { label: "Walking path", kind: "path" }]} layers=${[{ id: "fleet", label: "Vehicles", on: layers.fleet }, { id: "zones", label: "Zones", on: layers.zones }]} onToggle=${toggle}/><//>`)}
+    `);
+  },
+});
+
+ui.screen("live", {
+  title: "Live operations",
+  render() {
+    const [alerts, setAlerts] = React.useState([
+      { id: 1, severity: "critical", title: "UTV 21 stopped in a No entry zone", where: "North Yard", time: "09:42" },
+      { id: 2, severity: "warning", title: "Battery below 20% on UTV 12", where: "Depot", time: "09:31" },
+      { id: 3, severity: "info", title: "Sensor S-4 back online", where: "Wash bay", time: "09:12" },
+    ]);
+    return Page("Live operations", "Data that changes while people watch. Say how fresh it is, put the most urgent first, and give every alert an action.", html`
+      ${When("live_status", "Live status", "on every live screen, so people know the data is current", html`<div class="flex flex-wrap gap-3"><${LiveStatus} text="42 vehicles" updated="3 s ago"/><${LiveStatus} live=${false} text="Connection lost" updated="2 min ago"/></div>`)}
+      ${When("live_feed", "Live event feed", "newest first; the time on the left; new items stand out briefly", html`
+        <${LiveFeed} items=${[{ time: "09:42", title: "UTV 21 entered No entry", detail: "North Yard · driver notified", tone: "destructive", fresh: true }, { time: "09:38", title: "UTV 07 finished route 4", detail: "12.4 km · 41 min", tone: "success" }, { time: "09:31", title: "Battery low on UTV 12", detail: "18% · 2 km to charging", tone: "warning" }, { time: "09:12", title: "Sensor S-4 online", tone: "muted" }]}/>`)}
+      ${When("device_card", "Device and vehicle status", "one card per vehicle or sensor; state first, then the facts", html`
+        <div class="grid gap-4 md:grid-cols-3">
+          <${DeviceCard} name="UTV 07" kind="Utility vehicle" status=${{ label: "Driving", tone: "success" }} battery=${76} signal=${4} updated="3 s ago" facts=${[{ label: "Speed", value: "18 km/h" }, { label: "Driver", value: "A. Jansen" }, { label: "Zone", value: "North Yard" }, { label: "Today", value: "12.4 km" }]}/>
+          <${DeviceCard} name="UTV 12" kind="Utility vehicle" status=${{ label: "Low battery", tone: "warning" }} battery=${18} signal=${3} updated="9 s ago" facts=${[{ label: "Speed", value: "0 km/h" }, { label: "Zone", value: "Depot" }]}/>
+          <${DeviceCard} name="Sensor S-4" kind="Methane sensor" status=${{ label: "Online", tone: "success" }} signal=${2} updated="1 min ago" facts=${[{ label: "Reading", value: "2.1 ppm" }, { label: "Range", value: "0 to 8 ppm" }]}/>
+        </div>`)}
+      ${When("alert_stream", "Alert stream", "most severe first; a word for the severity; every alert can be acknowledged", html`
+        <${AlertStream} alerts=${alerts} onAck=${(id) => { setAlerts((a) => a.map((x) => (x.id === id ? { ...x, acked: true } : x))); ui.toast("Alert acknowledged", { tone: "success" }); }}/>`, "colour alone for severity")}
+    `);
+  },
+});
+
+ui.screen("media", {
+  title: "Media",
+  render() {
+    return Page("Media", "Camera feeds and pictures. Prototypes have no network, so feeds are stand-in frames; real video comes at the Build stage.", html`
+      ${When("camera", "Camera tile", "name, live state and time on every feed", html`<div class="grid gap-4 md:grid-cols-3"><${CameraTile} name="Gate 1" time="09:42:18"/><${CameraTile} name="Charging bay" time="09:42:18"/><${CameraTile} name="Wash bay" status="Offline" tone="muted"/></div>`)}
+      ${When("snapshots", "Snapshots", "pictures from one event, with when each was taken", html`<${Snapshots} items=${[{ caption: "Front", time: "09:42" }, { caption: "Left side", time: "09:42" }, { caption: "Tyre", time: "09:43" }, { caption: "Load", time: "09:44" }]} onOpen=${(i) => ui.toast("Snapshot " + (i + 1) + " opened")}/>`)}
+    `);
+  },
+});
+
+// ---------- The team's own components: specs until they're built ----------
+const STAGE = { later: "Needed later", planned: "Planned", proposed: "Spec drafted", approved: "Approved", built: "Built" };
+ui.screen("custom", {
+  title: "Your components",
+  render() {
+    return Page("Your components", "Components your team described. Each has a spec the agents build from at the Build stage; until then, this is what they'll be.", html`
+      ${CUSTOM.map((c) => html`<section class="grid gap-3">
+        <div class="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+          <h2 class="flex items-center gap-2 text-base font-semibold">${c.name} <${Badge} variant=${c.stage === "built" ? "success" : c.stage === "approved" ? "default" : "secondary"}>${STAGE[c.stage] || c.stage}<//></h2>
+          <p class="text-sm text-muted-foreground">${c.about}</p>
+        </div>
+        <div class="rounded-xl border border-dashed border-border bg-background p-6">
+          ${c.spec ? html`<div class="grid gap-5 md:grid-cols-2">
+            ${[["Parts", c.spec.parts], ["States", c.spec.states], ["Data it shows", c.spec.data], ["Interactions", c.spec.interactions], ["Accessibility", c.spec.accessibility], ["On phones", c.spec.mobile]].filter(([, v]) => v && v.length).map(([t, v]) => html`
+              <div class="grid gap-1.5"><h3 class="text-sm font-semibold">${t}</h3><ul class="grid list-disc gap-1 pl-5 text-sm text-muted-foreground">${v.map((x) => html`<li>${x}</li>`)}</ul></div>`)}
+          </div>` : html`<p class="text-sm text-muted-foreground">No spec yet. Ask the agent to draft one in the Component list tab.</p>`}
+        </div>
+      </section>`)}
+    `);
   },
 });

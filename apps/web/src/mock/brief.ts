@@ -7,7 +7,11 @@ const WORDS: Record<string, string[]> = {
   retail: ["shop", "store", "cart", "order", "loyalty", "stamp", "catalog", "ecommerce", "e-commerce"],
   healthcare: ["health", "patient", "doctor", "clinic", "appointment", "medic", "care", "hospital", "therapy"],
   energy: ["energy", "meter", "tariff", "solar", "emission", "electric", "carbon", "grid"],
-  logistics: ["parcel", "delivery", "shipping", "route", "fleet", "warehouse", "tracking"],
+  logistics: ["parcel", "delivery", "shipping", "warehouse", "tracking"],
+  fleet: ["utv", "vehicle", "fleet", "trajectory", "geofence", "driver", "mobility", "telematics"],
+  buildings: ["floor", "building", "occupancy", "venue", "room", "desk", "people movement", "footfall"],
+  environment: ["air quality", "pollution", "noise", "sensor", "emission", "weather", "water quality"],
+  industrial: ["machine", "factory", "plant", "production", "oee", "alarm", "iot", "manufactur"],
   saas: ["admin", "seat", "subscription", "dashboard", "workspace", "b2b"],
 };
 

@@ -45,6 +45,18 @@
       "library": "none",
       "status": "guidance",
       "reason": "Choose one when a product needs diagrams."
+    },
+    {
+      "kind": "maps",
+      "library": "none",
+      "status": "guidance",
+      "reason": "Choose one when a product needs maps. Prototypes draw maps offline either way."
+    },
+    {
+      "kind": "spatial",
+      "library": "none",
+      "status": "guidance",
+      "reason": "Choose one when a product needs heatmaps, trajectories or large spatial data."
     }
   ],
   "components": [
@@ -137,5 +149,31 @@
     }
   ],
   "domains": [],
-  "styles": {}
+  "styles": {},
+  "maps": [
+    {
+      "id": "sample_site",
+      "name": "Sample site (offline)",
+      "kind": "builtin",
+      "use": "map",
+      "builtin": "sample_site",
+      "status": "guidance"
+    },
+    {
+      "id": "world",
+      "name": "World (offline, Natural Earth)",
+      "kind": "builtin",
+      "use": "map",
+      "builtin": "world",
+      "status": "guidance"
+    },
+    {
+      "id": "sample_floor",
+      "name": "Sample floor (offline)",
+      "kind": "builtin",
+      "use": "floor",
+      "builtin": "sample_floor",
+      "status": "guidance"
+    }
+  ]
 }

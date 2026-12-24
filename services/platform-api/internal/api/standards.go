@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/maptiles"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
 	st "github.com/arunks2804/agentready-platform/services/platform-api/internal/standards"
 )
@@ -41,6 +44,8 @@ func (s *Server) standardsRoutes(r chi.Router) {
 	r.Get("/libraries", func(w http.ResponseWriter, _ *http.Request) { writeRaw(w, st.LibrariesJSON) })
 	r.Get("/domain-packs", func(w http.ResponseWriter, _ *http.Request) { writeRaw(w, st.DomainsJSON) })
 	r.Get("/component-options", func(w http.ResponseWriter, _ *http.Request) { writeRaw(w, st.OptionsJSON) })
+	r.Get("/map-providers", s.mapProviders)
+	r.Get("/map-tiles/{provider}/{z}/{x}/{y}", s.mapTile)
 	r.Get("/design-systems", s.listDesignSystems)
 	r.Get("/design-systems/{id}", s.getDesignSystem)
 	r.Patch("/design-systems/{id}/draft", s.saveDraft)
@@ -61,6 +66,8 @@ func (s *Server) standardsRoutes(r chi.Router) {
 func (s *Server) agentRoutes(r chi.Router) {
 	r.Post("/design-systems", s.createDesignSystem)
 	r.Post("/design-systems/brief", s.designBrief)
+	r.Post("/design-systems/{id}/components/spec", s.componentSpec)
+	r.Post("/design-systems/{id}/gap-check", s.gapCheck)
 	r.Post("/design-systems/{id}/components/{component}/ask", s.askComponent)
 }
 
@@ -745,4 +752,184 @@ func (s *Server) decideProduct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, p)
+}
+
+// ---------- maps ----------
+
+func (s *Server) mapProviders(w http.ResponseWriter, _ *http.Request) {
+	if s.Tiles == nil {
+		writeJSON(w, http.StatusOK, []maptiles.Provider{})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.Tiles.List())
+}
+
+// mapTile fetches one map tile from a provider for a preview. The browser hands it to the sandboxed preview.
+func (s *Server) mapTile(w http.ResponseWriter, r *http.Request) {
+	if s.Tiles == nil {
+		problem(w, http.StatusServiceUnavailable, "maps off", "map tiles aren't set up on this platform")
+		return
+	}
+	n := func(k string) int {
+		v, err := strconv.Atoi(chi.URLParam(r, k))
+		if err != nil {
+			return -1
+		}
+		return v
+	}
+	t, err := s.Tiles.Get(r.Context(), chi.URLParam(r, "provider"), n("z"), n("x"), n("y"))
+	switch {
+	case errors.Is(err, maptiles.ErrUnknown), errors.Is(err, maptiles.ErrBadTile):
+		problem(w, http.StatusNotFound, "not found", err.Error())
+	case errors.Is(err, maptiles.ErrNoKey):
+		problem(w, http.StatusServiceUnavailable, "no key", "store the provider's key in the Keychain and run make secrets")
+	case err != nil:
+		problem(w, http.StatusBadGateway, "map provider unavailable", maptiles.ErrUpstream.Error())
+	default:
+		w.Header().Set("Content-Type", t.Type)
+		w.Header().Set("Cache-Control", "private, max-age=86400")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		_, _ = w.Write(t.Data)
+	}
+}
+
+// ---------- components: specs for new ones, and gaps against the products ----------
+
+const maxSpecText = 1_500
+
+var families = []string{"core", "charts", "maps", "live", "media", "other"}
+
+// componentSpec asks the Design System agent to draft a spec for a component the team described. Nothing is saved:
+// the designer reviews it and adds it to the draft.
+func (s *Server) componentSpec(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "editing a design system", "design-lead"); !ok {
+		return
+	}
+	var in struct {
+		Name     string   `json:"name"`
+		Family   string   `json:"family"`
+		About    string   `json:"about"`
+		Products []string `json:"products"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Name, in.About = strings.TrimSpace(in.Name), strings.TrimSpace(in.About)
+	switch {
+	case in.Name == "" || len(in.Name) > 80:
+		problem(w, http.StatusBadRequest, "bad request", "give the component a name of up to 80 characters")
+		return
+	case in.About == "" || len(in.About) > maxSpecText:
+		problem(w, http.StatusBadRequest, "bad request", "say what it does in up to 1,500 characters")
+		return
+	case !slices.Contains(families, in.Family):
+		problem(w, http.StatusBadRequest, "bad request", "unknown family")
+		return
+	case len(in.Products) > 50:
+		problem(w, http.StatusBadRequest, "bad request", "too many products")
+		return
+	}
+	d, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"))
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	products, err := s.productsByID(r.Context(), in.Products)
+	if err != nil {
+		s.internal(w, "list products", err)
+		return
+	}
+	input, _ := json.Marshal(map[string]any{
+		"design_system": map[string]any{"name": d.Name, "description": d.Description},
+		"component":     map[string]any{"name": in.Name, "family": in.Family, "about": in.About},
+		"products":      products, "catalog": st.OptionsJSON,
+	})
+	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.component_spec", Input: input})
+	if err != nil {
+		s.Log.Error("component spec", "error", err)
+		problem(w, http.StatusBadGateway, "agent unavailable", "the Design System agent couldn't draft it; try again")
+		return
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		s.internal(w, "component spec output", err)
+		return
+	}
+	out["model"], _ = json.Marshal(res.Model)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// gapCheck asks the Design System agent which components the company's products need that this design system lacks.
+// It reads the list the designer is looking at (saved or not), so the answer matches the screen.
+func (s *Server) gapCheck(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "editing a design system", "design-lead"); !ok {
+		return
+	}
+	var in struct {
+		Components []struct {
+			ID     string `json:"id"`
+			Name   string `json:"name"`
+			Stage  string `json:"stage"`
+			Custom bool   `json:"custom"`
+			Family string `json:"family"`
+			About  string `json:"about"`
+		} `json:"components"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	if len(in.Components) > st.MaxComponents {
+		problem(w, http.StatusBadRequest, "bad request", "too many components")
+		return
+	}
+	d, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"))
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	products, err := s.Docs.ListDocs(r.Context(), st.KindProduct)
+	if err != nil {
+		s.internal(w, "list products", err)
+		return
+	}
+	company, err := s.Docs.GetDoc(r.Context(), st.KindCompany, companyID)
+	if err != nil {
+		s.docError(w, "the company", err)
+		return
+	}
+	input, _ := json.Marshal(map[string]any{
+		"design_system": map[string]any{"name": d.Name, "description": d.Description},
+		"components":    in.Components, "products": products, "company": company, "catalog": st.OptionsJSON,
+	})
+	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.gap_check", Input: input})
+	if err != nil {
+		s.Log.Error("gap check", "error", err)
+		problem(w, http.StatusBadGateway, "agent unavailable", "the Design System agent couldn't check; try again")
+		return
+	}
+	var out map[string]json.RawMessage
+	if err := json.Unmarshal(res.Output, &out); err != nil {
+		s.internal(w, "gap check output", err)
+		return
+	}
+	out["model"], _ = json.Marshal(res.Model)
+	writeJSON(w, http.StatusOK, out)
+}
+
+// productsByID returns the named products (name and description), skipping unknown ids.
+func (s *Server) productsByID(ctx context.Context, ids []string) ([]map[string]string, error) {
+	if len(ids) == 0 {
+		return []map[string]string{}, nil
+	}
+	all, err := list[st.Product](ctx, s.Docs, st.KindProduct)
+	if err != nil {
+		return nil, err
+	}
+	out := []map[string]string{}
+	for _, p := range all {
+		if slices.Contains(ids, p.ID) {
+			out = append(out, map[string]string{"id": p.ID, "name": p.Name, "description": p.Description})
+		}
+	}
+	return out, nil
 }

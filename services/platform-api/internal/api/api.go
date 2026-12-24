@@ -18,6 +18,7 @@ import (
 
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/auth"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/db"
+	"github.com/arunks2804/agentready-platform/services/platform-api/internal/maptiles"
 	"github.com/arunks2804/agentready-platform/services/platform-api/internal/orchestrator"
 )
 
@@ -61,6 +62,7 @@ type Server struct {
 	Verifier     auth.Verifier
 	Log          *slog.Logger
 	Ready        func(context.Context) error
+	Tiles        *maptiles.Proxy // map tiles for previews; nil turns them off
 }
 
 func (s *Server) Routes() http.Handler {

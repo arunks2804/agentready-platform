@@ -300,3 +300,57 @@ func TestCreateFromBriefKeepsIt(t *testing.T) {
 	rec = do(h, "GET", "/v1/design-systems/care", "dl", nil)
 	require.Contains(t, rec.Body.String(), `"understanding":"A health app."`, "the brief is saved with it")
 }
+
+func TestComponentSpecAndGapCheck(t *testing.T) {
+	_, or, h := setup()
+	or.taskOut = json.RawMessage(`{"purpose":"Replay a UTV's day.","parts":["Map"],"states":["Empty"],"data":["Positions"],"interactions":["Scrub"],"accessibility":["Table view"],"mobile":["Full width"],"options":[]}`)
+	path := "/v1/design-systems/nova-merchant/components/spec"
+	body := map[string]any{"name": "UTV replay", "family": "maps", "about": "Where each UTV drove today.", "products": []string{"merchant-dashboard"}}
+	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "pm", body).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", path, "dl", map[string]any{"name": "x", "family": "nope", "about": "y"}).Code)
+	rec := do(h, "POST", path, "dl", body)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"model":"gpt-oss-120b"`)
+	require.Equal(t, "design_system.component_spec", or.tasks[0].Task)
+	require.Contains(t, string(or.tasks[0].Input), "Merchant Dashboard", "the named products go to the agent")
+
+	or.taskOut = json.RawMessage(`{"summary":"One gap.","gaps":[{"component":"map","products":["merchant-dashboard"],"why":"Sites.","when":"now"}]}`)
+	rec = do(h, "POST", "/v1/design-systems/nova-merchant/gap-check", "dl", map[string]any{"components": []map[string]any{{"id": "button", "name": "Button", "stage": "built"}}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"gaps"`)
+	require.Equal(t, "design_system.gap_check", or.tasks[1].Task)
+	var in map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(or.tasks[1].Input, &in))
+	for _, k := range []string{"components", "products", "company", "catalog"} {
+		require.NotEmpty(t, in[k], k)
+	}
+}
+
+func TestDraftMapsAreChecked(t *testing.T) {
+	_, _, h := setup()
+	path := "/v1/design-systems/nova-merchant/draft"
+	ok := []map[string]any{
+		{"id": "sample_site", "name": "Sample site", "kind": "builtin", "use": "map", "builtin": "sample_site"},
+		{"id": "level-3", "name": "Level 3", "kind": "upload", "use": "floor", "upload": map[string]any{"type": "image", "data": "data:image/svg+xml;base64,PHN2Zz4=", "width_m": 60, "height_m": 30}},
+		{"id": "provider-osm", "name": "OSM", "kind": "provider", "use": "map", "provider": "osm"},
+	}
+	rec := do(h, "PATCH", path, "dl", map[string]any{"maps": ok, "components": []map[string]any{{"id": "map", "name": "Map", "stage": "later"}}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"id":"level-3"`)
+	for name, bad := range map[string][]map[string]any{
+		"script":   {{"id": "x", "name": "X", "kind": "upload", "use": "floor", "upload": map[string]any{"type": "image", "data": "data:text/html;base64,PHNjcmlwdD4="}}},
+		"provider": {{"id": "x", "name": "X", "kind": "provider", "use": "map", "provider": "evil"}},
+		"id":       {{"id": "../x", "name": "X", "kind": "builtin", "use": "map", "builtin": "world"}},
+	} {
+		require.Equal(t, http.StatusBadRequest, do(h, "PATCH", path, "dl", map[string]any{"maps": bad}).Code, name)
+	}
+	require.Equal(t, http.StatusBadRequest, do(h, "PATCH", path, "dl", map[string]any{"components": []map[string]any{{"id": "map", "name": "Map", "stage": "someday"}}}).Code)
+}
+
+func TestMapTilesOffWithoutProxy(t *testing.T) {
+	_, _, h := setup()
+	require.Equal(t, http.StatusServiceUnavailable, do(h, "GET", "/v1/map-tiles/osm/1/0/0", "dl", nil).Code)
+	rec := do(h, "GET", "/v1/map-providers", "dl", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, "[]\n", rec.Body.String())
+}

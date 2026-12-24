@@ -1,12 +1,15 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, Lock, MessageCircle, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Layers, ListChecks, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
 import type { BrandTokens, ComponentStyles, DesignSystem, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
 import { ComponentPanel, type Pending } from "./ComponentPanel";
+import { ComponentListTab } from "./ComponentListTab";
+import { MapsTab } from "./MapsTab";
+import { customForGallery, enabledOptional, mapsForPreview } from "../standards/components";
 import { AREA_LABEL } from "../standards/brief";
 import { BY_ID, componentCss, withDefaults } from "../prototype/componentCatalog";
 import { DomainTab, DomainPicker, resolveDomains, type ResolvedDomain } from "./DomainTab";
@@ -35,6 +38,8 @@ export const KINDS: { kind: LibraryKind; label: string; hint: string; optional: 
   { kind: "charts", label: "Charts", hint: "Graphs and visualisations.", optional: true },
   { kind: "editor", label: "Rich-text editor", hint: "Editing formatted text.", optional: true },
   { kind: "diagrams", label: "Workflow diagrams", hint: "Node-based flows.", optional: true },
+  { kind: "maps", label: "Maps", hint: "Base maps, markers, routes and zones.", optional: true },
+  { kind: "spatial", label: "Spatial data", hint: "Heatmaps, trajectories, hexagons and geofence maths on large data.", optional: true },
 ];
 const STACK = "React"; // from the company's products (Nova Cloud Standard); used for compatibility checks
 
@@ -61,9 +66,17 @@ export function libraryWarnings(cat: LibraryEntry[], choice: DSLibraryChoice, al
 }
 
 /** The component library preview. Domain data is handed to the gallery as a constant it reads (see shadcn.gallery.js). */
-export function galleryPrototype(brand: BrandTokens, name: string, domains: ResolvedDomain[] = [], styles?: ComponentStyles, editable = false): Prototype {
-  const ds = { title: `${name} library`, brand: brand.logo_text, domains, editable };
+export function galleryPrototype(
+  brand: BrandTokens,
+  name: string,
+  domains: ResolvedDomain[] = [],
+  styles?: ComponentStyles,
+  editable = false,
+  parts: { enabled?: string[]; custom?: ReturnType<typeof customForGallery>; maps?: ReturnType<typeof mapsForPreview> } = {},
+): Prototype {
+  const ds = { title: `${name} library`, brand: brand.logo_text, domains, editable, enabled: parts.enabled ?? [], custom: parts.custom ?? [] };
   return {
+    map_sources: parts.maps,
     component_styles: styles,
     foundation: "shadcn",
     theme: brand,
@@ -262,10 +275,10 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
 }
 
 // ---------- Detail ----------
-type Tab = "brief" | "brand" | "libraries" | "domain" | "components" | "rules" | "versions";
-type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles">;
+type Tab = "brief" | "brand" | "libraries" | "domain" | "components" | "list" | "maps" | "rules" | "versions";
+export type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "rules" | "components" | "domains" | "styles"> & { maps: NonNullable<DesignSystemVersion["maps"]> };
 const pick = (v: DesignSystemVersion): Work =>
-  structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [], styles: withDefaults(v.styles) });
+  structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [], styles: withDefaults(v.styles), maps: mapsForPreview(v.maps) });
 
 export function DesignSystemPage() {
   const { id = "" } = useParams();
@@ -314,6 +327,8 @@ export function DesignSystemPage() {
     ["libraries", "Libraries", Layers],
     ["domain", "Domain", Blocks],
     ["components", "Components", Shapes],
+    ["list", "Component list", ListChecks],
+    ["maps", "Maps", MapIcon],
     ["rules", "Rules and words", Type],
     ["versions", "Versions and usage", Rocket],
   ];
@@ -364,6 +379,7 @@ export function DesignSystemPage() {
             <Icon size={15} aria-hidden /> {label}
             {k === "libraries" && openDecisions > 0 && <span className="badge warn">{openDecisions} to decide</span>}
             {k === "domain" && work.domains.length > 0 && <span className="badge">{work.domains.length}</span>}
+            {k === "list" && <span className="badge">{work.components.length}</span>}
           </button>
         ))}
       </div>
@@ -378,7 +394,9 @@ export function DesignSystemPage() {
         </LibrariesTab>
       )}
       {tab === "domain" && <DomainTab packs={packs} value={work.domains} editable={editable} onChange={(next: DSDomain[]) => change({ domains: next })} onPreview={() => setTab("components")} />}
-      {tab === "components" && <ComponentsTab dsId={d.id} work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} onOpenBrand={() => setTab("brand")} />}
+      {tab === "components" && <ComponentsTab dsId={d.id} work={work} name={d.name} catalog={catalog} domains={domains} packs={packs} editable={editable} onChange={change} onOpenBrand={() => setTab("brand")} onOpenList={() => setTab("list")} />}
+      {tab === "list" && <ComponentListTab dsId={d.id} work={work} editable={editable} onChange={change} onOpenComponents={() => setTab("components")} />}
+      {tab === "maps" && <MapsTab work={work} editable={editable} onChange={change} onPreview={() => setTab("components")} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
@@ -610,6 +628,7 @@ function ComponentsTab({
   editable,
   onChange,
   onOpenBrand,
+  onOpenList,
 }: {
   dsId: string;
   work: Work;
@@ -620,6 +639,7 @@ function ComponentsTab({
   editable: boolean;
   onChange: (p: Partial<Work>) => void;
   onOpenBrand: () => void;
+  onOpenList: () => void;
 }) {
   const primary = work.libraries.find((l) => l.kind === "primary");
   const lib = catalog.find((c) => c.id === primary?.library);
@@ -633,11 +653,16 @@ function ComponentsTab({
   // An Ask suggestion shows in the preview until it's accepted or undone; "Show before" compares with how it is now.
   const shown = pending && !showBefore ? pending.styles : work.styles;
   const liveCss = useMemo(() => componentCss(shown), [shown]);
-  const liveData = useMemo(() => ({ domains }), [domains]);
-  // The page itself only rebuilds when the brand or which domain groups are on change; styles and item edits go in live.
-  const shape = JSON.stringify([work.brand, name, editable, domains.map((d) => [d.id, d.name, !!d.tables, !!d.forms, !!d.statuses, !!d.charts, !!d.components, !!d.rules])]);
+  const { api } = useSession();
+  const maps = useMemo(() => mapsForPreview(work.maps), [work.maps]);
+  const liveData = useMemo(() => ({ domains, maps }), [domains, maps]);
+  const enabled = enabledOptional(work.components);
+  const custom = customForGallery(work.components);
+  // The page itself only rebuilds when the brand, which components are in, or which domain groups are on change;
+  // styles, map sources and item edits go in live.
+  const shape = JSON.stringify([work.brand, name, editable, enabled, custom, domains.map((d) => [d.id, d.name, !!d.tables, !!d.forms, !!d.statuses, !!d.charts, !!d.components, !!d.rules])]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- shape stands in for what the page is built from
-  const proto = useMemo(() => galleryPrototype(work.brand, name, domains, work.styles, editable), [shape]);
+  const proto = useMemo(() => galleryPrototype(work.brand, name, domains, work.styles, editable, { enabled, custom, maps }), [shape]);
   const vars = useMemo(() => brandTheme(work.brand).vars, [work.brand]);
   const swatch = (role: string) => vars[{ brand: "primary", dark: "foreground", soft: "accent", grey: "muted", success: "success", warning: "warning", danger: "destructive" }[role] ?? "primary"];
 
@@ -669,7 +694,7 @@ function ComponentsTab({
       )}
       <div className="cp-split">
         <div style={{ minWidth: 0 }}>
-          <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={780} goTo={goTo} onScreen={onScreen} onSelect={onSelect} liveCss={liveCss} liveData={liveData} highlight={highlight} />
+          <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={780} goTo={goTo} onScreen={onScreen} onSelect={onSelect} liveCss={liveCss} liveData={liveData} highlight={highlight} loadTile={api.mapTile} />
         </div>
         <ComponentPanel
           dsId={dsId}
@@ -690,24 +715,9 @@ function ComponentsTab({
           onOpenBrand={onOpenBrand}
         />
       </div>
-      <section>
-        <SecTitle icon={Shapes} aside={<span className="tiny muted">{plural(work.components.filter((c) => c.status === "implemented").length, "component")} implemented</span>}>Component inventory</SecTitle>
-        <div className="card" style={{ overflow: "hidden" }}>
-          <table className="tbl">
-            <thead><tr><th>Component</th><th>From</th><th>Status</th><th>Note</th></tr></thead>
-            <tbody>
-              {work.components.map((c) => (
-                <tr key={c.id}>
-                  <td><b>{c.name}</b></td>
-                  <td className="small">{c.from === "custom" ? "Custom (company-built)" : libName(catalog, c.from)}</td>
-                  <td><StatusTag status={c.status} /></td>
-                  <td className="small muted">{c.note ?? ""}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
+      <p className="small muted" style={{ margin: 0 }}>
+        Charts, maps, live operations and media show here once they're added. <button type="button" className="link-btn" onClick={onOpenList}>Open the component list</button> to add components, mark ones as needed later, or describe your own.
+      </p>
     </div>
   );
 }

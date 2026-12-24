@@ -23,6 +23,7 @@ export function buildSrcdoc(p: Prototype) {
     // Component styles are plain CSS after the Tailwind theme, so they override utility classes.
     return `${head(p, `<style type="text/tailwindcss">${safeCss(css)}</style><style id="ds-components">${safeCss(componentCss(p.component_styles))}</style>`)}
 <body><div id="app"></div><script>${safe(tailwindBrowser)}</script><script>${safe(sqlJs)}</script>
+${p.map_sources ? `<script>window.__MAPS__ = ${safe(JSON.stringify(p.map_sources))};</script>` : ""}
 <script>window.__APP__ = function (ui) { "use strict";\n${safe(p.app_js)}\n};</script><script>${safe(shadcnJs)}</script></body></html>`;
   }
   // The built-in kit: the brand recolours its accent, radius and type so it stands in for the chosen library.

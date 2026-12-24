@@ -43,6 +43,36 @@ async function store(key: string, bytes: Uint8Array | null) {
   }
 }
 
+// ---- map tiles: the sandbox can't reach the network, so the host fetches tiles through the platform ----
+export type TileLoader = (provider: string, z: number, x: number, y: number) => Promise<string | null>;
+const tileCache = new Map<string, Promise<string | null>>();
+let inFlight = 0;
+const queue: (() => void)[] = [];
+function limited<T>(fn: () => Promise<T>): Promise<T> {
+  return new Promise((resolve) => {
+    const run = () => {
+      inFlight++;
+      void fn().then(resolve).finally(() => {
+        inFlight--;
+        queue.shift()?.();
+      });
+    };
+    if (inFlight < 6) run();
+    else queue.push(run);
+  });
+}
+function cachedTile(load: TileLoader, provider: string, z: number, x: number, y: number) {
+  const key = `${provider}/${z}/${x}/${y}`;
+  let p = tileCache.get(key);
+  if (!p) {
+    p = limited(() => load(provider, z, x, y));
+    tileCache.set(key, p);
+    if (tileCache.size > 800) tileCache.delete(tileCache.keys().next().value!);
+  }
+  return p;
+}
+const isInt = (v: unknown, max: number) => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max;
+
 let wasmCache: Promise<ArrayBuffer> | null = null;
 const wasm = () => (wasmCache ??= fetch(wasmUrl).then((r) => r.arrayBuffer()));
 
@@ -57,6 +87,7 @@ export function PrototypeFrame({
   liveCss,
   liveData,
   highlight,
+  loadTile,
 }: {
   p: Prototype;
   storageKey: string;
@@ -73,6 +104,8 @@ export function PrototypeFrame({
   liveData?: Record<string, unknown>;
   /** The component to outline in the gallery; scroll brings it into view. */
   highlight?: { id: string | null; scroll: boolean };
+  /** Fetches map tiles for the preview's maps (through the platform); without it, maps use their offline base. */
+  loadTile?: TileLoader;
 }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -118,11 +151,20 @@ export function PrototypeFrame({
         setScreen(s);
         onScreen?.(s);
       } else if (d.type === "proto:select" && d.id) onSelect?.(d.id);
+      else if (d.type === "proto:tile") {
+        const t = e.data as { key?: unknown; source?: unknown; z?: unknown; x?: unknown; y?: unknown };
+        if (typeof t.key !== "string" || typeof t.source !== "string" || !/^[a-z0-9-]{1,40}$/.test(t.source) || !isInt(t.z, 19)) return;
+        const max = 2 ** (t.z as number) - 1;
+        if (!isInt(t.x, max) || !isInt(t.y, max)) return;
+        const reply = (url: string | null) => send({ type: "proto:tile", key: t.key, url });
+        if (!loadTile) return reply(null);
+        void cachedTile(loadTile, t.source, t.z as number, t.x as number, t.y as number).then(reply);
+      }
       else if (d.type === "proto:error") setError(String(d.message));
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [init, storageKey, onScreen, onSelect, sendLive]);
+  }, [init, storageKey, onScreen, onSelect, sendLive, loadTile, send]);
 
   useEffect(() => {
     const el = stage.current;

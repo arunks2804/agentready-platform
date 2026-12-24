@@ -55,6 +55,8 @@ Runs one agent task outside a run and returns its result. Input `{ task, input }
 | `design_system.propose` | `{ name, description, start: agent \| import, guidelines, preferences, chosen_domains, company, products, catalog, domains, brief? }` | `DesignSystemProposal` |
 | `design_system.ask_component` | `{ design_system, component, settings, question }` | `ComponentEdit` |
 | `design_system.brief` | `{ name, description, answers, choices, chat, company, products, catalog, domains }` | `DesignBrief` |
+| `design_system.component_spec` | `{ design_system, component{name, family, about}, products, catalog }` | `ComponentSpec` |
+| `design_system.gap_check` | `{ design_system, components, products, company, catalog }` | `GapCheck` (unknown catalog ids dropped) |
 
 ## Agent activities (queue `agents`, Python)
 

@@ -7,6 +7,7 @@ import * as Icons from "./icons";
 import * as React from "react";
 import { createRoot } from "react-dom/client";
 import * as C from "./components";
+import * as Spatial from "./spatial";
 
 // Agents write plain HTML attributes (class, for); React and the components expect className and htmlFor.
 function h(type: React.ElementType, props: Record<string, unknown> | null, ...children: React.ReactNode[]) {
@@ -26,6 +27,8 @@ declare global {
   interface Window {
     initSqlJs: (o: { wasmBinary: ArrayBuffer }) => Promise<{ Database: new (b?: Uint8Array) => SqlDb }>;
     __APP__?: (ui: unknown) => void;
+    /** the design system's map sources, for prototypes (the gallery gets them live from the host) */
+    __MAPS__?: Spatial.MapSource[];
   }
 }
 interface SqlDb {
@@ -193,6 +196,7 @@ const ui = {
   React,
   html,
   ...C,
+  ...Spatial,
   icons: Icons,
   db,
   useDb,
@@ -227,6 +231,30 @@ function useHost<T>(key: string, fallback: T): T {
   const v = React.useSyncExternalStore((cb) => (hostListeners.add(cb), () => hostListeners.delete(cb)), () => host[key]);
   return (v as T) ?? fallback;
 }
+// Map tiles: the sandbox has no network, so it asks the host, which fetches them through the platform and hands
+// back data: URLs. Each tile is asked for once.
+const tiles = new Map<string, Promise<string | null>>();
+const tileWaiters = new Map<string, (url: string | null) => void>();
+Spatial.configureSpatial({
+  tile: (source, z, x, y) => {
+    const key = `${source}/${z}/${x}/${y}`;
+    let p = tiles.get(key);
+    if (!p) {
+      p = new Promise((resolve) => {
+        tileWaiters.set(key, resolve);
+        setTimeout(() => tileWaiters.get(key)?.(null), 20000);
+      });
+      tiles.set(key, p);
+      post({ type: "proto:tile", key, source, z, x, y });
+    }
+    return p;
+  },
+  useSources: () => useHost<Spatial.MapSource[]>("maps", window.__MAPS__ ?? DEFAULT_MAPS),
+});
+const DEFAULT_MAPS: Spatial.MapSource[] = [
+  { id: "world", name: "World (offline)", kind: "builtin", use: "map", builtin: "world" },
+  { id: "sample_floor", name: "Sample floor", kind: "builtin", use: "floor", builtin: "sample_floor" },
+];
 function styleTag(id: string) {
   let el = document.getElementById(id) as HTMLStyleElement | null;
   if (!el) {
@@ -254,6 +282,11 @@ function highlight(id: string | null, scroll: boolean) {
 window.addEventListener("message", async (e) => {
   if (e.source !== parent || !e.data) return;
   if (e.data.type === "proto:go") return go(e.data.id);
+  if (e.data.type === "proto:tile" && typeof e.data.key === "string") {
+    const url = typeof e.data.url === "string" && e.data.url.startsWith("data:image/") ? e.data.url : null;
+    tileWaiters.get(e.data.key)?.(url);
+    return void tileWaiters.delete(e.data.key);
+  }
   if (e.data.type === "proto:css") return void (styleTag("ds-components").textContent = String(e.data.css ?? ""));
   if (e.data.type === "proto:highlight") return highlight(e.data.id ?? null, !!e.data.scroll);
   if (e.data.type === "proto:data" && e.data.key) {
@@ -279,4 +312,7 @@ window.addEventListener("message", async (e) => {
     post({ type: "proto:error", message: String((err as Error)?.message || err) });
   }
 });
+styleTag("ds-spatial").textContent = Spatial.SPATIAL_CSS;
+// Component styles come after the spatial defaults, so a style option wins.
+document.head.appendChild(styleTag("ds-components"));
 post({ type: "proto:ready" });

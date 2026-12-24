@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, DesignBrief, DesignSystem, DesignSystemDraft, DomainPack, LibraryEntry, NewDesignSystem, Pin, Product, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, MapProvider, NewDesignSystem, Pin, Product, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -59,7 +59,25 @@ export function createApi(getToken: TokenSource, base = "/api") {
     }
     return (await res.json()) as T;
   }
+  /** A map tile the platform fetched from a provider, as a data: URL for the sandboxed preview; null if it can't. */
+  async function mapTile(provider: string, z: number, x: number, y: number): Promise<string | null> {
+    try {
+      const res = await fetch(`${base}/v1/map-tiles/${encodeURIComponent(provider)}/${z}/${x}/${y}`, { headers: { Authorization: `Bearer ${await getToken()}` } });
+      if (!res.ok) return null;
+      const b = await res.blob();
+      if (!/^image\/(png|jpeg|webp)$/.test(b.type) || b.size > 1 << 20) return null;
+      return await new Promise((resolve) => {
+        const r = new FileReader();
+        r.onload = () => resolve(typeof r.result === "string" ? r.result : null);
+        r.onerror = () => resolve(null);
+        r.readAsDataURL(b);
+      });
+    } catch {
+      return null;
+    }
+  }
   return {
+    mapTile,
     listRuns: () => call<Run[]>("GET", "/v1/runs"),
     getRun: (id: string) => call<RunDetail>("GET", `/v1/runs/${encodeURIComponent(id)}`),
     createRun: (body: CreateRun) => call<Run>("POST", "/v1/runs", body),
@@ -93,6 +111,12 @@ export function createApi(getToken: TokenSource, base = "/api") {
     publishDesignSystem: (id: string, changelog: string[]) => call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/publish`, { changelog }),
     decideDesignSystem: (id: string, decision: string, option: string) =>
       call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/decisions/${encodeURIComponent(decision)}`, { option }),
+    mapProviders: () => call<MapProvider[]>("GET", "/v1/map-providers"),
+    componentSpec: (id: string, body: SpecRequest) => call<ComponentSpec & { model?: string }>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/spec`, body),
+    gapCheck: (id: string, components: DSComponent[]) =>
+      call<GapCheck>("POST", `/v1/design-systems/${encodeURIComponent(id)}/gap-check`, {
+        components: components.map((c) => ({ id: c.id, name: c.name, stage: c.stage ?? c.status, custom: !!c.custom, family: c.family ?? "", about: (c.about ?? "").slice(0, 300) })),
+      }),
     askComponent: (id: string, component: string, question: string, settings: Record<string, string>) =>
       call<ComponentAnswer>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/${encodeURIComponent(component)}/ask`, { question, settings }),
     listTechProfiles: () => call<TechProfile[]>("GET", "/v1/tech-profiles"),

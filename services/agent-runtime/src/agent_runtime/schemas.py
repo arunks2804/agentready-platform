@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from functools import cache
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
@@ -345,3 +345,55 @@ class DesignBrief(BaseModel):
         if len(areas) != len(set(areas)):
             raise ValueError("at most one suggestion per area")
         return self
+
+
+Family = Literal["core", "charts", "maps", "live", "media", "other"]
+_Item = Annotated[str, Field(min_length=2, max_length=200)]
+
+
+class SpecOption(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+    values: list[Annotated[str, Field(min_length=1, max_length=40)]] = Field(min_length=2, max_length=6)
+
+
+class ComponentSpec(BaseModel):
+    """A spec for a component the team described: enough for a designer to review and a prototype agent to build."""
+
+    purpose: str = Field(min_length=10, max_length=400)
+    parts: list[_Item] = Field(min_length=1, max_length=10)
+    states: list[_Item] = Field(min_length=1, max_length=8)
+    data: list[_Item] = Field(default_factory=list, max_length=8)
+    interactions: list[_Item] = Field(default_factory=list, max_length=8)
+    accessibility: list[_Item] = Field(min_length=1, max_length=8)
+    mobile: list[_Item] = Field(default_factory=list, max_length=6)
+    options: list[SpecOption] = Field(default_factory=list, max_length=6)
+    similar: str = Field(default="", max_length=40, description="A catalog component id it builds on, if any")
+    notes: str = Field(default="", max_length=600)
+
+
+class GapCustom(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    family: Family
+    about: str = Field(min_length=5, max_length=400)
+
+
+class ComponentGap(BaseModel):
+    """A component the products need that the design system doesn't have: a catalog one, or a new one to describe."""
+
+    component: str = Field(default="", max_length=40, description="A catalog component id")
+    custom: GapCustom | None = None
+    products: list[Annotated[str, Field(max_length=80)]] = Field(default_factory=list, max_length=20)
+    why: str = Field(min_length=5, max_length=300)
+    when: Literal["now", "later"]
+
+    @model_validator(mode="after")
+    def _one_kind(self) -> ComponentGap:
+        if bool(self.component) == (self.custom is not None):
+            raise ValueError("give either `component` (a catalog id) or `custom`, not both")
+        return self
+
+
+class GapCheck(BaseModel):
+    summary: str = Field(min_length=5, max_length=600)
+    gaps: list[ComponentGap] = Field(default_factory=list, max_length=12)
+    reply: str = Field(default="", max_length=600)

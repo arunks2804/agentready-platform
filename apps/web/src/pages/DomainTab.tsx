@@ -1,11 +1,11 @@
 // Domains on a design system: business-specific parts added on top of the basic components, chosen per component group.
 // Basic elements (buttons, inputs, dialogs) never change by domain, so they aren't in the checklist.
-import { ChevronDown, CreditCard, Eye, HeartPulse, LayoutDashboard, Plus, ShoppingBag, Sparkles, Truck, X, Zap } from "lucide-react";
+import { Building2, Car, ChevronDown, CreditCard, Factory, Leaf, Eye, HeartPulse, LayoutDashboard, Plus, ShoppingBag, Sparkles, Truck, X, Zap } from "lucide-react";
 import { useState } from "react";
 import type { DomainArea, DomainPack, DSDomain, Tone } from "../api/standards";
 import { StatusTag } from "../components/Standards";
 
-const ICONS: Record<string, typeof Zap> = { CreditCard, ShoppingBag, HeartPulse, Zap, Truck, LayoutDashboard };
+const ICONS: Record<string, typeof Zap> = { CreditCard, ShoppingBag, HeartPulse, Zap, Truck, LayoutDashboard, Car, Building2, Leaf, Factory };
 const PackIcon = ({ name, size = 16 }: { name: string; size?: number }) => {
   const I = ICONS[name] ?? LayoutDashboard;
   return <I size={size} aria-hidden />;
