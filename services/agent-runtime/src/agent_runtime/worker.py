@@ -22,7 +22,15 @@ async def main() -> None:
     worker = Worker(
         client,
         task_queue=TASK_QUEUE,
-        activities=[acts.preflight, acts.run_stage, acts.ask_stage, acts.agent_task],
+        activities=[
+            acts.preflight,
+            acts.run_stage,
+            acts.stage_prepare,
+            acts.stage_section,
+            acts.stage_finish,
+            acts.ask_stage,
+            acts.agent_task,
+        ],
         max_concurrent_activities=int(os.environ.get("MAX_CONCURRENT_AGENTS", "2")),
     )
     logging.getLogger("agent_runtime").info("worker started on task queue %s", TASK_QUEUE)

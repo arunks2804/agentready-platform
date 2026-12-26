@@ -235,7 +235,7 @@ export interface MapProvider {
 export interface Connection {
   id: string;
   name: string;
-  group: "models" | "maps" | "code";
+  group: "models" | "search" | "maps" | "code";
   used_by: string;
   keychain: string;
   get_key: string;

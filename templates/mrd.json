@@ -1,0 +1,365 @@
+{
+ "id": "mrd",
+ "version": 1,
+ "name": "Market requirements document",
+ "about": "The default MRD: every section is required. Teams can add their own templates later; the stage workflow writes and checks one section at a time in this order.",
+ "research": "Plan searches that cover: the problem and who has it, why now, market size figures (counts of businesses or people, spend), customer segments and their tools, competitors and their pricing, business models in this market, sales channels, and the rules and regulations that apply.",
+ "sections": [
+  {
+   "key": "problem",
+   "title": "Problem",
+   "must": "Who has the problem, the pain points (at least 2), how often it happens, and what it costs them today (money, time or risk).",
+   "example": {
+    "who": "Owners of small businesses (1-50 staff) who file their own taxes",
+    "pains": [
+     {
+      "text": "Quarterly filing takes a full day of re-typing invoices.",
+      "sources": [
+       "S1"
+      ]
+     },
+     {
+      "text": "Late filing brings penalties.",
+      "sources": [
+       "S2"
+      ]
+     }
+    ],
+    "frequency": "Every quarter, plus year end",
+    "cost_today": {
+     "text": "About 30 hours a year, or an accountant fee of a few hundred a year.",
+     "sources": [
+      "S3"
+     ]
+    }
+   }
+  },
+  {
+   "key": "why_now",
+   "title": "Why now",
+   "must": "The trends, rule changes or technology shifts that make this the right time (at least 1, ideally 2-3).",
+   "example": {
+    "points": [
+     {
+      "text": "Digital tax filing becomes mandatory for small firms from next year.",
+      "sources": [
+       "S4"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "key": "market_size",
+   "title": "Market size (TAM, SAM, SOM)",
+   "must": "TAM, SAM and SOM, each with a value, the formula (count x price), its assumptions and sources. Say whether each is sourced or an estimate. SOM is what we can realistically win in 1-3 years.",
+   "example": {
+    "region_currency": "UK, GBP, per year",
+    "tam": {
+     "value": "£1.2bn",
+     "formula": "5.5m small businesses x £220 a year",
+     "assumptions": [
+      "Every small business needs tax filing help"
+     ],
+     "basis": "sourced",
+     "sources": [
+      "S5"
+     ]
+    },
+    "sam": {
+     "value": "£300m",
+     "formula": "1.4m self-filing firms with 1-50 staff x £220",
+     "assumptions": [
+      "Only firms that file without an accountant"
+     ],
+     "basis": "estimate",
+     "sources": [
+      "S5"
+     ]
+    },
+    "som": {
+     "value": "£6m",
+     "formula": "2% of SAM in 3 years",
+     "assumptions": [
+      "Comparable apps reached 1-3% in 3 years"
+     ],
+     "basis": "estimate",
+     "sources": []
+    }
+   }
+  },
+  {
+   "key": "segments",
+   "title": "Customer segments",
+   "must": "Say whether the product is B2B, B2C or both, and why. Then at least 2 segments, each complete: for B2B the firmographics (industries, company size, revenue, regions, growth stage), technographics (current tools such as QuickBooks, Xero or Excel; cloud or desktop; tech maturity), roles (who pays, who uses, who influences) and buying process (decision maker, cycle length, budget, contract style); for B2C the demographics (age, income, location, life stage), psychographics (values, attitudes, motivations), behaviour (habits, current apps, how often, willingness to pay) and channels (devices, where they discover apps). Every segment also has needs, pains, current alternatives, size, willingness to pay, and a priority rank with the reason.",
+   "example": {
+    "model": "B2B",
+    "why": "Small businesses pay; owners and bookkeepers use it.",
+    "segments": [
+     {
+      "name": "Self-filing micro businesses",
+      "kind": "B2B",
+      "description": "Sole traders and firms under 10 staff filing their own taxes.",
+      "b2b": {
+       "firmographics": {
+        "industries": [
+         "Retail",
+         "Trades",
+         "Creative services"
+        ],
+        "company_size": "1-10 staff",
+        "revenue": "Under £1m",
+        "regions": [
+         "UK"
+        ],
+        "growth_stage": "Stable or early growth"
+       },
+       "technographics": {
+        "current_tools": [
+         "Excel",
+         "QuickBooks",
+         "Bank app"
+        ],
+        "deployment": "Cloud, phone first",
+        "tech_maturity": "Low to medium"
+       },
+       "roles": {
+        "buyer": "Owner",
+        "users": [
+         "Owner",
+         "Part-time bookkeeper"
+        ],
+        "influencers": [
+         "Accountant"
+        ]
+       },
+       "buying": {
+        "decision_maker": "Owner",
+        "cycle": "Days; self-serve trial",
+        "budget": "£10-25 a month",
+        "contract": "Monthly, cancel any time"
+       }
+      },
+      "needs": [
+       "File on time without an accountant"
+      ],
+      "pains": [
+       "Re-typing invoices"
+      ],
+      "alternatives": [
+       "Spreadsheets",
+       "An accountant"
+      ],
+      "size": {
+       "text": "About 4m UK firms",
+       "sources": [
+        "S5"
+       ]
+      },
+      "willingness_to_pay": "£10-25 a month",
+      "priority": 1,
+      "priority_why": "Largest group with the sharpest pain.",
+      "sources": [
+       "S5"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "key": "personas",
+   "title": "Personas",
+   "must": "At least one persona per segment; B2B segments need two (the buyer and the user, or one persona marked both). Each has a made-up name, role or life stage, age range, location, segment (its exact name), type (buyer, user, both or consumer), goals, frustrations, a day in their life, tools today, how they decide and buy, what success looks like, a typical quote, the sources behind it and any assumptions.",
+   "example": {
+    "personas": [
+     {
+      "name": "Priya",
+      "role": "Owner of a 6-person design studio",
+      "age_range": "35-45",
+      "location": "Manchester",
+      "segment": "Self-filing micro businesses",
+      "type": "buyer",
+      "goals": [
+       "Spend evenings with family, not on tax"
+      ],
+      "frustrations": [
+       "Chasing receipts at quarter end"
+      ],
+      "day_in_life": "Runs client work all day; does admin on Sunday nights.",
+      "tools": [
+       "Excel",
+       "Monzo Business",
+       "WhatsApp"
+      ],
+      "decides_and_buys": "Tries free trials; asks her accountant before paying yearly.",
+      "success": "Files in under an hour with no penalty.",
+      "quote": "I just want my taxes done without calling my accountant every month.",
+      "sources": [
+       "S1"
+      ],
+      "assumptions": [
+       "Age range is an estimate"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "key": "competitors",
+   "title": "Competitors",
+   "must": "At least 3: direct rivals, indirect ones (such as accountants or spreadsheets) and doing nothing. For each: kind, what they offer, which segment they target, pricing, strengths, gaps and sources. Include at least one direct and one indirect or status quo.",
+   "example": {
+    "competitors": [
+     {
+      "name": "QuickBooks",
+      "kind": "direct",
+      "offering": "Accounting and tax filing for small businesses.",
+      "target_segment": "Self-filing micro businesses",
+      "pricing": "£12-£40 a month",
+      "strengths": [
+       "Brand trust",
+       "Bank feeds"
+      ],
+      "gaps": [
+       "Complex for owners without bookkeeping knowledge"
+      ],
+      "sources": [
+       "S6"
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "key": "differentiation",
+   "title": "Differentiation",
+   "must": "At least 2 reasons we win, each tied to a segment's pain and to the competitors it beats (use their exact names).",
+   "example": {
+    "points": [
+     {
+      "text": "Files from photos of receipts in minutes, no bookkeeping knowledge needed.",
+      "segment": "Self-filing micro businesses",
+      "beats": [
+       "QuickBooks",
+       "Spreadsheets"
+      ],
+      "sources": []
+     }
+    ]
+   }
+  },
+  {
+   "key": "business_model",
+   "title": "Business model and pricing",
+   "must": "Who pays, the pricing model (subscription, per seat, per use, freemium), price points, revenue streams, and the evidence or comparison behind the prices.",
+   "example": {
+    "who_pays": "The business owner",
+    "pricing_model": "Monthly subscription with a free first quarter",
+    "price_points": [
+     "Starter £9/month",
+     "Plus £19/month"
+    ],
+    "revenue_streams": [
+     "Subscriptions",
+     "Accountant referral fees"
+    ],
+    "rationale": {
+     "text": "Below QuickBooks' entry price for a simpler job.",
+     "sources": [
+      "S6"
+     ]
+    }
+   }
+  },
+  {
+   "key": "go_to_market",
+   "title": "Go-to-market channels",
+   "must": "For every segment (its exact name): the channels it would find and buy through, and the first concrete step.",
+   "example": {
+    "channels": [
+     {
+      "segment": "Self-filing micro businesses",
+      "channels": [
+       "App stores",
+       "Accountant partners",
+       "Bank marketplaces"
+      ],
+      "first_step": "Partner with two bank business accounts to offer a free quarter."
+     }
+    ]
+   }
+  },
+  {
+   "key": "regulation",
+   "title": "Rules and regulation",
+   "must": "The rules that apply (tax, privacy such as GDPR, health, payments, accessibility), each with its region, what it means for the product, and sources. If truly none apply, set relevant to false and say why.",
+   "example": {
+    "relevant": true,
+    "items": [
+     {
+      "rule": "Making Tax Digital",
+      "region": "UK",
+      "impact": "Filings must go through approved software with digital records.",
+      "sources": [
+       "S4"
+      ]
+     }
+    ],
+    "not_relevant_why": ""
+   }
+  },
+  {
+   "key": "risks",
+   "title": "Risks",
+   "must": "At least 3 risks, each with likelihood (low, medium, high), impact (low, medium, high) and what we would do about it.",
+   "example": {
+    "risks": [
+     {
+      "risk": "Tax rules change mid-year.",
+      "likelihood": "medium",
+      "impact": "high",
+      "mitigation": "Rules engine updated by a tax partner; alerts to users.",
+      "sources": []
+     }
+    ]
+   }
+  },
+  {
+   "key": "success_measures",
+   "title": "Success measures",
+   "must": "At least 3 measures of success (adoption, retention, revenue, outcomes), each with a target, a timeframe and why it matters.",
+   "example": {
+    "measures": [
+     {
+      "metric": "Businesses filing on time with the app",
+      "target": "5,000",
+      "timeframe": "First 12 months",
+      "why": "Proves the core job is done."
+     }
+    ]
+   }
+  },
+  {
+   "key": "open_questions",
+   "title": "Open questions",
+   "must": "At least 2 things we still need to find out, each with how we will find out.",
+   "example": {
+    "questions": [
+     {
+      "question": "Will accountants refer clients or see us as a threat?",
+      "how": "Interview 10 accountants in the first month."
+     }
+    ]
+   }
+  },
+  {
+   "key": "summary",
+   "title": "Summary",
+   "write_last": true,
+   "must": "The opportunity in 3-5 sentences, drawn from the sections already written: the problem, who it's for, the market size, and why we win.",
+   "example": {
+    "text": "Small UK businesses lose a day every quarter to tax filing ..."
+   }
+  }
+ ]
+}

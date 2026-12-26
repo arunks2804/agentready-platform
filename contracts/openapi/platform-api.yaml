@@ -698,7 +698,7 @@ components:
             properties:
               id: { type: string }
               name: { type: string }
-              group: { type: string, enum: [models, maps, code] }
+              group: { type: string, enum: [models, search, maps, code] }
               used_by: { type: string }
               keychain: { type: string, description: "The Keychain entry make secrets reads instead" }
               get_key: { type: string }
@@ -908,6 +908,18 @@ components:
         cost_usd: { type: number }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
+        steps:
+          type: array
+          description: A templated stage's steps (research, then one per section), as the workflow last saved them
+          items:
+            type: object
+            required: [key, title, status]
+            properties:
+              key: { type: string }
+              title: { type: string }
+              status: { type: string, enum: [pending, writing, redoing, done, failed] }
+              attempts: { type: integer }
+              problems: { type: array, items: { type: string } }
     RunDetail:
       allOf:
         - $ref: "#/components/schemas/Run"

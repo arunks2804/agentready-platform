@@ -25,6 +25,7 @@ import { agentName, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stage
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
 import { MRDView, PRDView } from "./StageOutputs";
+import type { StageStep } from "../api/mrd";
 import { Avatar, ErrorBox, Loading, StatusPill } from "./ui";
 import { BuildView, CIView, DeployView, FixView, QAView, RepoReadinessView, SecurityView, TestsView, VerifyView } from "./views/BuildViews";
 import { TraceView } from "./views/common";
@@ -255,6 +256,48 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   );
 }
 
+const STEP_LABEL: Record<StageStep["status"], string> = { pending: "Waiting", writing: "Writing", redoing: "Redoing", done: "Checked", failed: "Failed its checks" };
+
+/** A templated stage's steps while it runs: research, then each section written, checked and redone if needed. */
+export function StageSteps({ steps, failed }: { steps: StageStep[]; failed?: boolean }) {
+  const done = steps.filter((x) => x.status === "done").length;
+  return (
+    <div className="card card-pad stage-steps" aria-live="polite">
+      <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+        <div className="h2">{failed ? "A section failed its checks" : "Writing section by section"}</div>
+        <span className="tiny muted">
+          {done} of {steps.length} done
+        </span>
+      </div>
+      <p className="tiny muted" style={{ margin: "4px 0 12px" }}>
+        Each section is written on its own and checked before the next starts. A section that misses something is redone with what was missing, up to 2 times.
+      </p>
+      <ol className="step-list">
+        {steps.map((x) => (
+          <li key={x.key} className={`step step-${x.status}`}>
+            <span className="step-dot" aria-hidden>
+              {x.status === "done" ? <Check size={12} /> : x.status === "failed" ? <X size={12} /> : null}
+            </span>
+            <span className="grow">
+              {x.title || x.key}
+              {x.problems && x.problems.length > 0 && x.status !== "done" && (
+                <span className="tiny step-problems">
+                  {x.status === "failed" ? "Still wrong: " : "Fixing: "}
+                  {x.problems.slice(0, 3).join("; ")}
+                </span>
+              )}
+            </span>
+            <span className="tiny muted">
+              {STEP_LABEL[x.status]}
+              {(x.attempts ?? 0) > 1 ? ` · try ${x.attempts}` : ""}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
+}
+
 function Output({
   runId,
   s,
@@ -280,6 +323,9 @@ function Output({
   busy: boolean;
   send: (b: StageEventIn) => void;
 }) {
+  const steps = (s.steps ?? []) as StageStep[];
+  const showSteps = steps.length > 0 && ["running", "checking", "failed"].includes(s.status);
+  if (showSteps) return <StageSteps steps={steps} failed={s.status === "failed"} />;
   if (!out)
     return (
       <div className="empty" style={{ textAlign: "left", display: "flex", gap: 18, alignItems: "center", padding: "36px 8px" }}>

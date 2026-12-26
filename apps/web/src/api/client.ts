@@ -158,6 +158,8 @@ export interface Claim {
   sources: string[];
 }
 export interface MRDOutput {
+  /** Set when the MRD was written from a template, one checked section at a time; `mrd` is then a TemplatedMRD. */
+  template?: { id: string; version: number };
   mrd: {
     summary: string;
     problem: Claim[];

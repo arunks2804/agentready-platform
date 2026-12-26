@@ -990,3 +990,33 @@ textarea.north-star-text { resize: vertical; }
 .agent-why svg { flex: none; margin-top: 2px; color: var(--accent, #7c3aed); }
 .for-you { display: grid; gap: 4px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2, #f6f4f0); border: 1px solid var(--line); }
 .for-you ul { margin: 2px 0 0; padding-left: 18px; }
+
+/* Templated MRD */
+.mrd-section { margin-top: 26px; }
+.mrd-fields { display: grid; gap: 6px; margin: 8px 0 0; }
+.mrd-fields > div { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 10px; font-size: 13.5px; }
+.mrd-fields dt { color: var(--ink-3, var(--ink-2)); }
+.mrd-fields dd { margin: 0; }
+.mrd-cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.mrd-card { border: 1px solid var(--line); border-radius: 12px; padding: 14px; background: var(--surface, #fff); min-width: 0; }
+.mrd-quote { margin: 10px 0; padding: 8px 12px; border-left: 3px solid var(--line); font-style: italic; color: var(--ink-2); }
+.mrd-quote svg { vertical-align: -2px; margin-right: 4px; }
+.mrd-sizes { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); }
+.mrd-size { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+.mrd-size-value { font-family: var(--serif, serif); font-size: 26px; line-height: 1.2; margin: 2px 0 4px; }
+.mrd-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.mrd-table th, .mrd-table td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.mrd-table th { font-weight: 600; color: var(--ink-2); }
+
+/* A templated stage's steps */
+.step-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.step { display: flex; gap: 10px; align-items: flex-start; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+.step:last-child { border-bottom: 0; }
+.step-dot { flex: none; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--line); display: grid; place-items: center; margin-top: 1px; }
+.step-done .step-dot { background: #157347; border-color: #157347; color: #fff; }
+.step-failed .step-dot { background: #c81e3a; border-color: #c81e3a; color: #fff; }
+.step-writing .step-dot, .step-redoing .step-dot { border-color: var(--accent, #7c3aed); border-top-color: transparent; animation: step-spin 0.9s linear infinite; }
+.step-problems { display: block; color: #8a5300; margin-top: 2px; }
+.step-failed .step-problems { color: #c81e3a; }
+@keyframes step-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .step-writing .step-dot, .step-redoing .step-dot { animation: none; } }

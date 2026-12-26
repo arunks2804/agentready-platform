@@ -116,7 +116,7 @@ export function NewRunPage() {
             <Lightbulb size={20} aria-hidden />
           </span>
           <h3>An idea</h3>
-          <p>The Research Agent searches the web, writes a short MRD with sources, and drafts the PRD.</p>
+          <p>The Research Agent searches the web, writes the MRD section by section (market size, segments, personas and more), and drafts the PRD.</p>
         </button>
         <button type="button" className="choice" aria-pressed={startFrom === "prd"} onClick={() => setStartFrom("prd")}>
           <span className="tick">{startFrom === "prd" && <Check size={13} aria-hidden />}</span>

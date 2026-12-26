@@ -758,7 +758,7 @@ export interface components {
                 id: string;
                 name: string;
                 /** @enum {string} */
-                group: "models" | "maps" | "code";
+                group: "models" | "search" | "maps" | "code";
                 used_by: string;
                 /** @description The Keychain entry make secrets reads instead */
                 keychain: string;
@@ -1036,6 +1036,15 @@ export interface components {
             started_at?: string;
             /** Format: date-time */
             finished_at?: string;
+            /** @description A templated stage's steps (research, then one per section), as the workflow last saved them */
+            steps?: {
+                key: string;
+                title: string;
+                /** @enum {string} */
+                status: "pending" | "writing" | "redoing" | "done" | "failed";
+                attempts?: number;
+                problems?: string[];
+            }[];
         };
         RunDetail: components["schemas"]["Run"] & {
             prd: string;

@@ -103,7 +103,20 @@ def product_block(inp: StageInput) -> str:
 
 
 from .design import run_design  # noqa: E402
-from .mrd import run_mrd  # noqa: E402
+from .mrd import mrd_finish, mrd_prepare, mrd_section, run_mrd  # noqa: E402
 from .prd import run_prd  # noqa: E402
 
 HANDLERS = {"research-agent": run_mrd, "prd-reviewer": run_prd, "ux-designer": run_design}
+
+
+@dataclass(frozen=True)
+class Steps:
+    """A stage the workflow runs as separate steps: prepare, one step per template section, then finish."""
+
+    prepare: object
+    section: object
+    finish: object
+
+
+# Templates whose stage runs step by step, keyed by template id (the worker's StageDef.Template).
+STEPS = {"mrd": Steps(mrd_prepare, mrd_section, mrd_finish)}

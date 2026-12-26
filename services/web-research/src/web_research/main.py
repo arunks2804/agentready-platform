@@ -29,6 +29,7 @@ TIMEOUT = 10.0
 # DuckDuckGo answers a User-Agent that contains a URL with a 202 challenge page, so keep it short.
 UA = "Shipyard-Research/0.1"
 DDG = "https://html.duckduckgo.com/html/"
+TAVILY = "https://api.tavily.com/search"
 
 meta = MetaData()
 search_cache = Table(
@@ -173,6 +174,8 @@ class Service:
         self.transport = transport
         self.resolve = resolve or system_resolve
         self.searxng = os.environ.get("SEARXNG_URL", "")
+        # Tavily first when its key is set (never logged or returned); DuckDuckGo is the free fallback.
+        self.tavily_key = os.environ.get("TAVILY_API_KEY", "").strip()
         self._last_ddg = 0.0
         self._lock = asyncio.Lock()
         meta.create_all(engine)
@@ -207,8 +210,40 @@ class Service:
                 )
         return results
 
+    async def _search_tavily(self, c: httpx.AsyncClient, q: str, n: int) -> list[dict]:
+        """Tavily: an official search API for agents. It also returns each page's text, which goes into the page cache,
+        so fetching that page later needs no scraping. Any failure (no key, quota used up, down) returns [] and the
+        caller falls back to DuckDuckGo."""
+        if not self.tavily_key:
+            return []
+        try:
+            r = await c.post(
+                TAVILY,
+                headers={"Authorization": f"Bearer {self.tavily_key}"},
+                json={"query": q, "max_results": n, "search_depth": "basic", "include_raw_content": "text"},
+            )
+            if r.status_code != 200:
+                return []
+            items = r.json().get("results", [])
+        except (httpx.HTTPError, ValueError):
+            return []
+        out, now = [], dt.datetime.now(dt.UTC)
+        for x in items:
+            url, title = str(x.get("url", "")), str(x.get("title", "")).strip()
+            if not (title and url.startswith(("http://", "https://"))):
+                continue
+            out.append({"title": title, "url": url, "snippet": str(x.get("content", ""))[:500]})
+            raw = str(x.get("raw_content") or "").strip()
+            if raw:
+                with self.engine.begin() as db:
+                    db.execute(page_cache.delete().where(page_cache.c.url == url))
+                    db.execute(page_cache.insert().values(url=url, title=title, text=raw[:MAX_TEXT], created_at=now))
+        return out[:n]
+
     async def _search_live(self, q: str, n: int) -> list[dict]:
         async with self._client() as c:
+            if res := await self._search_tavily(c, q, n):
+                return res
             if self.searxng:
                 try:
                     r = await c.get(f"{self.searxng}/search", params={"q": q, "format": "json", "language": "en"})

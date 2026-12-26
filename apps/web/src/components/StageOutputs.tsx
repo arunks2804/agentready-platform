@@ -1,6 +1,8 @@
 import { Check, Globe, Lightbulb, MessageCircleQuestion, PenLine, ShieldCheck, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Claim, MRDOutput, PRDOutput } from "../api/client";
+import { isTemplatedMRD, type TemplatedMRD } from "../api/mrd";
+import { MRDSections } from "./MRDSections";
 import { plural } from "../format";
 import { Markdown } from "./Markdown";
 import { StatusPill } from "./ui";
@@ -45,15 +47,11 @@ function Claims({ title, items, sources }: { title: string; items: Claim[]; sour
   );
 }
 
-export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?: (s: string) => void; editor?: ReactNode }) {
+/** The short MRD older runs have. */
+function LegacyMRD({ out }: { out: MRDOutput }) {
   const m = out.mrd;
-  const cited = [m.problem, m.customers, m.market, m.differentiation, m.risks].flat().filter((c) => c?.sources?.length).length;
   return (
-    <div className="doc-split">
-      <article className="doc">
-        <div className="eyebrow" style={{ marginBottom: 8 }}>
-          Market requirements
-        </div>
+    <>
         <p className="lede">{m.summary}</p>
         <Claims title="The problem" items={m.problem} sources={out.sources} />
         <Claims title="Customers" items={m.customers} sources={out.sources} />
@@ -86,6 +84,28 @@ export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?
             </ul>
           </>
         )}
+    </>
+  );
+}
+
+/** How many lists of sources in the MRD cite at least one source. */
+function countCited(v: unknown): number {
+  if (Array.isArray(v)) return v.reduce((n: number, x) => n + countCited(x), 0);
+  if (v && typeof v === "object") {
+    return Object.entries(v).reduce((n, [k, x]) => n + (k === "sources" ? (Array.isArray(x) && x.length ? 1 : 0) : countCited(x)), 0);
+  }
+  return 0;
+}
+
+export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?: (s: string) => void; editor?: ReactNode }) {
+  const cited = countCited(out.mrd);
+  return (
+    <div className="doc-split">
+      <article className="doc">
+        <div className="eyebrow" style={{ marginBottom: 8 }}>
+          Market requirements
+        </div>
+        {isTemplatedMRD(out) ? <MRDSections m={out.mrd as unknown as TemplatedMRD} sources={out.sources} /> : <LegacyMRD out={out} />}
         <details style={{ marginTop: 28 }} open={!!editor || undefined}>
           <summary className="h2" style={{ cursor: "pointer", fontFamily: "var(--sans)", fontSize: 15 }}>
             The drafted PRD{out.assumptions?.length ? ` · ${plural(out.assumptions.length, "assumption")}` : ""}

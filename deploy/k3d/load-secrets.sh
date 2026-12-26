@@ -3,6 +3,7 @@
 #  - Provider keys: read from the macOS Keychain on every run (agentready-nvidia, agentready-groq, agentready-anthropic, agentready-openai).
 #  - Map-tile keys, optional: agentready-maptiler, agentready-stadia, agentready-mapbox, agentready-esri,
 #    agentready-thunderforest (platform-api only).
+#  - Web search key, optional: agentready-tavily (web-research only). Without it, search uses DuckDuckGo.
 #  - Keys added in the app (Settings → Connections) live in the "-app" secrets; this script creates them empty once
 #    and never touches them again, so it never overwrites a key added in the app.
 #  - key-sources (a config map) lists which keys came from the Keychain: names only, never values.
@@ -68,18 +69,29 @@ else
   printf '%s' "$mapkeys" | apply_secret platform map-keys
 fi
 unset mapkeys v
+# Web search key (optional): only web-research gets it. Without it, search falls back to DuckDuckGo.
+if v=$(security find-generic-password -s agentready-tavily -w 2>/dev/null) && [ -n "$v" ]; then
+  printf 'TAVILY_API_KEY=%s\n' "$v" | apply_secret platform search-keys
+  sources+=("--from-literal=TAVILY_API_KEY=keychain")
+  echo "Search provider tavily: key found in Keychain"
+else
+  kubectl --context "$CTX" create secret generic search-keys -n platform --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+  echo "Search provider tavily: no key (agentready-tavily not in Keychain); web search uses DuckDuckGo"
+fi
+unset v
 if security find-generic-password -s agentready-github -w >/dev/null 2>&1; then sources+=("--from-literal=GITHUB_TOKEN=keychain"); fi
 
 # Secrets for keys added in the app: created empty once, never overwritten here.
-for s in provider-keys-app map-keys-app github-app; do
+for s in provider-keys-app map-keys-app github-app search-keys-app; do
   kubectl --context "$CTX" -n platform get secret "$s" >/dev/null 2>&1 || kubectl --context "$CTX" create secret generic "$s" -n platform >/dev/null
 done
 # Which keys came from the Keychain (names only), for Settings → Connections.
 kubectl --context "$CTX" create configmap key-sources -n platform ${sources[@]+"${sources[@]}"} --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
 kubectl --context "$CTX" -n platform get deploy platform-api >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/platform-api >/dev/null || true
 
-# Pick up changed keys if the gateway is already running.
+# Pick up changed keys if the gateway and search service are already running.
 kubectl --context "$CTX" -n platform get deploy model-gateway >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/model-gateway >/dev/null || true
+kubectl --context "$CTX" -n platform get deploy web-research >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/web-research >/dev/null || true
 
 if ! security find-generic-password -s agentready-dev-login -w >/dev/null 2>&1; then
   security add-generic-password -a agentready -s agentready-dev-login -w "$(openssl rand -base64 18 | tr -d '/+=')" -U

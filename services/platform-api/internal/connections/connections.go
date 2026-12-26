@@ -1,4 +1,4 @@
-// Package connections lets a platform admin add the keys the platform uses (model providers, map tiles, GitHub) in the
+// Package connections lets a platform admin add the keys the platform uses (model providers, web search, map tiles, GitHub) in the
 // app. A key is write-only: it goes straight into a cluster secret that only the service that uses it mounts, and is
 // never returned, logged or stored anywhere else. Keys loaded from the macOS Keychain (make secrets) still work; a key
 // added in the app goes into a separate "-app" secret that the service lists last, so it wins, and removing it falls
@@ -19,7 +19,7 @@ import (
 type Connection struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`
-	Group    string `json:"group"` // models, maps, code
+	Group    string `json:"group"` // models, search, maps, code
 	UsedBy   string `json:"used_by"`
 	Keychain string `json:"keychain"`
 	GetKey   string `json:"get_key"` // where to get one
@@ -44,6 +44,7 @@ const (
 	SecretModels = "provider-keys-app"
 	SecretMaps   = "map-keys-app"
 	SecretCode   = "github-app"
+	SecretSearch = "search-keys-app"
 )
 
 // All lists every connection, in the order the page shows them.
@@ -61,6 +62,9 @@ func All() []Connection {
 			}},
 		{ID: "openai", Name: "OpenAI", Group: "models", UsedBy: "model-gateway", Keychain: "agentready-openai", env: "OPENAI_API_KEY", secret: SecretModels, restart: "model-gateway",
 			GetKey: "https://platform.openai.com/api-keys", Free: "Paid", test: get("https://api.openai.com/v1/models", "Authorization", "Bearer {key}")},
+		// Checked with the usage endpoint, so a key check spends no search credits.
+		{ID: "tavily", Name: "Tavily", Group: "search", UsedBy: "web-research (MRD web search; DuckDuckGo when unset or failing)", Keychain: "agentready-tavily", env: "TAVILY_API_KEY", secret: SecretSearch, restart: "web-research",
+			GetKey: "https://app.tavily.com", Free: "1,000 searches a month free, no card", test: get("https://api.tavily.com/usage", "Authorization", "Bearer {key}")},
 		{ID: "maptiler", Name: "MapTiler", Group: "maps", UsedBy: "platform-api (map previews)", Keychain: "agentready-maptiler", env: "MAPTILER_API_KEY", secret: SecretMaps,
 			GetKey: "https://cloud.maptiler.com/account/keys/", Free: "Free plan, limited requests a month, non-commercial", test: get("https://api.maptiler.com/maps/streets-v2/256/0/0/0.png?key={key}", "", "")},
 		{ID: "stadia", Name: "Stadia Maps", Group: "maps", UsedBy: "platform-api (map previews)", Keychain: "agentready-stadia", env: "STADIA_API_KEY", secret: SecretMaps,

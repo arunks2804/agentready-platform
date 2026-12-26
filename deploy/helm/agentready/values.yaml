@@ -21,12 +21,12 @@ platform-api:
   # A key added in the app (the "-app" secret) is listed last, so it wins over the Keychain one.
   envFromSecrets: [platform-db, map-keys, map-keys-app]
   # Settings → Connections: platform-api may write keys into the "-app" secrets only (it can't read any secret), read
-  # which keys came from the Keychain (names, no values), and restart the gateway or itself to pick up a key.
+  # which keys came from the Keychain (names, no values), and restart the gateway, web-research or itself to pick up a key.
   rbac:
     rules:
-      - { apiGroups: [""], resources: [secrets], resourceNames: [provider-keys-app, map-keys-app, github-app], verbs: [patch] }
+      - { apiGroups: [""], resources: [secrets], resourceNames: [provider-keys-app, map-keys-app, github-app, search-keys-app], verbs: [patch] }
       - { apiGroups: [""], resources: [configmaps], resourceNames: [key-sources], verbs: [get] }
-      - { apiGroups: [apps], resources: [deployments], resourceNames: [model-gateway, platform-api], verbs: [patch] }
+      - { apiGroups: [apps], resources: [deployments], resourceNames: [model-gateway, platform-api, web-research], verbs: [patch] }
   resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
   ingress: { enabled: true, host: localhost, path: /api, middlewares: platform-strip-api@kubernetescrd }
 
@@ -65,4 +65,7 @@ web-research:
   env:
     # A cache only: losing it on restart is fine. Set SEARXNG_URL to use a SearXNG instance first.
     DATABASE_URL: sqlite:////tmp/web_research.db
+  # The Tavily search key (optional) is mounted only here; the "-app" secret (Settings → Connections) wins.
+  # Without a key, or when Tavily fails, search falls back to DuckDuckGo.
+  envFromSecrets: [search-keys, search-keys-app]
   resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 192Mi } }

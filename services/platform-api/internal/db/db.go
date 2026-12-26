@@ -104,6 +104,8 @@ type Stage struct {
 	CostUSD         float64         `json:"cost_usd"`
 	StartedAt       *time.Time      `json:"started_at,omitempty"`
 	FinishedAt      *time.Time      `json:"finished_at,omitempty"`
+	// Steps is a templated stage's progress: research, then each section written, checked and redone.
+	Steps json.RawMessage `json:"steps,omitempty"`
 }
 
 type RunDetail struct {
@@ -242,15 +244,18 @@ func (s *Store) ListRuns(ctx context.Context, limit int) ([]Run, error) {
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Run, error) { return scanRun(r) })
 }
 
-const stageCols = `number, story_id, name, status, agent, model, version, current_version, approved_version, summary, output, error, cost_usd, started_at, finished_at`
+const stageCols = `number, story_id, name, status, agent, model, version, current_version, approved_version, summary, output, error, cost_usd, started_at, finished_at, steps`
 
 func scanStage(row pgx.Row) (Stage, error) {
 	var st Stage
-	var out []byte
+	var out, steps []byte
 	err := row.Scan(&st.Number, &st.StoryID, &st.Name, &st.Status, &st.Agent, &st.Model, &st.Version, &st.CurrentVersion,
-		&st.ApprovedVersion, &st.Summary, &out, &st.Error, &st.CostUSD, &st.StartedAt, &st.FinishedAt)
+		&st.ApprovedVersion, &st.Summary, &out, &st.Error, &st.CostUSD, &st.StartedAt, &st.FinishedAt, &steps)
 	if len(out) > 0 {
 		st.Output = out
+	}
+	if len(steps) > 0 {
+		st.Steps = steps
 	}
 	return st, err
 }

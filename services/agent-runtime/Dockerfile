@@ -18,6 +18,7 @@ COPY --from=build --chown=app /app /app
 # Agent specs and skills ship with the image, so the image version pins the agent versions.
 COPY --chown=app agents /specs/agents
 COPY --chown=app skills /specs/skills
+COPY --chown=app templates /specs/templates
 ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 SPECS_ROOT=/specs
 USER 10001
 CMD ["agent-runtime"]

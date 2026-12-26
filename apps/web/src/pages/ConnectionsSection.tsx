@@ -2,7 +2,7 @@
 // cluster secret that only the service using it can read, and is never shown again. Keys from the macOS Keychain
 // (make secrets) still work; a key added here wins over one from the Keychain.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Code2, ExternalLink, KeyRound, Lock, Map as MapIcon, Sparkles } from "lucide-react";
+import { Code2, ExternalLink, Globe, KeyRound, Lock, Map as MapIcon, Sparkles } from "lucide-react";
 import { useId, useState } from "react";
 import type { Connection, Connections } from "../api/standards";
 import { ErrorBox, Skeleton, StatusPill } from "../components/ui";
@@ -13,6 +13,7 @@ import { useToast } from "../toast";
 
 const GROUPS: { id: Connection["group"]; title: string; icon: typeof KeyRound; about: string }[] = [
   { id: "models", title: "AI models", icon: Sparkles, about: "Used only by the model gateway; agents never see the keys." },
+  { id: "search", title: "Web search", icon: Globe, about: "Used only by web-research, for the Research Agent's searches. Without a key, or if it fails, search uses DuckDuckGo." },
   { id: "maps", title: "Map tiles", icon: MapIcon, about: "Used only by platform-api, to fetch map tiles for previews. OpenStreetMap needs no key." },
   { id: "code", title: "Code", icon: Code2, about: "Used only to open pull requests on the product repos." },
 ];

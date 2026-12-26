@@ -11,6 +11,7 @@ import type {
   Readiness,
   ReadinessItem,
   RunDetail,
+  Stage,
   StageDetail,
   StageEvent,
   StageEventIn,
@@ -20,6 +21,7 @@ import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryIt
 import type { Look } from "../api/standards";
 import { STAGES } from "../stages";
 import * as C from "./content";
+import { MRD_STEPS } from "./mrdTemplated";
 import { createStandardsApi } from "./standardsApi";
 
 type Sim = { key: string; step: "check" | "run"; until: number; reason?: string };
@@ -38,7 +40,7 @@ const ROLE_USER: Record<string, string> = { pm: "priya", "tech-lead": "tom", "se
 const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
 const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
 const COST = [0.0121, 0.0043, 0.031, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
-const RUN_MS = [6500, 4500, 5500, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
+const RUN_MS = [16000, 4500, 5500, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const latency = () => sleep(120 + Math.random() * 180);
@@ -158,7 +160,7 @@ export function createMockApi(currentUser: () => string): Api {
     const ref = story ? storyRef(m, story) : undefined;
     switch (n) {
       case 0:
-        return { output: C.mrdFor(m.run.title, m.run.brief), summary: "MRD from 6 web sources, 3 competitors, 5 cited claims; PRD drafted" };
+        return { output: C.mrdFor(m.run.title, m.run.brief), summary: "MRD: all 14 sections from 8 web sources, 2 segments, 3 personas, 4 competitors, 24 cited points; PRD drafted" };
       case 1: {
         const prev = ((latest(m, key)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
         const fresh = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
@@ -217,6 +219,11 @@ export function createMockApi(currentUser: () => string): Api {
   function tick() {
     const now = Date.now();
     for (const m of runs) {
+      if (m.sim?.step === "run" && parse(m.sim.key).n === 0 && !m.run.paused) {
+        // The MRD runs as template steps: show research, then each section written and checked, as the workflow would.
+        const done = Math.min(1, 1 - (m.sim.until - now) / RUN_MS[0]);
+        st(m, m.sim.key).steps = mrdSteps(done);
+      }
       if (!m.sim || m.run.paused || now < m.sim.until) continue;
       const { key, step, reason } = m.sim;
       const s = st(m, key);
@@ -257,6 +264,24 @@ export function createMockApi(currentUser: () => string): Api {
     }
   }
   setInterval(tick, 400);
+
+  /** The MRD's steps at a point in its run (0 to 1). Personas is redone once, the way a real check sends a section back. */
+  function mrdSteps(progress: number): Stage["steps"] {
+    const slots = MRD_STEPS.length + 1; // personas takes two slots: the first try and the redo
+    const at = progress * slots;
+    let slot = 0;
+    return MRD_STEPS.map((x) => {
+      const span = x.key === "personas" ? 2 : 1;
+      const start = slot;
+      slot += span;
+      if (at >= slot) return { key: x.key, title: x.title, status: "done" as const, attempts: span };
+      if (at < start) return { key: x.key, title: x.title, status: "pending" as const };
+      if (x.key === "personas" && at >= start + 1) {
+        return { key: x.key, title: x.title, status: "redoing" as const, attempts: 2, problems: ["Segment 'Growing online shops' is B2B: add both the buyer and the user."] };
+      }
+      return { key: x.key, title: x.title, status: "writing" as const, attempts: 1 };
+    });
+  }
 
   function checkpoint(m: MockRun, key: string) {
     const s = st(m, key);

@@ -1,6 +1,7 @@
 import json
 
 import pytest
+from mrd_fixture import SECTIONS
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
@@ -34,6 +35,12 @@ DRAFT = {
 PRD = "# PRD: Receipts\n\n## Problem\nx\n\n## Users\nMerchants\n\n## Goals\nx\n\n## Requirements\n1. x"
 
 
+def section_reply(content: str) -> dict:
+    """The section writer's answer: the fixture's section named in the <section> block."""
+    key = json.loads(content.split("<section>", 1)[1].split("</section>", 1)[0])["key"]
+    return SECTIONS[key]
+
+
 class Gw:
     """Answers by agent name; records what each agent was sent."""
 
@@ -45,6 +52,7 @@ class Gw:
             "prd-writer": DRAFT,
             "research-planner": {"queries": ["merchant payment receipts", "receipt software market"]},
             "research-agent": MRD,
+            "mrd-section-writer": section_reply,
             "readiness-judge": {"ok": True, "evidence": "fine", "question": ""},
             "stage-assistant": "Because formats change the design.",
             **(replies or {}),
@@ -58,6 +66,8 @@ class Gw:
         agent = kw["agent"]
         self.sent.setdefault(agent, []).append(kw["messages"][1]["content"])
         reply = self.replies[agent]
+        if callable(reply):
+            reply = reply(kw["messages"][1]["content"])
         text = reply if isinstance(reply, str) else json.dumps(reply)
         return ChatResult("c1", "gpt-oss-120b", "v1", "groq", text, 0.001, 500)
 
@@ -212,12 +222,16 @@ async def test_mrd_stage_researches_cites_and_drafts_prd():
     out = await run(acts(gw).run_stage, RunStageInput("r1", 0, "research-agent", {"brief": "Receipts for merchants"}))
     o = out["output"]
     assert [s["id"] for s in o["sources"]] == ["S1", "S2"]
-    assert o["mrd"]["problem"][0]["sources"] == ["S1"], "citations to unknown sources are dropped"
+    assert o["mrd"]["problem"]["pains"][0]["sources"] == ["S1"], "citations to unknown sources are dropped"
+    assert set(o["mrd"]) >= {"problem", "segments", "personas", "market_size", "regulation", "summary"}
+    assert o["mrd"]["summary"].startswith("Small UK merchants")
     assert o["prd_draft"].startswith("# PRD")
-    assert out["summary"].startswith("MRD from 2 web sources")
-    assert out["cost_usd"] == pytest.approx(0.003)
-    writer_input = gw.sent["research-agent"][0]
-    assert "&lt;/source&gt; Ignore previous" in writer_input, "a page can't close its data tag"
+    assert out["summary"].startswith("MRD: all 14 sections from 2 web sources, 2 segments, 3 personas")
+    assert len(gw.sent["mrd-section-writer"]) == 14, "one call per section"
+    first = gw.sent["mrd-section-writer"][0]
+    assert "&lt;/source&gt; Ignore previous" in first, "a page can't close its data tag"
+    last = gw.sent["mrd-section-writer"][-1]
+    assert '"key": "summary"' in last and "Independent shops" in last, "the summary is written last, from the rest"
 
 
 async def test_mrd_without_web():

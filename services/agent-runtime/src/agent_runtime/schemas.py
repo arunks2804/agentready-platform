@@ -42,7 +42,14 @@ class Judgement(BaseModel):
 
 
 class ResearchPlan(BaseModel):
-    queries: list[str] = Field(min_length=1, max_length=6)
+    queries: list[str] = Field(min_length=1, max_length=10)
+
+
+class MRDSection(BaseModel):
+    """One MRD section as the writer returns it. Any JSON object passes here; mrd_sections checks the real shape, so
+    the workflow can send precise problems back for just that section."""
+
+    model_config = {"extra": "allow"}
 
 
 class Competitor(BaseModel):

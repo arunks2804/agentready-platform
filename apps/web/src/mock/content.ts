@@ -1,6 +1,7 @@
 // Canned agent output for the demo platform (npm run dev:mock). Shapes follow src/api/outputs.ts.
 import type { MRDOutput, PRDOutput, ReadinessItem } from "../api/client";
 import { receiptsPrototype } from "./prototypes/receipts";
+import { TEMPLATED_SOURCES_EXTRA, templatedMrd } from "./mrdTemplated";
 import type {
   AgentInfo,
   BreakdownOutput,
@@ -130,7 +131,20 @@ export function servicesInfo(): ServiceInfo[] {
 }
 
 // ---------- 0 MRD and 1 PRD ----------
+/** The MRD as the template workflow writes it: every section, one checked step at a time. */
 export function mrdFor(title: string, brief: string): MRDOutput {
+  const legacy = legacyMrdFor(title, brief);
+  return {
+    ...legacy,
+    template: { id: "mrd", version: 1 },
+    mrd: templatedMrd(title, brief) as unknown as MRDOutput["mrd"],
+    sources: [...legacy.sources, ...TEMPLATED_SOURCES_EXTRA],
+    queries: [...legacy.queries, "online merchants Germany France Netherlands count", "receipt tools pricing small business", "EU e-invoicing rules 2026 merchants"],
+  };
+}
+
+/** The short MRD runs had before templates. */
+export function legacyMrdFor(title: string, brief: string): MRDOutput {
   const topic = topicOf(title);
   return {
     mrd: {
@@ -608,7 +622,7 @@ export const askAnswer = (n: number) => ASK_ANSWERS[n] ?? "The agent followed th
 export function agentsInfo(): AgentInfo[] {
   const A = (name: string, title: string, stage: number, description: string, model: string, tools: string[], requires: AgentInfo["requires"], stats: AgentInfo["stats"], blockers: AgentInfo["blockers"]): AgentInfo => ({ name, title, stage, description, model, fallback: ["nemotron-super-120b", "claude-sonnet-5-5"], tools, requires, stats, blockers });
   return [
-    A("research-agent", "Research Agent", 0, "Plans web searches, reads sources and writes a short MRD where every claim cites a source.", "gpt-oss-120b", ["web.search", "web.fetch"], [{ id: "brief.present", title: "A brief describing the idea", kind: "content", blocking: true }, { id: "brief.specific", title: "The brief says who has the problem", kind: "semantic", blocking: true }, { id: "web.search", title: "Web research is available", kind: "access", blocking: false }], { runs: 41, ok: 33, blocked: 7, failed: 1, avg_cost: 0.012, avg_seconds: 74 }, [{ item: "The brief says who has the problem", count: 6 }, { item: "Web research is available", count: 1 }]),
+    A("research-agent", "Research Agent", 0, "Plans web searches, reads sources and writes the MRD one checked section at a time, citing sources.", "gpt-oss-120b", ["web.search", "web.fetch"], [{ id: "brief.present", title: "A brief describing the idea", kind: "content", blocking: true }, { id: "brief.specific", title: "The brief says who has the problem", kind: "semantic", blocking: true }, { id: "web.search", title: "Web research is available", kind: "access", blocking: false }], { runs: 41, ok: 33, blocked: 7, failed: 1, avg_cost: 0.012, avg_seconds: 74 }, [{ item: "The brief says who has the problem", count: 6 }, { item: "Web research is available", count: 1 }]),
     A("prd-reviewer", "PRD Reviewer", 1, "Reviews the PRD against the one-page template, asks what's missing and suggests exact wording.", "nemotron-super-120b", [], [{ id: "prd.present", title: "A PRD to review", kind: "artifact", blocking: true }, { id: "prd.length", title: "Short enough for agents", kind: "content", blocking: false }], { runs: 88, ok: 85, blocked: 2, failed: 1, avg_cost: 0.004, avg_seconds: 21 }, [{ item: "A PRD to review", count: 2 }]),
     A("architect", "Architect", 2, "Drafts architecture, decision records, API changes and the UX flow from the PRD and the service catalog.", "claude-sonnet-5-5", ["catalog.read", "repo.read"], [{ id: "prd.approved", title: "An approved PRD", kind: "artifact", blocking: true }, { id: "prd.acceptance", title: "Every requirement has acceptance criteria", kind: "content", blocking: true }, { id: "catalog.readable", title: "Service catalog is readable", kind: "access", blocking: true }], { runs: 27, ok: 23, blocked: 4, failed: 0, avg_cost: 0.031, avg_seconds: 96 }, [{ item: "Every requirement has acceptance criteria", count: 4 }]),
     A("planning-agent", "Planning Agent", 3, "Breaks the design into stories small enough for one pull request, with Given/When/Then criteria.", "gpt-oss-120b", [], [{ id: "design.approved", title: "An approved design", kind: "artifact", blocking: true }], { runs: 25, ok: 25, blocked: 0, failed: 0, avg_cost: 0.006, avg_seconds: 32 }, []),

@@ -31,6 +31,18 @@ type harness struct {
 	approved  []activities.ApproveVersionInput
 	statuses  []activities.SetStageStatusInput
 	finished  []string
+	steps     map[int]*stepHarness // per stage: what the templated steps do
+	sections  []StepInput          // every stage_section call, in order
+	stepSaves [][]StepState
+}
+
+// stepHarness scripts a templated stage: its sections, and per section the problems each attempt returns.
+type stepHarness struct {
+	sections  []StepSection
+	problems  map[string][][]string // section → problems per attempt; nil or empty attempt = ok
+	attempts  map[string]int
+	prepares  int
+	finishErr int // fail the finish step this many times
 }
 
 // newHarness runs the engine over the MRD and PRD stages: the engine's behaviour doesn't depend on which stage it is.
@@ -47,7 +59,7 @@ func fullHarness(t *testing.T) *harness { return harnessFor(t) }
 func harnessFor(t *testing.T) *harness {
 	var s testsuite.WorkflowTestSuite
 	h := &harness{t: t, env: s.NewTestWorkflowEnvironment(), ready: map[int][]bool{}, failAgent: map[int]int{},
-		agentRuns: map[int][]activities.RunStageInput{}, closed: map[string]string{}}
+		agentRuns: map[int][]activities.RunStageInput{}, closed: map[string]string{}, steps: map[int]*stepHarness{}}
 	var a *activities.Activities
 	h.env.RegisterActivity(a)
 	h.env.RegisterActivityWithOptions(func(context.Context, activities.PreflightInput) (activities.ReadinessReport, error) {
@@ -56,6 +68,13 @@ func harnessFor(t *testing.T) *harness {
 	h.env.RegisterActivityWithOptions(func(context.Context, activities.RunStageInput) (activities.AgentResult, error) {
 		return activities.AgentResult{}, nil
 	}, activity.RegisterOptions{Name: ActRunStage})
+	h.env.RegisterActivityWithOptions(func(context.Context, StepInput) (PrepareResult, error) { return PrepareResult{}, nil },
+		activity.RegisterOptions{Name: ActStagePrepare})
+	h.env.RegisterActivityWithOptions(func(context.Context, StepInput) (SectionResult, error) { return SectionResult{}, nil },
+		activity.RegisterOptions{Name: ActStageSection})
+	h.env.RegisterActivityWithOptions(func(context.Context, StepInput) (activities.AgentResult, error) {
+		return activities.AgentResult{}, nil
+	}, activity.RegisterOptions{Name: ActStageFinish})
 
 	h.env.OnActivity(a.SetStageStatus, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SetStageStatusInput) error {
 		h.mu.Lock()
@@ -109,17 +128,73 @@ func harnessFor(t *testing.T) *harness {
 		return activities.ReadinessReport{Ready: false, Summary: "missing goals", OwnerRole: "pm",
 			Items: json.RawMessage(`[{"id":"prd.goals","blocking":true}]`)}, nil
 	})
+	h.env.OnActivity(a.SetStageSteps, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SetStageStepsInput) error {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		var st []StepState
+		_ = json.Unmarshal(in.Steps, &st)
+		h.stepSaves = append(h.stepSaves, st)
+		return nil
+	})
+	h.env.OnActivity(ActStagePrepare, mock.Anything, mock.Anything).Return(func(_ context.Context, in StepInput) (PrepareResult, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		sh := h.stepsFor(in.Stage)
+		sh.prepares++
+		return PrepareResult{Context: json.RawMessage(`{"sources":[]}`), Sections: sh.sections, Call: &StepCall{CostUSD: 0.001}}, nil
+	})
+	h.env.OnActivity(ActStageSection, mock.Anything, mock.Anything).Return(func(_ context.Context, in StepInput) (SectionResult, error) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		sh := h.stepsFor(in.Stage)
+		h.sections = append(h.sections, in)
+		n := sh.attempts[in.Key]
+		sh.attempts[in.Key] = n + 1
+		if q := sh.problems[in.Key]; n < len(q) && len(q[n]) > 0 {
+			return SectionResult{Key: in.Key, Problems: q[n], Call: &StepCall{CostUSD: 0.001}}, nil
+		}
+		return SectionResult{Key: in.Key, OK: true, Output: json.RawMessage(`{"text":"` + in.Key + `"}`), Call: &StepCall{CostUSD: 0.001}}, nil
+	})
+	h.env.OnActivity(ActStageFinish, mock.Anything, mock.Anything).Return(func(_ context.Context, in StepInput) (activities.AgentResult, error) {
+		return h.finishStage(activities.RunStageInput{RunID: in.RunID, Stage: in.Stage, Agent: in.Agent, Inputs: in.Inputs,
+			Previous: in.Previous, Requests: in.Requests, Resolutions: in.Resolutions}, h.stepsFor(in.Stage))
+	})
 	h.env.OnActivity(ActRunStage, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.RunStageInput) (activities.AgentResult, error) {
+		return h.finishStage(in, nil)
+	})
+	return h
+}
+
+// stepsFor returns a stage's step script; by default two sections that pass first time. Call with h.mu held.
+func (h *harness) stepsFor(stage int) *stepHarness {
+	sh := h.steps[stage]
+	if sh == nil {
+		sh = &stepHarness{sections: []StepSection{{Key: "problem", Title: "Problem"}, {Key: "summary", Title: "Summary"}},
+			problems: map[string][][]string{}}
+		h.steps[stage] = sh
+	}
+	if sh.attempts == nil {
+		sh.attempts = map[string]int{}
+	}
+	return sh
+}
+
+// finishStage is the agent's last step: a templated stage's finish, or a one-call stage's run.
+func (h *harness) finishStage(in activities.RunStageInput, sh *stepHarness) (activities.AgentResult, error) {
+	{
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.agentRuns[in.Stage] = append(h.agentRuns[in.Stage], in)
+		if sh != nil && sh.finishErr > 0 {
+			sh.finishErr--
+			return activities.AgentResult{}, temporal.NewNonRetryableApplicationError("model down", "GatewayError", nil)
+		}
 		if h.failAgent[in.Stage] > 0 {
 			h.failAgent[in.Stage]--
 			return activities.AgentResult{}, temporal.NewNonRetryableApplicationError("model down", "GatewayError", nil)
 		}
 		return activities.AgentResult{Agent: "a", Output: json.RawMessage(`{"ok":true}`), Summary: "sum", Model: "m", CostUSD: 0.01}, nil
-	})
-	return h
+	}
 }
 
 // lastApproval returns the latest inbox item of a kind.

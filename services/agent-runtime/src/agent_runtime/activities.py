@@ -13,7 +13,7 @@ from .gateway import GatewayClient, GatewayError
 from .readiness import Context, preflight
 from .runner import AgentOutputError, run_text_agent
 from .specs import SpecError, load_spec
-from .stages import HANDLERS, Deps, StageInput
+from .stages import HANDLERS, STEPS, Deps, StageInput
 from .tasks import TASKS, TaskError
 from .web import WebClient, WebError
 
@@ -40,6 +40,24 @@ class RunStageInput:
     requests: list | None = None
     resolutions: list | None = None
     story_id: str = ""
+
+
+@dataclass
+class StepInput:
+    """One step of a stage that runs as several workflow steps (the MRD today): prepare, a section, or finish."""
+
+    run_id: str
+    stage: int
+    agent: str
+    template: str
+    inputs: dict
+    previous: dict | None = None
+    requests: list | None = None
+    resolutions: list | None = None
+    key: str = ""  # the section, for stage_section
+    context: dict | None = None  # what stage_prepare returned
+    done: dict | None = None  # sections already written and checked
+    problems: list | None = None  # what failed in the last attempt at this section
 
 
 @dataclass
@@ -130,6 +148,53 @@ class Activities:
         )
         try:
             res = await handler(si, Deps(self.gateway, self.web))
+        except (SpecError, GatewayError, AgentOutputError, WebError) as e:
+            raise _app_error(e) from None
+        return res.to_dict(inp.agent)
+
+    def _step_input(self, inp: StepInput) -> StageInput:
+        if inp.template not in STEPS:
+            raise ApplicationError(f"no steps for template {inp.template}", type="SpecError", non_retryable=True)
+        return StageInput(
+            run_id=inp.run_id,
+            stage=inp.stage,
+            agent=inp.agent,
+            inputs=inp.inputs or {},
+            previous=_decode(inp.previous) or None,
+            requests=_decode(inp.requests) or [],
+            resolutions=[_decode(r) for r in (inp.resolutions or [])],
+        )
+
+    @activity.defn(name="stage_prepare")
+    async def stage_prepare(self, inp: StepInput) -> dict:
+        si = self._step_input(inp)
+        try:
+            return await STEPS[inp.template].prepare(si, Deps(self.gateway, self.web))
+        except (SpecError, GatewayError, AgentOutputError, WebError) as e:
+            raise _app_error(e) from None
+
+    @activity.defn(name="stage_section")
+    async def stage_section(self, inp: StepInput) -> dict:
+        si = self._step_input(inp)
+        try:
+            return await STEPS[inp.template].section(
+                si,
+                Deps(self.gateway, self.web),
+                inp.key,
+                _decode(inp.context) or {},
+                _decode(inp.done) or {},
+                list(inp.problems or []),
+            )
+        except (SpecError, GatewayError, WebError) as e:
+            raise _app_error(e) from None
+
+    @activity.defn(name="stage_finish")
+    async def stage_finish(self, inp: StepInput) -> dict:
+        si = self._step_input(inp)
+        try:
+            res = await STEPS[inp.template].finish(
+                si, Deps(self.gateway, self.web), _decode(inp.context) or {}, _decode(inp.done) or {}
+            )
         except (SpecError, GatewayError, AgentOutputError, WebError) as e:
             raise _app_error(e) from None
         return res.to_dict(inp.agent)
