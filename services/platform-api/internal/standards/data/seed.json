@@ -37,7 +37,7 @@
     ],
     "scale": "40,000 merchants, about 2 million payments a day, growing 8% a month",
     "updated_by": "ada",
-    "updated_at": "2026-12-05T08:36:16.166Z"
+    "updated_at": "2026-12-05T11:03:33.587Z"
   },
   "design_systems": [
     {
@@ -51,7 +51,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-04-30T08:36:16.161Z",
+          "published_at": "2026-04-30T11:03:33.580Z",
           "published_by": "dana",
           "changelog": [
             "First version, proposed by the Design System agent and refined by Dana."
@@ -252,7 +252,7 @@
         {
           "version": 2,
           "state": "published",
-          "published_at": "2026-12-12T08:36:16.161Z",
+          "published_at": "2026-12-12T11:03:33.581Z",
           "published_by": "dana",
           "changelog": [
             "Brand refresh: Nova green replaces indigo.",
@@ -786,7 +786,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-08-28T08:36:16.166Z",
+          "published_at": "2026-08-28T11:03:33.587Z",
           "published_by": "dana",
           "changelog": [
             "Imported from the ops team's existing MUI theme."
@@ -953,6 +953,613 @@
           "version": 1
         }
       ]
+    },
+    {
+      "id": "bloomwell",
+      "name": "Bloomwell",
+      "description": "A private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant.",
+      "owner": "dana",
+      "source": "agent",
+      "current": 1,
+      "versions": [
+        {
+          "version": 1,
+          "state": "published",
+          "published_at": "2026-12-24T11:03:33.581Z",
+          "published_by": "dana",
+          "changelog": [
+            "Created by the Design System agent from the brief Dana agreed with it.",
+            "Wellness components chosen for the phone app: navigation, onboarding, routine and progress, media and the assistant."
+          ],
+          "brand": {
+            "primary": "#8a4f7d",
+            "neutral": "stone",
+            "font_heading": "humanist",
+            "font_body": "humanist",
+            "radius": "round",
+            "density": "comfortable",
+            "logo_text": "B"
+          },
+          "voice": {
+            "tone": [
+              "Friendly",
+              "Warm",
+              "Encouraging"
+            ],
+            "use": [
+              {
+                "say": "Missed a day? Pick up today",
+                "avoid": "You broke your streak",
+                "why": "Encourage, never blame."
+              },
+              {
+                "say": "your routine",
+                "avoid": "your schedule compliance"
+              },
+              {
+                "say": "Turn on",
+                "avoid": "Enable, Activate"
+              },
+              {
+                "say": "Couldn't save your entry",
+                "avoid": "Error 500, Failed to process",
+                "why": "Say what happened in plain words."
+              }
+            ]
+          },
+          "libraries": [
+            {
+              "kind": "primary",
+              "library": "shadcn",
+              "status": "guidance",
+              "reason": "React with Tailwind and no licence cost, as the team asked; prototypes render it."
+            },
+            {
+              "kind": "tables",
+              "library": "none",
+              "status": "guidance",
+              "reason": "Simple phone screens; no tables."
+            },
+            {
+              "kind": "charts",
+              "library": "recharts",
+              "status": "guidance",
+              "reason": "A few small charts: weekly progress and mood."
+            },
+            {
+              "kind": "editor",
+              "library": "none",
+              "status": "guidance",
+              "reason": "Not needed."
+            },
+            {
+              "kind": "diagrams",
+              "library": "none",
+              "status": "guidance",
+              "reason": "Not needed."
+            }
+          ],
+          "components": [
+            {
+              "id": "button",
+              "name": "Button",
+              "from": "shadcn",
+              "status": "guidance"
+            },
+            {
+              "id": "input",
+              "name": "Input and Field",
+              "from": "shadcn",
+              "status": "guidance"
+            },
+            {
+              "id": "dialog",
+              "name": "Dialog",
+              "from": "shadcn",
+              "status": "guidance"
+            },
+            {
+              "id": "empty",
+              "name": "Empty state",
+              "from": "custom",
+              "status": "guidance"
+            },
+            {
+              "id": "app_bar",
+              "name": "App bar",
+              "from": "shadcn",
+              "family": "navigation",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "The top of a phone screen: back, title and one or two actions; big titles on main screens."
+            },
+            {
+              "id": "bottom_tabs",
+              "name": "Bottom tab bar",
+              "from": "shadcn",
+              "family": "navigation",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "The 3 to 5 main sections of a phone app, along the bottom, with counts."
+            },
+            {
+              "id": "bottom_sheet",
+              "name": "Bottom sheet",
+              "from": "shadcn",
+              "family": "navigation",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "A panel that slides up from the bottom: ride options, item details, filters on phones."
+            },
+            {
+              "id": "action_sheet",
+              "name": "Action sheet",
+              "from": "shadcn",
+              "family": "navigation",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "A short list of actions from the bottom with Cancel; destructive ones in red."
+            },
+            {
+              "id": "segmented",
+              "name": "Segmented control",
+              "from": "shadcn",
+              "family": "navigation",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Two to four views of the same thing: List or Map, Day or Week."
+            },
+            {
+              "id": "onboarding",
+              "name": "Onboarding screens",
+              "from": "shadcn",
+              "family": "account",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Intro screens the first time someone opens the app; Skip is always there."
+            },
+            {
+              "id": "sign_in",
+              "name": "Sign-in",
+              "from": "shadcn",
+              "family": "account",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Sign in or create an account. Which options it offers (email, link, Google, Apple, phone) comes from the PRD."
+            },
+            {
+              "id": "permission_prompt",
+              "name": "Permission prompt",
+              "from": "shadcn",
+              "family": "account",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Says why before asking for notifications, location or the camera; \"Not now\" always allowed."
+            },
+            {
+              "id": "settings_list",
+              "name": "Settings list",
+              "from": "shadcn",
+              "family": "account",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Settings as grouped rows with switches and values."
+            },
+            {
+              "id": "notification_list",
+              "name": "Notification list",
+              "from": "shadcn",
+              "family": "account",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Notifications, newest first, unread marked; each opens what it's about."
+            },
+            {
+              "id": "checklist",
+              "name": "Onboarding checklist",
+              "from": "shadcn",
+              "family": "account",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "\"3 of 5 done\": the first steps to get value, each with its action."
+            },
+            {
+              "id": "streak",
+              "name": "Streak and badges",
+              "from": "shadcn",
+              "family": "commerce",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Days in a row and badges earned: for learning, fitness and habits."
+            },
+            {
+              "id": "progress_ring",
+              "name": "Progress ring",
+              "from": "shadcn",
+              "family": "charts",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "One goal or limit as a ring: steps today, budget used, course done."
+            },
+            {
+              "id": "donut",
+              "name": "Donut chart",
+              "from": "shadcn",
+              "family": "charts",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Parts of a whole, up to five: spending by category, time by activity. Each part named with its share."
+            },
+            {
+              "id": "line_chart",
+              "name": "Line chart",
+              "from": "shadcn",
+              "family": "charts",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "A measure over time, up to four series, with a hover readout."
+            },
+            {
+              "id": "day_picker",
+              "name": "Day picker",
+              "from": "shadcn",
+              "family": "booking",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "A row of the next days to pick one: class timetables, delivery days."
+            },
+            {
+              "id": "time_picker",
+              "name": "Time picker",
+              "from": "shadcn",
+              "family": "booking",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Pick a time in steps of 15 or 30 minutes. Follows the text field settings."
+            },
+            {
+              "id": "timeline",
+              "name": "Timeline",
+              "from": "shadcn",
+              "family": "content",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "What happened and when: an order, a trip, a visit, account activity."
+            },
+            {
+              "id": "list_row",
+              "name": "List row",
+              "from": "shadcn",
+              "family": "content",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "The basic row of lists: an icon or picture, a title, a line of detail and something on the right."
+            },
+            {
+              "id": "accordion",
+              "name": "Accordion",
+              "from": "shadcn",
+              "family": "content",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Questions and details that open one at a time: FAQs, product details, settings help."
+            },
+            {
+              "id": "banner",
+              "name": "Banner",
+              "from": "shadcn",
+              "family": "content",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "A message for the whole app or page: you're offline, an update is ready, the trial ends soon."
+            },
+            {
+              "id": "chips",
+              "name": "Filter chips",
+              "from": "shadcn",
+              "family": "input",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Quick filters as chips you tap on and off: Open now, Under 30 min, Vegan."
+            },
+            {
+              "id": "slider",
+              "name": "Slider",
+              "from": "shadcn",
+              "family": "input",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Pick a number or a range by dragging: price, distance, time. The value is always shown in words."
+            },
+            {
+              "id": "media_card",
+              "name": "Media card",
+              "from": "shadcn",
+              "family": "media",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "A photo with a title and details under it: classes, restaurants, stays, courses, products."
+            },
+            {
+              "id": "audio_player",
+              "name": "Audio player",
+              "from": "shadcn",
+              "family": "media",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Music, podcasts or guided sessions: artwork, title, play and progress. A mini version stays at the bottom."
+            },
+            {
+              "id": "video_player",
+              "name": "Video player",
+              "from": "shadcn",
+              "family": "media",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Video with play, seek, time, captions and full screen: lessons, workouts, trailers."
+            },
+            {
+              "id": "prompt_input",
+              "name": "Prompt box",
+              "from": "shadcn",
+              "family": "ai",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Where people ask the assistant: type, attach, speak, send; Stop while it answers. Says answers can be wrong."
+            },
+            {
+              "id": "ai_answer",
+              "name": "AI answer",
+              "from": "shadcn",
+              "family": "ai",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "An answer with the steps it took (folded), numbered sources, and copy, retry and feedback."
+            },
+            {
+              "id": "suggested_prompts",
+              "name": "Suggested prompts",
+              "from": "shadcn",
+              "family": "ai",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "Ideas for what to ask, so an empty assistant isn't a blank page."
+            },
+            {
+              "id": "ai_steps",
+              "name": "AI progress",
+              "from": "shadcn",
+              "family": "ai",
+              "stage": "approved",
+              "status": "guidance",
+              "products": [],
+              "about": "What the assistant is doing right now, step by step, for longer jobs."
+            }
+          ],
+          "rules": [
+            {
+              "id": "p0",
+              "text": "One primary action per screen, for the screen's main job.",
+              "source": "platform",
+              "status": "guidance"
+            },
+            {
+              "id": "p1",
+              "text": "Design every state: empty, loading, error with the fix, success, and edge cases.",
+              "source": "platform",
+              "status": "guidance"
+            },
+            {
+              "id": "p2",
+              "text": "Status is always a word and an icon, never colour alone.",
+              "source": "platform",
+              "status": "guidance"
+            },
+            {
+              "id": "p3",
+              "text": "Every input has a visible label; errors say how to fix it, next to the field.",
+              "source": "platform",
+              "status": "guidance"
+            },
+            {
+              "id": "p4",
+              "text": "Text and controls meet WCAG 2.2 AA contrast; everything works with a keyboard.",
+              "source": "platform",
+              "status": "guidance"
+            },
+            {
+              "id": "p5",
+              "text": "Lead with the answer (a number, a status), then the detail.",
+              "source": "platform",
+              "status": "guidance"
+            },
+            {
+              "id": "c0",
+              "text": "Health details stay private: never in notifications or previews on the lock screen.",
+              "source": "company",
+              "status": "guidance"
+            },
+            {
+              "id": "c1",
+              "text": "Encourage, never blame: no red for a missed day.",
+              "source": "company",
+              "status": "guidance"
+            },
+            {
+              "id": "c2",
+              "text": "Calories can be hidden, and are never shown to teens.",
+              "source": "company",
+              "status": "guidance"
+            }
+          ],
+          "styles": {
+            "button": {
+              "shape": "pill"
+            },
+            "badge": {
+              "shape": "pill"
+            },
+            "card": {
+              "edge": "shadow"
+            }
+          },
+          "domains": []
+        }
+      ],
+      "decisions": [],
+      "used_by": [
+        {
+          "product": "bloomwell-app",
+          "name": "Bloomwell app",
+          "version": 1
+        }
+      ],
+      "brief": {
+        "understanding": "You want Bloomwell for a private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant, for women 18 to 60, busy with work and family, mostly on phones, promising \"Small healthy habits every day, private to you\", on phone app (Android and iPhone). Success is: days a week people complete their routine.",
+        "fit": {
+          "status": "fits",
+          "note": "I'll work to this brief, with \"Days a week people complete their routine\" as the thing that matters most, not Nova's other goals."
+        },
+        "answers": [
+          {
+            "question": "Who mostly uses it?",
+            "answer": "Customers or the public"
+          },
+          {
+            "question": "Where do they use it?",
+            "answer": "Mostly on a phone"
+          },
+          {
+            "question": "How should it feel?",
+            "answer": "Friendly and warm"
+          },
+          {
+            "question": "Do you already have brand colours or a logo?",
+            "answer": "No, suggest some"
+          },
+          {
+            "question": "Anything special about who can use it?",
+            "answer": "Used in a hurry or under stress"
+          },
+          {
+            "question": "What's on most screens?",
+            "answer": "Simple screens: a few actions"
+          },
+          {
+            "question": "What are the forms like?",
+            "answer": "Short and simple; Sensitive personal data"
+          },
+          {
+            "question": "Anything the team must use or avoid?",
+            "answer": "React with Tailwind; No paid libraries"
+          }
+        ],
+        "choices": {
+          "direction": {
+            "label": "Friendly and warm",
+            "title": "Friendly and warm",
+            "why": "You said friendly and warm, and what matters most is days a week people complete their routine; the look should make that easy, not loud.",
+            "bullets": [
+              "Phone first: one column, big tap targets",
+              "One main action per screen, nothing to hunt for"
+            ]
+          },
+          "libraries": {
+            "label": "shadcn/ui",
+            "title": "shadcn/ui",
+            "why": "It fits React with Tailwind and has no licence cost, as you asked.",
+            "bullets": [
+              "Open source, no licence cost",
+              "Prototypes render it, so you see real screens"
+            ]
+          },
+          "brand": {
+            "label": "Soft plum",
+            "title": "Soft plum, rounded",
+            "why": "Soft plum feels gentle. Status colours (red, amber) stay for status only, so the brand colour never looks like an alarm.",
+            "bullets": [
+              "Soft plum #8a4f7d: gentle and personal",
+              "AA contrast for text",
+              "Humanist font, round corners"
+            ]
+          },
+          "forms": {
+            "label": "One page",
+            "title": "Short, one page",
+            "why": "You said forms are short, so one page is fastest.",
+            "bullets": [
+              "Labels above fields",
+              "Errors under the field, in plain words",
+              "Explain why each personal detail is needed, and keep it private"
+            ]
+          },
+          "tables": {
+            "label": "Roomy",
+            "title": "Roomy, few columns",
+            "why": "Simple screens don't need dense tables.",
+            "bullets": [
+              "Comfortable rows, 3–5 columns",
+              "On a phone, rows become cards"
+            ]
+          },
+          "domain": {
+            "label": "None",
+            "title": "None",
+            "why": "Healthcare was the closest pack, but its words (patient, appointment) don't fit a wellness app, so Dana chose none.",
+            "bullets": [
+              "No domain pack",
+              "Add one later on the Domain tab"
+            ]
+          },
+          "words": {
+            "label": "Plain and warm",
+            "title": "Plain and warm",
+            "why": "Plain words work for every reader and translate well.",
+            "bullets": [
+              "Short sentences, no jargon",
+              "Encourage, never blame: \"Missed a day? Pick up today\""
+            ]
+          }
+        },
+        "chat": [],
+        "model": "demo"
+      },
+      "product_brief": {
+        "who": "Women 18 to 60, busy with work and family, mostly on phones",
+        "promise": "Small healthy habits every day, private to you",
+        "feel": "Gentle, warm, encouraging",
+        "apps": "Phone app (Android and iPhone)",
+        "focus": "Days a week people complete their routine"
+      }
     }
   ],
   "tech_profiles": [
@@ -966,7 +1573,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-10-27T08:36:16.166Z",
+          "published_at": "2026-10-27T11:03:33.587Z",
           "changelog": [
             "First version, from the stack of Nova's 7 existing services and the cloud decision."
           ],
@@ -1272,6 +1879,28 @@
           "Python + FastAPI"
         ],
         "note": "Read from nova-ops-console: package.json and pyproject.toml."
+      },
+      "decisions": [],
+      "runs": 1,
+      "addons": [],
+      "adjustments": [],
+      "requests": []
+    },
+    {
+      "id": "bloomwell-app",
+      "name": "Bloomwell app",
+      "description": "A private wellness companion for women on their phone: a daily routine, meals, movement, cycle, mood and reminders, with Bloom, a gentle assistant.",
+      "kind": "new",
+      "repos": [],
+      "design_system": {
+        "id": "bloomwell",
+        "version": 1
+      },
+      "tech_profile": null,
+      "stack": {
+        "source": "none",
+        "items": [],
+        "note": "No code yet. The Architect proposes a stack at the Design stage."
       },
       "decisions": [],
       "runs": 1,

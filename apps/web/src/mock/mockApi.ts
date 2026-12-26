@@ -405,6 +405,20 @@ export function createMockApi(currentUser: () => string): Api {
   };
   const keyFor = (n: number, story?: string) => K(n, STAGES[n]?.perStory ? (story ?? "") : "");
 
+  // Bloomwell's sample run: an idea for the Bloomwell app, waiting for Design approval, with the product's look on the
+  // prototype. Seeded after the standards so the run carries the product and its combined look, like real runs.
+  void (async () => {
+    const look = await standards.productLook("bloomwell-app").catch(() => null);
+    const m = newRun({ title: "Daily routine check-in", start_from: "idea", brief: "Busy women want to tick off a small healthy routine each day (water, a walk, a stretch, sleep on time) in under a minute, privately, and see their week build up.", created_by: "priya", minsAgo: 90 });
+    m.run.product_id = "bloomwell-app";
+    m.run.product = { id: "bloomwell-app", name: "Bloomwell app", description: "A private wellness companion for women on their phone.", kind: "new", repos: [], ...(look ? { look } : {}) };
+    start(m);
+    drive(m, waitingAt(2), 90);
+    // Newest first, as the other seeded runs: this one sits after the busier Nova runs.
+    runs.splice(runs.indexOf(m), 1);
+    runs.splice(Math.min(3, runs.length), 0, m);
+  })();
+
   function stories(): StoryItem[] {
     return runs.flatMap((m) =>
       m.stories.map((s) => {
