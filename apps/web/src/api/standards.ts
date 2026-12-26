@@ -130,6 +130,12 @@ export interface BrandTokens {
   density: "compact" | "comfortable" | "spacious";
   logo_text: string; // initials until a logo is uploaded
   logo_data?: string; // data: URL
+  /** Colours the design lead set by hand; anything left out is suggested from the brand colour and greys. */
+  colours?: Partial<Record<"accent" | "background" | "foreground" | "muted" | "border" | "success" | "warning" | "destructive" | "info", string>>;
+  /** Dark mode colours set by hand, including the brand colour; the rest are worked out from the light ones. */
+  dark?: Partial<Record<"primary" | "accent" | "background" | "foreground" | "muted" | "border" | "success" | "warning" | "destructive" | "info", string>>;
+  /** Chart series colours in order, set by hand; gaps are suggested (the first follows the brand colour). */
+  chart?: string[];
 }
 export interface Voice {
   tone: string[]; // "clear", "warm"
@@ -177,6 +183,8 @@ export interface DSComponent {
   about?: string;
   spec?: ComponentSpec;
   model?: string; // the model that drafted the spec
+  why?: string; // why it's in this design system, in plain words ("Phone app, so bottom tabs")
+  added_by?: string; // "agent" or the person who added it
 }
 
 // ---------- Map sources: what maps and floor plans are drawn on ----------

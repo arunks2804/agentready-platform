@@ -37,7 +37,7 @@
     ],
     "scale": "40,000 merchants, about 2 million payments a day, growing 8% a month",
     "updated_by": "ada",
-    "updated_at": "2026-12-05T11:03:33.587Z"
+    "updated_at": "2026-12-05T16:58:12.489Z"
   },
   "design_systems": [
     {
@@ -51,7 +51,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-04-30T11:03:33.580Z",
+          "published_at": "2026-04-30T16:58:12.484Z",
           "published_by": "dana",
           "changelog": [
             "First version, proposed by the Design System agent and refined by Dana."
@@ -252,7 +252,7 @@
         {
           "version": 2,
           "state": "published",
-          "published_at": "2026-12-12T11:03:33.581Z",
+          "published_at": "2026-12-12T16:58:12.484Z",
           "published_by": "dana",
           "changelog": [
             "Brand refresh: Nova green replaces indigo.",
@@ -786,7 +786,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-08-28T11:03:33.587Z",
+          "published_at": "2026-08-28T16:58:12.489Z",
           "published_by": "dana",
           "changelog": [
             "Imported from the ops team's existing MUI theme."
@@ -965,7 +965,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-12-24T11:03:33.581Z",
+          "published_at": "2026-12-24T16:58:12.484Z",
           "published_by": "dana",
           "changelog": [
             "Created by the Design System agent from the brief Dana agreed with it.",
@@ -1072,7 +1072,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "The top of a phone screen: back, title and one or two actions; big titles on main screens."
+              "about": "The top of a phone screen: back, title and one or two actions; big titles on main screens.",
+              "why": "Phone app, so a top bar with the screen title and back",
+              "added_by": "agent"
             },
             {
               "id": "bottom_tabs",
@@ -1082,7 +1084,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "The 3 to 5 main sections of a phone app, along the bottom, with counts."
+              "about": "The 3 to 5 main sections of a phone app, along the bottom, with counts.",
+              "why": "Phone app, so bottom tabs for Today, Routine, Insights and Bloom",
+              "added_by": "agent"
             },
             {
               "id": "bottom_sheet",
@@ -1092,7 +1096,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "A panel that slides up from the bottom: ride options, item details, filters on phones."
+              "about": "A panel that slides up from the bottom: ride options, item details, filters on phones.",
+              "why": "Quick logging (water, mood) without leaving the screen",
+              "added_by": "agent"
             },
             {
               "id": "action_sheet",
@@ -1102,7 +1108,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "A short list of actions from the bottom with Cancel; destructive ones in red."
+              "about": "A short list of actions from the bottom with Cancel; destructive ones in red.",
+              "why": "Phone-style choices, like what to log",
+              "added_by": "agent"
             },
             {
               "id": "segmented",
@@ -1112,7 +1120,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Two to four views of the same thing: List or Map, Day or Week."
+              "about": "Two to four views of the same thing: List or Map, Day or Week.",
+              "why": "Switch Day, Week and Month in Insights",
+              "added_by": "agent"
             },
             {
               "id": "onboarding",
@@ -1122,7 +1132,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Intro screens the first time someone opens the app; Skip is always there."
+              "about": "Intro screens the first time someone opens the app; Skip is always there.",
+              "why": "First run: a few screens on what Bloomwell does, always skippable",
+              "added_by": "agent"
             },
             {
               "id": "sign_in",
@@ -1132,7 +1144,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Sign in or create an account. Which options it offers (email, link, Google, Apple, phone) comes from the PRD."
+              "about": "Sign in or create an account. Which options it offers (email, link, Google, Apple, phone) comes from the PRD.",
+              "why": "Private accounts, with a phone or email sign-in",
+              "added_by": "agent"
             },
             {
               "id": "permission_prompt",
@@ -1142,7 +1156,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Says why before asking for notifications, location or the camera; \"Not now\" always allowed."
+              "about": "Says why before asking for notifications, location or the camera; \"Not now\" always allowed.",
+              "why": "Reminders need notifications; say why before asking",
+              "added_by": "agent"
             },
             {
               "id": "settings_list",
@@ -1152,7 +1168,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Settings as grouped rows with switches and values."
+              "about": "Settings as grouped rows with switches and values.",
+              "why": "Privacy, reminders and units",
+              "added_by": "agent"
             },
             {
               "id": "notification_list",
@@ -1162,7 +1180,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Notifications, newest first, unread marked; each opens what it's about."
+              "about": "Notifications, newest first, unread marked; each opens what it's about.",
+              "why": "Gentle reminders and weekly notes",
+              "added_by": "agent"
             },
             {
               "id": "checklist",
@@ -1172,7 +1192,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "\"3 of 5 done\": the first steps to get value, each with its action."
+              "about": "\"3 of 5 done\": the first steps to get value, each with its action.",
+              "why": "The daily routine: tick off water, a walk, a stretch, sleep",
+              "added_by": "agent"
             },
             {
               "id": "streak",
@@ -1182,7 +1204,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Days in a row and badges earned: for learning, fitness and habits."
+              "about": "Days in a row and badges earned: for learning, fitness and habits.",
+              "why": "Days in a row, kept kind: a missed day isn't shown in red",
+              "added_by": "agent"
             },
             {
               "id": "progress_ring",
@@ -1192,7 +1216,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "One goal or limit as a ring: steps today, budget used, course done."
+              "about": "One goal or limit as a ring: steps today, budget used, course done.",
+              "why": "Today's routine done, at a glance",
+              "added_by": "agent"
             },
             {
               "id": "donut",
@@ -1202,7 +1228,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Parts of a whole, up to five: spending by category, time by activity. Each part named with its share."
+              "about": "Parts of a whole, up to five: spending by category, time by activity. Each part named with its share.",
+              "why": "How the week split across habits",
+              "added_by": "agent"
             },
             {
               "id": "line_chart",
@@ -1212,7 +1240,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "A measure over time, up to four series, with a hover readout."
+              "about": "A measure over time, up to four series, with a hover readout.",
+              "why": "Mood and sleep over weeks",
+              "added_by": "agent"
             },
             {
               "id": "day_picker",
@@ -1222,7 +1252,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "A row of the next days to pick one: class timetables, delivery days."
+              "about": "A row of the next days to pick one: class timetables, delivery days.",
+              "why": "Pick a day to look back on",
+              "added_by": "agent"
             },
             {
               "id": "time_picker",
@@ -1232,7 +1264,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Pick a time in steps of 15 or 30 minutes. Follows the text field settings."
+              "about": "Pick a time in steps of 15 or 30 minutes. Follows the text field settings.",
+              "why": "Set reminder times",
+              "added_by": "agent"
             },
             {
               "id": "timeline",
@@ -1242,7 +1276,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "What happened and when: an order, a trip, a visit, account activity."
+              "about": "What happened and when: an order, a trip, a visit, account activity.",
+              "why": "What happened today, in order",
+              "added_by": "agent"
             },
             {
               "id": "list_row",
@@ -1252,7 +1288,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "The basic row of lists: an icon or picture, a title, a line of detail and something on the right."
+              "about": "The basic row of lists: an icon or picture, a title, a line of detail and something on the right.",
+              "why": "Lists of habits, meals and entries",
+              "added_by": "agent"
             },
             {
               "id": "accordion",
@@ -1262,7 +1300,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Questions and details that open one at a time: FAQs, product details, settings help."
+              "about": "Questions and details that open one at a time: FAQs, product details, settings help.",
+              "why": "Tips and help that fold away",
+              "added_by": "agent"
             },
             {
               "id": "banner",
@@ -1272,7 +1312,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "A message for the whole app or page: you're offline, an update is ready, the trial ends soon."
+              "about": "A message for the whole app or page: you're offline, an update is ready, the trial ends soon.",
+              "why": "A calm note at the top, like “You're offline; saved on this phone”",
+              "added_by": "agent"
             },
             {
               "id": "chips",
@@ -1282,7 +1324,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Quick filters as chips you tap on and off: Open now, Under 30 min, Vegan."
+              "about": "Quick filters as chips you tap on and off: Open now, Under 30 min, Vegan.",
+              "why": "Mood tags and meal types",
+              "added_by": "agent"
             },
             {
               "id": "slider",
@@ -1292,7 +1336,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Pick a number or a range by dragging: price, distance, time. The value is always shown in words."
+              "about": "Pick a number or a range by dragging: price, distance, time. The value is always shown in words.",
+              "why": "How did you sleep or feel, from 1 to 5",
+              "added_by": "agent"
             },
             {
               "id": "media_card",
@@ -1302,7 +1348,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "A photo with a title and details under it: classes, restaurants, stays, courses, products."
+              "about": "A photo with a title and details under it: classes, restaurants, stays, courses, products.",
+              "why": "Short guided routines with a cover image",
+              "added_by": "agent"
             },
             {
               "id": "audio_player",
@@ -1312,7 +1360,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Music, podcasts or guided sessions: artwork, title, play and progress. A mini version stays at the bottom."
+              "about": "Music, podcasts or guided sessions: artwork, title, play and progress. A mini version stays at the bottom.",
+              "why": "Guided breathing and meditation",
+              "added_by": "agent"
             },
             {
               "id": "video_player",
@@ -1322,7 +1372,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Video with play, seek, time, captions and full screen: lessons, workouts, trailers."
+              "about": "Video with play, seek, time, captions and full screen: lessons, workouts, trailers.",
+              "why": "Stretch and movement videos",
+              "added_by": "agent"
             },
             {
               "id": "prompt_input",
@@ -1332,7 +1384,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Where people ask the assistant: type, attach, speak, send; Stop while it answers. Says answers can be wrong."
+              "about": "Where people ask the assistant: type, attach, speak, send; Stop while it answers. Says answers can be wrong.",
+              "why": "Ask Bloom, the assistant",
+              "added_by": "agent"
             },
             {
               "id": "ai_answer",
@@ -1342,7 +1396,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "An answer with the steps it took (folded), numbered sources, and copy, retry and feedback."
+              "about": "An answer with the steps it took (folded), numbered sources, and copy, retry and feedback.",
+              "why": "Bloom's answers, with where they came from",
+              "added_by": "agent"
             },
             {
               "id": "suggested_prompts",
@@ -1352,7 +1408,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "Ideas for what to ask, so an empty assistant isn't a blank page."
+              "about": "Ideas for what to ask, so an empty assistant isn't a blank page.",
+              "why": "Starter questions for Bloom",
+              "added_by": "agent"
             },
             {
               "id": "ai_steps",
@@ -1362,7 +1420,9 @@
               "stage": "approved",
               "status": "guidance",
               "products": [],
-              "about": "What the assistant is doing right now, step by step, for longer jobs."
+              "about": "What the assistant is doing right now, step by step, for longer jobs.",
+              "why": "Show what Bloom is doing on longer tasks",
+              "added_by": "agent"
             }
           ],
           "rules": [
@@ -1573,7 +1633,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-10-27T11:03:33.587Z",
+          "published_at": "2026-10-27T16:58:12.489Z",
           "changelog": [
             "First version, from the stack of Nova's 7 existing services and the cloud decision."
           ],

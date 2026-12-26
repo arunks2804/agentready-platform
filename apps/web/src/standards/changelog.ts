@@ -34,6 +34,15 @@ export function changes(a: DesignSystemVersion, b: DesignSystemVersion, catalog:
   const out: string[] = [];
   const brand: [keyof DesignSystemVersion["brand"], string][] = [["primary", "Brand colour"], ["font_heading", "Heading font"], ["font_body", "Body font"], ["radius", "Corners"], ["density", "Spacing"], ["neutral", "Greys"]];
   for (const [k, label] of brand) if (a.brand[k] !== b.brand[k] && b.brand[k]) out.push(`${label}: ${a.brand[k] ?? "none"} → ${b.brand[k]}`);
+  const COLOUR_NAMES: Record<string, string> = { primary: "Brand", accent: "Accent", background: "Background", foreground: "Text", muted: "Muted", border: "Border", success: "Success", warning: "Warning", destructive: "Destructive", info: "Info" };
+  for (const [set, prefix] of [["colours", ""], ["dark", "Dark mode "]] as const) {
+    for (const [k, label] of Object.entries(COLOUR_NAMES)) {
+      const x = (a.brand[set] as Record<string, string> | undefined)?.[k];
+      const y = (b.brand[set] as Record<string, string> | undefined)?.[k];
+      if (x !== y) out.push(y ? `${prefix}${prefix ? label.toLowerCase() : label} colour: ${x ?? "suggested"} → ${y}` : `${prefix}${prefix ? label.toLowerCase() : label} colour: back to suggested`);
+    }
+  }
+  if ((a.brand.chart ?? []).join() !== (b.brand.chart ?? []).join()) out.push(b.brand.chart?.length ? "Chart colours changed" : "Chart colours: back to suggested");
   for (const kind of Object.keys(KIND_LABEL)) {
     const x = a.libraries.find((l) => l.kind === kind)?.library ?? "none";
     const y = b.libraries.find((l) => l.kind === kind)?.library ?? "none";

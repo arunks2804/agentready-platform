@@ -198,12 +198,38 @@ const chartsDecision: DecisionRecord = {
 
 type BaseVersion = Omit<DesignSystemVersion, "domains" | "styles">;
 // Bloomwell: a sample wellness phone app, made with the Design System agent from a product brief (not Nova's goals).
-const BLOOM_COMPONENTS = [
-  "app_bar", "bottom_tabs", "bottom_sheet", "action_sheet", "segmented",
-  "onboarding", "sign_in", "permission_prompt", "settings_list", "notification_list", "checklist",
-  "streak", "progress_ring", "donut", "line_chart", "day_picker", "time_picker", "timeline",
-  "list_row", "accordion", "banner", "chips", "slider", "media_card", "audio_player", "video_player",
-  "prompt_input", "ai_answer", "suggested_prompts", "ai_steps",
+// Each with the reason the agent gave for adding it.
+const BLOOM_COMPONENTS: [string, string][] = [
+  ["app_bar", "Phone app, so a top bar with the screen title and back"],
+  ["bottom_tabs", "Phone app, so bottom tabs for Today, Routine, Insights and Bloom"],
+  ["bottom_sheet", "Quick logging (water, mood) without leaving the screen"],
+  ["action_sheet", "Phone-style choices, like what to log"],
+  ["segmented", "Switch Day, Week and Month in Insights"],
+  ["onboarding", "First run: a few screens on what Bloomwell does, always skippable"],
+  ["sign_in", "Private accounts, with a phone or email sign-in"],
+  ["permission_prompt", "Reminders need notifications; say why before asking"],
+  ["settings_list", "Privacy, reminders and units"],
+  ["notification_list", "Gentle reminders and weekly notes"],
+  ["checklist", "The daily routine: tick off water, a walk, a stretch, sleep"],
+  ["streak", "Days in a row, kept kind: a missed day isn't shown in red"],
+  ["progress_ring", "Today's routine done, at a glance"],
+  ["donut", "How the week split across habits"],
+  ["line_chart", "Mood and sleep over weeks"],
+  ["day_picker", "Pick a day to look back on"],
+  ["time_picker", "Set reminder times"],
+  ["timeline", "What happened today, in order"],
+  ["list_row", "Lists of habits, meals and entries"],
+  ["accordion", "Tips and help that fold away"],
+  ["banner", "A calm note at the top, like \u201cYou're offline; saved on this phone\u201d"],
+  ["chips", "Mood tags and meal types"],
+  ["slider", "How did you sleep or feel, from 1 to 5"],
+  ["media_card", "Short guided routines with a cover image"],
+  ["audio_player", "Guided breathing and meditation"],
+  ["video_player", "Stretch and movement videos"],
+  ["prompt_input", "Ask Bloom, the assistant"],
+  ["ai_answer", "Bloom's answers, with where they came from"],
+  ["suggested_prompts", "Starter questions for Bloom"],
+  ["ai_steps", "Show what Bloom is doing on longer tasks"],
 ];
 const bloomwellV1: BaseVersion = {
   version: 1,
@@ -233,7 +259,7 @@ const bloomwellV1: BaseVersion = {
     { id: "input", name: "Input and Field", from: "shadcn", status: "guidance" },
     { id: "dialog", name: "Dialog", from: "shadcn", status: "guidance" },
     { id: "empty", name: "Empty state", from: "custom", status: "guidance" },
-    ...BLOOM_COMPONENTS.map((id) => fromCatalog(id, "approved")),
+    ...BLOOM_COMPONENTS.map(([id, why]) => ({ ...fromCatalog(id, "approved"), why, added_by: "agent" })),
   ],
   rules: rules(["Health details stay private: never in notifications or previews on the lock screen.", "Encourage, never blame: no red for a missed day.", "Calories can be hidden, and are never shown to teens."]),
 };

@@ -795,6 +795,16 @@ code { font-family: var(--mono); font-size: 0.9em; background: var(--sunk); padd
 .color-pick { width: 42px; height: 38px; padding: 2px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); cursor: pointer; flex: none; }
 .aa-list { list-style: none; margin: -6px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
 .aa-list li { display: flex; gap: 8px; align-items: center; }
+.color-pick-sm { width: 32px; height: 30px; border-radius: 8px; }
+.colour-list { display: grid; gap: 6px; }
+.colour-row { display: grid; grid-template-columns: 32px minmax(0, 1fr) 92px 64px; gap: 8px; align-items: center; }
+.colour-hex { height: 30px; padding: 4px 8px; font-size: 12.5px; }
+.chart-swatches { display: flex; flex-wrap: wrap; gap: 10px; }
+.chart-swatch { display: grid; justify-items: center; gap: 2px; min-width: 40px; }
+.seg-sm button { padding: 3px 10px; font-size: 12px; }
+.colour-checks { list-style: none; margin: 2px 0 0; padding: 0; display: grid; gap: 6px; font-size: 12.5px; }
+.colour-checks li { display: flex; gap: 6px; align-items: flex-start; line-height: 1.4; }
+.colour-checks li svg { flex: none; margin-top: 2px; }
 .lib-table { padding: 4px 0; }
 .lib-row { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 18px; padding: 16px 20px; border-top: 1px solid var(--line-2); }
 .lib-row:first-child { border-top: none; }

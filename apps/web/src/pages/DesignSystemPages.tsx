@@ -1,7 +1,7 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Target, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Info, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Target, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
@@ -21,7 +21,7 @@ import { Empty, ErrorBox, Skeleton } from "../components/ui";
 import { SecTitle } from "../components/views/common";
 import { ago, plural } from "../format";
 import gallery from "../prototype/gallery/shadcn.gallery.js?raw";
-import { brandTheme, contrast, FONTS, isHex } from "../prototype/theme";
+import { brandTheme, COLOUR_SLOTS, contrast, DARK_SLOTS, FONTS, isHex, type DarkKey, type Theme } from "../prototype/theme";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -534,8 +534,11 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
   const theme = brandTheme(b);
   const preview = useDebounced(b, 400);
   const domainKey = JSON.stringify(domains);
+  const [mode, setMode] = useState<"light" | "dark">("light");
+  const parts = useMemo(() => ({ enabled: enabledOptional(work.components), custom: customForGallery(work.components), maps: mapsForPreview(work.maps) }), [work.components, work.maps]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- domainKey stands in for domains
-  const proto = useMemo(() => galleryPrototype(preview, name, domains, work.styles), [preview, name, domainKey, work.styles]);
+  const built = useMemo(() => galleryPrototype(preview, name, domains, work.styles, false, parts), [preview, name, domainKey, work.styles, parts]);
+  const proto = useMemo(() => (mode === "dark" ? { ...built, theme_mode: "dark" as const } : built), [built, mode]);
   const onBrand = contrast(theme.vars.primary, theme.vars["primary-foreground"]);
   const asText = contrast(theme.vars.link, "#ffffff");
   return (
@@ -575,6 +578,7 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
         </ul>
         {theme.notes.map((n) => <p key={n} className="tiny honey-ink" style={{ margin: 0 }}>{n}</p>)}
         <Seg label="Neutral greys" value={b.neutral} options={[["slate", "Cool"], ["zinc", "Neutral"], ["stone", "Warm"]]} onChange={(neutral) => set({ neutral })} disabled={!editable} />
+        <ColoursSection b={b} theme={theme} mode={mode} editable={editable} onMode={setMode} onChange={set} />
         <div className="two-select">
           {(["font_heading", "font_body"] as const).map((k) => (
             <label key={k} className="stack" style={{ gap: 6 }}>
@@ -595,9 +599,116 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
         <p className="tiny muted" style={{ margin: 0 }}>Fonts use the closest system fonts, because prototypes run offline. Custom font files come with the backend.</p>
       </form>
       <div className="stack" style={{ gap: 10, minWidth: 0 }}>
-        <div className="row small muted" style={{ gap: 8 }}><Sparkles size={14} aria-hidden /> Live: every component in the library, in this brand. It updates as you change things.</div>
+        <div className="row small muted" style={{ gap: 8 }}><Sparkles size={14} aria-hidden /> Live: every component in the library, in this brand{mode === "dark" ? ", in dark mode" : ""}. It updates as you change things.</div>
         <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={720} />
       </div>
+    </div>
+  );
+}
+
+/** Every colour can be changed, in light and dark mode. Checks say what may go wrong; they never block. */
+function ColoursSection({ b, theme, mode, editable, onMode, onChange }: { b: BrandTokens; theme: Theme; mode: "light" | "dark"; editable: boolean; onMode: (m: "light" | "dark") => void; onChange: (p: Partial<BrandTokens>) => void }) {
+  const dark = mode === "dark";
+  const own: Partial<Record<DarkKey, string>> = (dark ? b.dark : b.colours) ?? {};
+  const slots = dark ? DARK_SLOTS : COLOUR_SLOTS;
+  const vars = dark ? theme.dark.vars : theme.vars;
+  const suggested = dark ? theme.dark.suggested : theme.suggested;
+  const checks = [...(dark ? theme.dark.checks : theme.checks), ...(dark ? [] : theme.chart.checks)];
+  const changed = slots.filter((s) => own[s.key]).length;
+  const write = (next: Partial<Record<DarkKey, string>>) => {
+    const clean = Object.keys(next).length ? next : undefined;
+    onChange(dark ? { dark: clean } : { colours: clean as BrandTokens["colours"] });
+  };
+  const setOne = (k: DarkKey, v: string | undefined) => {
+    const next = { ...own };
+    if (v) next[k] = v;
+    else delete next[k];
+    write(next);
+  };
+  const chart = b.chart ?? [];
+  const setChart = (i: number, v: string | undefined) => {
+    const next = theme.chart.colours.map((_, j) => (j === i ? v ?? "" : chart[j] ?? ""));
+    while (next.length && !next[next.length - 1]) next.pop();
+    onChange({ chart: next.length ? next : undefined });
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }} aria-label="Colours">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <span className="small" style={{ fontWeight: 500 }}>Colours</span>
+        <div className="seg seg-sm" role="group" aria-label="Colour mode">
+          <button type="button" aria-pressed={!dark} onClick={() => onMode("light")}>Light</button>
+          <button type="button" aria-pressed={dark} onClick={() => onMode("dark")}>Dark</button>
+        </div>
+      </div>
+      <span className="tiny muted">
+        {dark ? "For people who use dark mode. Suggested from the light colours, lifted so they read on a dark background." : "Suggested from the brand colour and greys."} Change any of them; the checks below say if a choice may cause trouble.
+        {changed > 0 && editable && <> <button type="button" className="link-btn tiny" onClick={() => write({})}>Reset all {changed} to suggested</button></>}
+      </span>
+      <div className="colour-list">
+        {slots.map((s) => (
+          <ColourRow key={`${mode}-${s.key}`} id={`colour-${mode}-${s.key}`} label={s.label} use={s.use} value={vars[s.key]} mine={!!own[s.key]} suggested={suggested[s.key] ?? vars[s.key]} editable={editable} onChange={(v) => setOne(s.key, v)} />
+        ))}
+      </div>
+      {!dark && (
+        <div className="stack" style={{ gap: 6, marginTop: 4 }} aria-label="Chart colours">
+          <span className="small" style={{ fontWeight: 500 }}>Chart colours</span>
+          <span className="tiny muted">The order charts use for lines and bars. The first follows the brand colour; the rest stay apart for colour-blind readers. Dark mode lifts them automatically.</span>
+          <div className="chart-swatches">
+            {theme.chart.colours.map((c, i) => {
+              const mine = !!(chart[i] && isHex(chart[i]));
+              return (
+                <div key={i} className="chart-swatch">
+                  <input type="color" className="color-pick color-pick-sm" aria-label={`Pick chart colour ${i + 1}`} value={c} onChange={(e) => setChart(i, e.target.value)} disabled={!editable} />
+                  <span className="tiny mono">{i + 1}</span>
+                  {mine && editable ? <button type="button" className="link-btn tiny" title={`Suggested: ${theme.chart.suggested[i]}`} onClick={() => setChart(i, undefined)}>Reset</button> : <span className="tiny muted">{mine ? "Set" : "Auto"}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {checks.length > 0 ? (
+        <ul className="colour-checks" aria-label="Colour checks">
+          {checks.map((c) => (
+            <li key={c.text} className={c.level === "warn" ? "honey-ink" : "muted"}>
+              {c.level === "warn" ? <CircleAlert size={14} aria-hidden /> : <Info size={14} aria-hidden />}
+              <span>{c.text}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="tiny muted row" style={{ margin: 0, gap: 6 }}><Check size={14} aria-hidden /> No colour problems found{dark ? " in dark mode" : ""}.</p>
+      )}
+    </div>
+  );
+}
+
+function ColourRow({ id, label, use, value, mine, suggested, editable, onChange }: { id: string; label: string; use: string; value: string; mine: boolean; suggested: string; editable: boolean; onChange: (v: string | undefined) => void }) {
+  const [hex, setHex] = useState(value);
+  useEffect(() => setHex(value), [value]);
+  return (
+    <div className="colour-row">
+      <input type="color" className="color-pick color-pick-sm" aria-label={`Pick ${label}`} value={isHex(value) ? value : "#ffffff"} onChange={(e) => onChange(e.target.value)} disabled={!editable} />
+      <label className="stack" style={{ gap: 0, minWidth: 0 }} htmlFor={id}>
+        <span className="small" style={{ fontWeight: 500 }}>{label}</span>
+        <span className="tiny muted">{use}</span>
+      </label>
+      <input
+        id={id}
+        className="input mono colour-hex"
+        value={hex}
+        aria-invalid={!isHex(hex)}
+        disabled={!editable}
+        onChange={(e) => {
+          setHex(e.target.value);
+          if (isHex(e.target.value)) onChange(e.target.value.toLowerCase());
+        }}
+      />
+      {mine ? (
+        editable ? <button type="button" className="link-btn tiny" title={`Suggested: ${suggested}`} onClick={() => onChange(undefined)}>Reset</button> : <span className="tiny muted">Set</span>
+      ) : (
+        <span className="tiny muted" title="Comes from the brand colour and greys">Suggested</span>
+      )}
     </div>
   );
 }

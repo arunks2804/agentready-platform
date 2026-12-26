@@ -30,6 +30,32 @@ var DomainAreas = []string{"tables", "forms", "statuses", "charts", "components"
 
 var hex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 
+// colourKeys are the colours a design system may set by hand; the rest come from the brand colour.
+var colourKeys = []string{"accent", "background", "foreground", "muted", "border", "success", "warning", "destructive", "info"}
+
+// MaxChartColours is how many chart series colours a design system may set.
+const MaxChartColours = 8
+
+// checkColours accepts a missing set, or named hex colours from keys.
+func checkColours(v any, keys []string, what string) error {
+	if v == nil {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return ErrBadRequest(what + " must be named hex colours")
+	}
+	for k, c := range m {
+		if !slices.Contains(keys, k) {
+			return ErrBadRequest("unknown colour " + k + " in " + what)
+		}
+		if s, _ := c.(string); !hex.MatchString(s) {
+			return ErrBadRequest("the " + k + " colour must be a hex colour like #2563eb")
+		}
+	}
+	return nil
+}
+
 func mustRead(name string) []byte {
 	b, err := data.ReadFile("data/" + name)
 	if err != nil {
@@ -418,6 +444,23 @@ func (p DraftPatch) Check() error {
 	if p.Brand != nil {
 		if s, _ := p.Brand["primary"].(string); !hex.MatchString(s) {
 			return ErrBadRequest("the brand's main colour must be a hex colour like #2563eb")
+		}
+		if err := checkColours(p.Brand["colours"], colourKeys, "brand colours"); err != nil {
+			return err
+		}
+		if err := checkColours(p.Brand["dark"], append([]string{"primary"}, colourKeys...), "dark mode colours"); err != nil {
+			return err
+		}
+		if ch, ok := p.Brand["chart"]; ok && ch != nil {
+			list, ok := ch.([]any)
+			if !ok || len(list) > MaxChartColours {
+				return ErrBadRequest(fmt.Sprintf("chart colours must be a list of up to %d hex colours", MaxChartColours))
+			}
+			for i, v := range list {
+				if s, _ := v.(string); s != "" && !hex.MatchString(s) {
+					return ErrBadRequest(fmt.Sprintf("chart colour %d must be a hex colour like #2563eb", i+1))
+				}
+			}
 		}
 	}
 	if p.Styles != nil {

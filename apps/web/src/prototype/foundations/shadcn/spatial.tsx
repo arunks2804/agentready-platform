@@ -1086,7 +1086,7 @@ export const SPATIAL_CSS = `
 [data-slot="marker-dot"]{display:none}
 [data-slot="route-time"]{display:none}
 [data-slot="chart-points"]{display:none}
-:root{--chart-1:var(--ds-primary);--chart-1-strong:color-mix(in srgb,var(--ds-primary) 80%,black);--chart-2:#d55e00;--chart-3:#009e73;--chart-4:#cc79a7}
+:root{--chart-1:var(--ds-chart-1,var(--ds-primary));--chart-1-strong:color-mix(in srgb,var(--chart-1) 80%,black);--chart-2:var(--ds-chart-2,#d55e00);--chart-3:var(--ds-chart-3,#009e73);--chart-4:var(--ds-chart-4,#cc79a7);--chart-5:var(--ds-chart-5,#0072b2);--chart-6:var(--ds-chart-6,#8a6d00)}
 [data-slot="gauge"]{--gauge-success:var(--ds-success);--gauge-warning:var(--ds-warning);--gauge-destructive:var(--ds-destructive)}
 [data-slot="feed-item"][data-fresh]{background:color-mix(in srgb,var(--ds-primary) 7%,transparent)}
 [data-slot="alert-badge"]{display:none}
