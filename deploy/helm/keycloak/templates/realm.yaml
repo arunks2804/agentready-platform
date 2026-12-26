@@ -6,6 +6,8 @@ data:
   agentready-realm.json: |
     {
       "realm": "agentready",
+      "displayName": "Shipyard",
+      "displayNameHtml": "Shipyard",
       "enabled": true,
       "sslRequired": "none",
       "registrationAllowed": false,
@@ -17,7 +19,7 @@ data:
       ]},
       "clients": [{
         "clientId": "agentready-web",
-        "name": "AgentReady web app",
+        "name": "Shipyard web app",
         "publicClient": true,
         "standardFlowEnabled": true,
         "directAccessGrantsEnabled": false,

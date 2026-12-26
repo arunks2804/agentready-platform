@@ -2,106 +2,35 @@
 // One list drives three things: the controls in the component panel, the CSS the preview and prototypes apply,
 // and the option list the Design System agent may choose from (skills/component-options.json is generated from it).
 // Colours are never free values: colour options pick one of the brand's colours, so a brand change carries through.
-import type { ComponentStyles, DomainArea } from "../api/standards";
+import type { ComponentStyles } from "../api/standards";
+import { COLOUR_ROLES, GROUPS, colour, corners, fill, onOff, R, shadow, type ComponentDef, type Group } from "./catalogKit";
+import { MORE } from "./catalogMore";
 
-/** [selector, declarations]. "&" in the selector is the component's root; a selector without "&" is used as written. */
-type Rule = [string, string];
-export interface ComponentOption {
-  key: string;
-  label: string;
-  /** colour options show swatches of brand colours */
-  kind?: "choice" | "colour";
-  /** ordered: smaller/lighter first, so "bigger" and "smaller" can step through them */
-  values: [value: string, label: string][];
-  default: string;
-  /** words people use for a value, beyond its label */
-  say?: Record<string, string[]>;
-  css: Record<string, Rule[]>;
-}
-export type Group = (typeof GROUPS)[number];
-export interface ComponentDef {
-  id: string;
-  title: string;
-  group: Group;
-  /** the gallery screen that shows it */
-  screen: string;
-  root: string;
-  about: string;
-  example: string;
-  /** words people use for the component itself, so a request about another component can be redirected */
-  names: string[];
-  /** other components whose settings it also follows */
-  follows?: string[];
-  /** the domain group that adds business-specific versions of it */
-  domain?: DomainArea;
-  opts: ComponentOption[];
-}
+export { COLOUR_ROLES, GROUPS };
+export type { ComponentDef, ComponentOption, Group } from "./catalogKit";
 
-export const GROUPS = ["Actions", "Forms", "Feedback", "Data", "Navigation", "Overlays", "Charts", "Maps and spatial", "Live operations", "Media"] as const;
+
 /** Families a design system adds when its products need them; the core UI is always in. */
-export const OPTIONAL_GROUPS: readonly Group[] = ["Charts", "Maps and spatial", "Live operations", "Media"];
+export const OPTIONAL_GROUPS: readonly Group[] = GROUPS.slice(6);
 export const FAMILIES: { id: string; name: string; groups: readonly Group[]; screen?: string; about: string }[] = [
   { id: "core", name: "Core UI", groups: ["Actions", "Forms", "Feedback", "Data", "Navigation", "Overlays"], about: "Buttons, forms, tables, navigation and overlays. Every product uses these." },
   { id: "charts", name: "Charts", groups: ["Charts"], screen: "charts", about: "Time series, bars, sparklines and sensor readings." },
   { id: "maps", name: "Maps and spatial", groups: ["Maps and spatial"], screen: "maps", about: "Maps, markers, routes, geofences, heatmaps, floor plans, people movement, pathways and replay." },
   { id: "live", name: "Live operations", groups: ["Live operations"], screen: "live", about: "Live status, event feeds, device and vehicle cards, and alert streams." },
-  { id: "media", name: "Media", groups: ["Media"], screen: "media", about: "Camera tiles and snapshots." },
+  { id: "media", name: "Media and imagery", groups: ["Media"], screen: "media", about: "Images, photo cards, hero banners, carousels, galleries, video and audio players, camera tiles and snapshots." },
+  { id: "content", name: "Content", groups: ["Content"], screen: "content", about: "List rows, grouped lists, accordions, timelines, banners, detail lists, result pages, QR codes and code." },
+  { id: "navigation", name: "More navigation", groups: ["More navigation"], screen: "more-nav", about: "Top bars, footers, phone app bars and tabs, rails, bottom and action sheets, swipe rows, command palette and more." },
+  { id: "input", name: "Search and input", groups: ["Search and input"], screen: "input", about: "Combobox, search with suggestions, filters, chips, sort, sliders, steppers, ratings and one-time codes." },
+  { id: "booking", name: "Dates and booking", groups: ["Dates and booking"], screen: "booking", about: "Calendars, day and range pickers, time and slot pickers, date blocks and Kanban boards." },
+  { id: "account", name: "Account and onboarding", groups: ["Account and onboarding"], screen: "account", about: "Sign-in, onboarding, permission prompts, settings, notifications, checklists, tours and usage meters." },
+  { id: "commerce", name: "Shopping and plans", groups: ["Shopping and plans"], screen: "commerce", about: "Product tiles, pricing tables, checkout summaries, live order tracking, reviews, leaderboards and streaks." },
+  { id: "social", name: "Social and messaging", groups: ["Social and messaging"], screen: "social", about: "Feed posts, stories, reactions, comments, composer, chat, profiles and follow." },
+  { id: "ai", name: "AI assistant", groups: ["AI assistant"], screen: "ai", about: "Prompt box, AI answers with sources and steps, and suggested prompts." },
 ];
 export const isOptional = (c: { group: Group }) => OPTIONAL_GROUPS.includes(c.group);
 
-// Colour roles: the brand's colours only. [background, text]
-export const COLOUR_ROLES: Record<string, { label: string; bg: string; fg: string }> = {
-  brand: { label: "Brand", bg: "var(--ds-primary)", fg: "var(--ds-primary-foreground)" },
-  dark: { label: "Dark", bg: "var(--ds-foreground)", fg: "var(--ds-background)" },
-  soft: { label: "Brand tint", bg: "var(--ds-accent)", fg: "var(--ds-accent-foreground)" },
-  grey: { label: "Grey", bg: "var(--ds-muted)", fg: "var(--ds-foreground)" },
-  success: { label: "Success", bg: "var(--ds-success)", fg: "#ffffff" },
-  warning: { label: "Warning", bg: "var(--ds-warning)", fg: "#ffffff" },
-  danger: { label: "Danger", bg: "var(--ds-destructive)", fg: "#ffffff" },
-};
-const fill = (role: string) => `background:${COLOUR_ROLES[role].bg};color:${COLOUR_ROLES[role].fg}`;
-const ROLE_WORDS: Record<string, string[]> = { brand: ["brand colour", "brand color"], dark: ["black", "dark"], soft: ["tint", "tinted", "light brand"], grey: ["grey", "gray", "neutral"], success: ["green"], warning: ["amber", "orange", "yellow"], danger: ["red"] };
-const colour = (key: string, label: string, roles: string[], css: (role: string) => Rule[], def = roles[0]): ComponentOption => ({
-  key,
-  label,
-  kind: "colour",
-  values: roles.map((r) => [r, COLOUR_ROLES[r].label]),
-  default: def,
-  say: Object.fromEntries(roles.map((r) => [r, ROLE_WORDS[r] ?? []])),
-  css: Object.fromEntries(roles.filter((r) => r !== def).map((r) => [r, css(r)])),
-});
-const corners = (sq: string, round: string, def: "square" | "rounded" | "round" = "rounded", label = "Corners"): ComponentOption => ({
-  key: "corners",
-  label,
-  values: [["square", "Square"], ["rounded", "Rounded"], ["round", "Round"]],
-  default: def,
-  say: { square: ["sharp", "no rounding"], round: ["pill", "fully round", "capsule", "very round"] },
-  css: { square: [["&", `border-radius:${sq}`]], rounded: [], round: [["&", `border-radius:${round}`]] },
-});
-/** An on/off option. `words` name the feature, so "no stripes" or "add an icon" can be understood. */
-const onOff = (key: string, label: string, def: "on" | "off", off: Rule[], on: Rule[] = [], words: string[] = []): ComponentOption => ({
-  key,
-  label,
-  values: [["off", "Off"], ["on", "On"]],
-  default: def,
-  say: { on: words },
-  css: { off: def === "off" ? [] : off, on: def === "on" ? [] : on },
-});
-const shadow = (def: "none" | "soft" | "strong" = "soft"): ComponentOption => ({
-  key: "shadow",
-  label: "Shadow",
-  values: [["none", "None"], ["soft", "Soft"], ["strong", "Strong"]],
-  default: def,
-  say: { none: ["flat", "no shadow"], strong: ["deep shadow", "heavy shadow", "elevated"] },
-  css: {
-    none: [["&", "box-shadow:none"]],
-    soft: [["&", "box-shadow:0 1px 3px rgb(0 0 0 / .08),0 4px 12px -4px rgb(0 0 0 / .1)"]],
-    strong: [["&", "box-shadow:0 4px 8px rgb(0 0 0 / .08),0 16px 32px -8px rgb(0 0 0 / .22)"]],
-  },
-});
-const R = "calc(var(--ds-radius) * .35)";
 
-export const COMPONENTS: ComponentDef[] = [
+const CORE: ComponentDef[] = [
   // ---------- Actions ----------
   {
     id: "button",
@@ -409,6 +338,7 @@ export const COMPONENTS: ComponentDef[] = [
     opts: [
       { key: "shape", label: "Shape", values: [["circle", "Circle"], ["rounded", "Rounded square"], ["square", "Square"]], default: "circle", say: { rounded: ["rounded square", "squircle"] }, css: { rounded: [[':is(&,& [data-slot="avatar-fallback"])', "border-radius:30%"]], square: [[':is(&,& [data-slot="avatar-fallback"])', "border-radius:3px"]] } },
       colour("colour", "Colour", ["grey", "soft", "brand"], (r) => [['& [data-slot="avatar-fallback"]', fill(r)]]),
+      onOff("photo", "Photos", "off", [], [['& [data-slot="avatar-photo"]', "display:block"]], ["photo", "photos", "picture", "face"]),
     ],
   },
   {
@@ -853,6 +783,8 @@ export const COMPONENTS: ComponentDef[] = [
   },
 ];
 
+export const COMPONENTS: ComponentDef[] = [...CORE, ...MORE];
+
 export const BY_ID: Record<string, ComponentDef> = Object.fromEntries(COMPONENTS.map((c) => [c.id, c]));
 
 export const defaultsFor = (c: ComponentDef) => Object.fromEntries(c.opts.map((o) => [o.key, o.default]));
@@ -899,6 +831,7 @@ export function catalogForAgents() {
     family: FAMILIES.find((f) => f.groups.includes(c.group))?.id ?? "core",
     about: c.about,
     ...(c.follows ? { follows: c.follows } : {}),
+    ...(c.platforms ? { platforms: c.platforms } : {}),
     options: Object.fromEntries(c.opts.map((o) => [o.key, { label: o.label, values: o.values.map(([v]) => v), default: o.default }])),
   }));
 }

@@ -1,4 +1,4 @@
-# AgentReady Platform — Product Requirements Document
+# Shipyard — Product Requirements Document
 
 | | |
 |---|---|
@@ -7,7 +7,7 @@
 | **Builds on** | [AgentReady prototype](https://github.com/arunks2804/agentready) (readiness checks, Gap Agent, Fix Agent, model registry) |
 | **Deployment target** | Local Kubernetes (k3d on Docker Desktop, 16 GB machine) first; cloud later |
 
-> **One line:** Give AgentReady a PRD, and a team of specialised AI agents turns it into tested, reviewed, deployed software, after first making sure the services it touches are ready for agents to work on.
+> **One line:** Give Shipyard a PRD, and a team of specialised AI agents turns it into tested, reviewed, deployed software, after first making sure the services it touches are ready for agents to work on.
 
 **Contents:** [1 Problem](#1-problem) · [2 Vision](#2-vision-and-positioning) · [3 Goals](#3-goals-and-non-goals) · [4 Users](#4-users) · [5 The 13-stage pipeline](#5-the-13-stage-pipeline) · [6 Stage requirements](#6-stage-requirements) · [7 Platform capabilities](#7-shared-platform-capabilities) · [8 Architecture](#8-architecture-and-technology) · [9 Building the platform](#9-how-the-platform-itself-is-built-tested-and-shipped) · [10 Metrics](#10-success-metrics) · [11 Phases](#11-release-phases) · [12 Risks](#12-risks-and-mitigations) · [13 Decisions](#13-decisions) · [14 Open questions](#14-open-questions)
 
@@ -29,7 +29,7 @@ The AgentReady prototype addressed the second problem for one service at a time.
 
 **How it differs from existing tools.** Coding agents such as Replit Agent, Lovable and GitHub Copilot's coding agent start at the build step, from a prompt or an issue, with whatever context the repository happens to have. This platform:
 
-| | Coding agents (Replit, Lovable, Copilot agent) | AgentReady Platform |
+| | Coding agents (Replit, Lovable, Copilot agent) | Shipyard |
 |---|---|---|
 | Starts from | A prompt or an issue | A PRD |
 | Planning | Done by the human | PRD review, design and story breakdown by agents, approved by humans |

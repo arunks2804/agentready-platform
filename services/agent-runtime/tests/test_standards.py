@@ -3,10 +3,11 @@
 from pathlib import Path
 
 import pytest
+from conftest import FULL_BRAND_EXTRAS
 from pydantic import ValidationError
 
 from agent_runtime.design_lint import lint_prototype
-from agent_runtime.schemas import Decision, DesignSystemProposal, Prototype, TechProfileProposal
+from agent_runtime.schemas import BrandTokens, Decision, DesignSystemProposal, Prototype, TechProfileProposal
 from agent_runtime.specs import load_spec
 
 REPO = Path(__file__).resolve().parents[3]
@@ -84,7 +85,7 @@ def test_decision_fits_need_reasons():
 
 def test_design_system_proposal():
     base = {
-        "brand": {"primary": "#1f7a5c", "logo_text": "N"},
+        "brand": {"primary": "#1f7a5c", "logo_text": "N", **FULL_BRAND_EXTRAS},
         "tone": ["calm", "plain"],
         "libraries": [{"kind": "primary", "library": "shadcn", "reason": "Owns the code; matches the React stack."}],
     }
@@ -95,6 +96,28 @@ def test_design_system_proposal():
         )
     with pytest.raises(ValidationError):
         DesignSystemProposal.model_validate({**base, "brand": {"primary": "green", "logo_text": "N"}})
+
+
+def test_the_agent_chooses_every_brand_setting_and_says_why():
+    base = {
+        "tone": ["calm", "plain"],
+        "libraries": [{"kind": "primary", "library": "shadcn", "reason": "Owns the code."}],
+    }
+    full = {"primary": "#1f7a5c", "logo_text": "N", **FULL_BRAND_EXTRAS}
+    brand = DesignSystemProposal.model_validate({**base, "brand": full}).brand
+    assert brand.focus.colour == "brand" and brand.icons.weight == "regular"
+    left_out = {k: v for k, v in full.items() if k != "motion"}
+    with pytest.raises(ValidationError, match="motion"):
+        DesignSystemProposal.model_validate({**base, "brand": left_out})
+    no_reason = {**full, "why": {k: v for k, v in full["why"].items() if k != "contrast"}}
+    with pytest.raises(ValidationError, match="reason for: contrast"):
+        DesignSystemProposal.model_validate({**base, "brand": no_reason})
+    with pytest.raises(ValidationError, match="unknown keys: logo"):
+        DesignSystemProposal.model_validate({**base, "brand": {**full, "why": {**full["why"], "logo": "x"}}})
+
+
+def test_an_older_brand_without_the_new_settings_still_works_for_prototypes():
+    assert BrandTokens.model_validate({"primary": "#1f7a5c", "logo_text": "N"}).motion is None
 
 
 def test_tech_profile_records_its_source():
@@ -174,7 +197,7 @@ def test_prototype_carries_a_theme():
 
 def test_design_system_proposal_domains():
     base = {
-        "brand": {"primary": "#1f7a5c", "logo_text": "N"},
+        "brand": {"primary": "#1f7a5c", "logo_text": "N", **FULL_BRAND_EXTRAS},
         "tone": ["calm", "plain"],
         "libraries": [{"kind": "primary", "library": "shadcn", "reason": "Owns the code; matches the React stack."}],
     }
@@ -204,7 +227,7 @@ def test_component_edit_only_takes_the_components_own_options():
     with pytest.raises(ValidationError):  # not one of the option's values
         ComponentEdit(component="table", settings={"borders": "thick"}, reply="Done.")
     with pytest.raises(ValidationError):  # not a component
-        ComponentEdit(component="carousel", settings={}, reply="Done.")
+        ComponentEdit(component="spaceship", settings={}, reply="Done.")
     assert ComponentEdit(component="card", reply="Colours come from the brand.").settings == {}
     assert len(component_catalog()) >= 29
 

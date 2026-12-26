@@ -11,6 +11,7 @@ import type {
   Readiness,
   ReadinessItem,
   RunDetail,
+  Stage,
   StageDetail,
   StageEvent,
   StageEventIn,
@@ -20,6 +21,8 @@ import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryIt
 import type { Look } from "../api/standards";
 import { STAGES } from "../stages";
 import * as C from "./content";
+import { MRD_STEPS } from "./mrdTemplated";
+import { PRD_STEPS } from "./prdTemplated";
 import { createStandardsApi } from "./standardsApi";
 
 type Sim = { key: string; step: "check" | "run"; until: number; reason?: string };
@@ -38,7 +41,7 @@ const ROLE_USER: Record<string, string> = { pm: "priya", "tech-lead": "tom", "se
 const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
 const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
 const COST = [0.0121, 0.0043, 0.031, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
-const RUN_MS = [6500, 4500, 5500, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
+const RUN_MS = [16000, 14000, 5500, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const latency = () => sleep(120 + Math.random() * 180);
@@ -158,12 +161,18 @@ export function createMockApi(currentUser: () => string): Api {
     const ref = story ? storyRef(m, story) : undefined;
     switch (n) {
       case 0:
-        return { output: C.mrdFor(m.run.title, m.run.brief), summary: "MRD from 6 web sources, 3 competitors, 5 cited claims; PRD drafted" };
+        return { output: C.mrdFor(m.run.title, m.run.brief), summary: "MRD: all 14 sections from 8 web sources, 2 segments, 3 personas, 4 competitors, 24 cited points" };
       case 1: {
         const prev = ((latest(m, key)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
         const fresh = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
         const answered = [...prev.filter((p) => !fresh.some((a) => a.question === p.question)), ...fresh];
-        return { output: C.prdOutput(m.run.title, v, answered), summary: v > 1 ? "1 question (0 blocking), 0 suggested edits" : "3 questions (2 blocking), 1 suggested edit" };
+        return {
+          output: C.prdOutput(m.run.title, v, answered),
+          summary:
+            v > 1
+              ? `PRD: revised 3 of 14 sections, 9 requirements (5 P1), 4 capabilities; readiness 100%, ready for design; 1 question (0 blocking)`
+              : "PRD: all 14 sections, 9 requirements (5 P1), 4 capabilities; readiness 91%, gaps first; 3 questions (2 blocking)",
+        };
       }
       case 2: {
         const out = C.designFor(m.run.title, v);
@@ -217,6 +226,13 @@ export function createMockApi(currentUser: () => string): Api {
   function tick() {
     const now = Date.now();
     for (const m of runs) {
+      const sn = m.sim ? parse(m.sim.key).n : -1;
+      if (m.sim?.step === "run" && (sn === 0 || sn === 1) && !m.run.paused) {
+        // The MRD and PRD run as template steps: show each section written and checked, as the workflow would.
+        const done = Math.min(1, 1 - (m.sim.until - now) / RUN_MS[sn]);
+        const s = st(m, m.sim.key);
+        s.steps = sn === 0 ? mrdSteps(done) : prdSteps(done, s.current_version > 0);
+      }
       if (!m.sim || m.run.paused || now < m.sim.until) continue;
       const { key, step, reason } = m.sim;
       const s = st(m, key);
@@ -257,6 +273,45 @@ export function createMockApi(currentUser: () => string): Api {
     }
   }
   setInterval(tick, 400);
+
+  /** The MRD's steps at a point in its run (0 to 1). Personas is redone once, the way a real check sends a section back. */
+  function mrdSteps(progress: number): Stage["steps"] {
+    const slots = MRD_STEPS.length + 1; // personas takes two slots: the first try and the redo
+    const at = progress * slots;
+    let slot = 0;
+    return MRD_STEPS.map((x) => {
+      const span = x.key === "personas" ? 2 : 1;
+      const start = slot;
+      slot += span;
+      if (at >= slot) return { key: x.key, title: x.title, status: "done" as const, attempts: span };
+      if (at < start) return { key: x.key, title: x.title, status: "pending" as const };
+      if (x.key === "personas" && at >= start + 1) {
+        return { key: x.key, title: x.title, status: "redoing" as const, attempts: 2, problems: ["Segment 'Growing online shops' is B2B: add both the buyer and the user."] };
+      }
+      return { key: x.key, title: x.title, status: "writing" as const, attempts: 1 };
+    });
+  }
+
+  /** The PRD's steps at a point in its run. A revision from answers keeps the sections the answers don't touch;
+   * the first version redoes Requirements once, the way a real check sends a vague requirement back. */
+  function prdSteps(progress: number, revision: boolean): Stage["steps"] {
+    const redo = new Set(["goals", "requirements", "summary"]);
+    const work = PRD_STEPS.filter((x) => !revision || redo.has(x.key) || x.key === "research" || x.key === "finish");
+    const slots = work.length + (revision ? 0 : 1);
+    const at = progress * slots;
+    let slot = 0;
+    const state = new Map<string, NonNullable<Stage["steps"]>[number]>();
+    for (const x of work) {
+      const span = !revision && x.key === "requirements" ? 2 : 1;
+      const start = slot;
+      slot += span;
+      if (at >= slot) state.set(x.key, { key: x.key, title: x.title, status: "done", attempts: span });
+      else if (at < start) state.set(x.key, { key: x.key, title: x.title, status: "pending" });
+      else if (span === 2 && at >= start + 1) state.set(x.key, { key: x.key, title: x.title, status: "redoing", attempts: 2, problems: ["FR-03: 'fast' isn't testable; say how much with a number: 'Receipts arrive fast'"] });
+      else state.set(x.key, { key: x.key, title: x.title, status: "writing", attempts: 1 });
+    }
+    return PRD_STEPS.map((x) => state.get(x.key) ?? { key: x.key, title: x.title, status: "kept" as const });
+  }
 
   function checkpoint(m: MockRun, key: string) {
     const s = st(m, key);
@@ -404,6 +459,20 @@ export function createMockApi(currentUser: () => string): Api {
     return clone(v);
   };
   const keyFor = (n: number, story?: string) => K(n, STAGES[n]?.perStory ? (story ?? "") : "");
+
+  // Bloomwell's sample run: an idea for the Bloomwell app, waiting for Design approval, with the product's look on the
+  // prototype. Seeded after the standards so the run carries the product and its combined look, like real runs.
+  void (async () => {
+    const look = await standards.productLook("bloomwell-app").catch(() => null);
+    const m = newRun({ title: "Daily routine check-in", start_from: "idea", brief: "Busy women want to tick off a small healthy routine each day (water, a walk, a stretch, sleep on time) in under a minute, privately, and see their week build up.", created_by: "priya", minsAgo: 90 });
+    m.run.product_id = "bloomwell-app";
+    m.run.product = { id: "bloomwell-app", name: "Bloomwell app", description: "A private wellness companion for women on their phone.", kind: "new", repos: [], ...(look ? { look } : {}) };
+    start(m);
+    drive(m, waitingAt(2), 90);
+    // Newest first, as the other seeded runs: this one sits after the busier Nova runs.
+    runs.splice(runs.indexOf(m), 1);
+    runs.splice(Math.min(3, runs.length), 0, m);
+  })();
 
   function stories(): StoryItem[] {
     return runs.flatMap((m) =>

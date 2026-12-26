@@ -120,6 +120,11 @@ export interface DSDomain {
 }
 
 // ---------- Design systems ----------
+export type BrandReason = "primary" | "neutral" | "fonts" | "radius" | "density" | "shadow" | "motion" | "text_size" | "contrast" | "tap" | "border" | "icons" | "focus" | "imagery";
+export interface BrandFont {
+  name: string; // the file name, for people
+  data: string; // base64 data: URL of a woff2 file
+}
 export interface BrandTokens {
   primary: string; // hex; accessible shades are derived from it
   accent?: string;
@@ -129,7 +134,28 @@ export interface BrandTokens {
   radius: "square" | "soft" | "round";
   density: "compact" | "comfortable" | "spacious";
   logo_text: string; // initials until a logo is uploaded
-  logo_data?: string; // data: URL
+  logo_data?: string; // the logo, a base64 data: URL (PNG, SVG, WebP or JPEG)
+  logo_dark?: string; // the logo for dark backgrounds
+  app_icon?: string; // square app icon / favicon
+  /** The company's own font files (woff2, base64 data: URLs); the built-in styles above are the fallback. */
+  fonts?: { heading?: BrandFont; body?: BrandFont; licensed?: boolean };
+  icons?: { style?: "outline" | "filled"; weight?: "thin" | "regular" | "bold" };
+  shadow?: "flat" | "subtle" | "raised"; // depth of cards, menus and dialogs
+  motion?: "none" | "subtle" | "lively"; // always "none" when the device asks to reduce motion
+  text_size?: "small" | "regular" | "large";
+  imagery?: { kind?: "photos" | "illustrations" | "none"; note?: string }; // guidance for agents
+  contrast?: "AA" | "AAA"; // the contrast the colour checks aim for
+  tap?: "standard" | "large"; // smallest tap target: 44 px on touch screens, or 48 px everywhere
+  focus?: { colour?: "brand" | "high"; width?: "thin" | "thick" };
+  border?: "hairline" | "regular";
+  /** The Design System agent's one-sentence reason for each choice. A reason is dropped when someone changes that setting. */
+  why?: Partial<Record<BrandReason, string>>;
+  /** Colours the design lead set by hand; anything left out is suggested from the brand colour and greys. */
+  colours?: Partial<Record<"accent" | "background" | "foreground" | "muted" | "border" | "success" | "warning" | "destructive" | "info", string>>;
+  /** Dark mode colours set by hand, including the brand colour; the rest are worked out from the light ones. */
+  dark?: Partial<Record<"primary" | "accent" | "background" | "foreground" | "muted" | "border" | "success" | "warning" | "destructive" | "info", string>>;
+  /** Chart series colours in order, set by hand; gaps are suggested (the first follows the brand colour). */
+  chart?: string[];
 }
 export interface Voice {
   tone: string[]; // "clear", "warm"
@@ -146,6 +172,8 @@ export interface DSLibraryChoice {
   library: string; // catalog id, "agent", "company", "none", or "other:<name>"
   status: ItemStatus;
   reason: string;
+  agent_pick?: string; // what the agent suggested, kept once a person changes it
+  agent_reason?: string;
 }
 /** Where a component is in its life: wanted but not yet planned, planned, a spec drafted, approved, built in code. */
 export type ComponentStage = "later" | "planned" | "proposed" | "approved" | "built";
@@ -168,13 +196,15 @@ export interface DSComponent {
   from: string; // library id or "custom"
   status: ItemStatus;
   note?: string;
-  family?: string; // core, charts, maps, live, media
+  family?: string; // core or an optional family (see FAMILY_IDS)
   stage?: ComponentStage; // missing: follows `status`
   products?: string[]; // product ids that need it
   custom?: boolean; // the team's own, not in the catalog
   about?: string;
   spec?: ComponentSpec;
   model?: string; // the model that drafted the spec
+  why?: string; // why it's in this design system, in plain words ("Phone app, so bottom tabs")
+  added_by?: string; // "agent" or the person who added it
 }
 
 // ---------- Map sources: what maps and floor plans are drawn on ----------
@@ -205,7 +235,7 @@ export interface MapProvider {
 export interface Connection {
   id: string;
   name: string;
-  group: "models" | "maps" | "code";
+  group: "models" | "search" | "maps" | "code";
   used_by: string;
   keychain: string;
   get_key: string;
@@ -274,6 +304,22 @@ export interface DesignSystem {
   used_by: { product: string; name: string; version: number }[];
   requests?: ProductRequest[]; // components products using it asked its design team for
   brief?: SavedBrief; // what the design lead agreed with the agent before it was created
+  job?: DesignSystemJob; // the agent creating it in the background; absent once it has finished
+  product_brief?: ProductBrief; // what the apps using it are for
+  agent_draft?: DesignSystemVersion; // the agent's first draft as it made it, to tell its picks from people's changes
+}
+export interface DesignSystemJob {
+  state: "creating" | "failed";
+  error?: string;
+  started_at: string;
+}
+/** A design lead's unfinished talk with the Design System agent, saved on the server as it goes. */
+export interface SavedTalk {
+  key: string;
+  name: string;
+  description: string;
+  state?: Record<string, unknown>;
+  updated_at: string;
 }
 
 // ---------- Design brief: the conversation with the agent before a design system is created ----------
@@ -335,6 +381,28 @@ export interface BriefTurn {
   answers: BriefAnswer[];
   choices: Partial<Record<BriefArea, BriefPick>>;
   chat: ChatMessage[];
+  product_brief?: ProductBrief;
+}
+/** Who a design system serves: just itself (the default), a division or group of products, or the whole company. */
+export type BriefScope = "system" | "group" | "company";
+/**
+ * The design system brief (kept as `product_brief` in the API): who the screens are for, how they should feel, the apps,
+ * must-haves and what to avoid. Every line is optional.
+ */
+export interface ProductBrief {
+  who: string; // who uses the screens made with it
+  feel: string; // how they should feel
+  apps: string; // the apps it covers
+  must: string; // must-haves: accessibility level, brand rules
+  avoid: string; // what it should avoid
+  promise?: string; // older briefs only
+  focus?: string; // older briefs only
+  scope?: BriefScope; // missing: just this design system
+  use_company?: boolean; // true when scope is "company"
+}
+export type ProductBriefLine = "who" | "feel" | "apps" | "must" | "avoid";
+export interface ProductBriefDraft extends Pick<ProductBrief, ProductBriefLine> {
+  assumed: ProductBriefLine[]; // lines the agent had to guess
 }
 /** Saved with the design system when it's created from a brief. */
 export interface SavedBrief {
@@ -393,8 +461,14 @@ export interface Product {
 }
 
 // ---------- A product's combined look ----------
-export type Family = "core" | "charts" | "maps" | "live" | "media";
+export type Family = "core" | "charts" | "maps" | "live" | "media" | "content" | "navigation" | "input" | "booking" | "account" | "commerce" | "social" | "ai";
 /** Brings some component families from another design system. Brand, rules and words stay the main one's. */
+export interface NewProduct {
+  name: string;
+  description: string;
+  kind: "new" | "existing";
+  repos: string[];
+}
 export interface Addon { id: string; version: number; families: Family[] }
 /** A per-product change to one component's options. Reaches prototypes once a design lead approves it. */
 export interface Adjustment { component: string; options: Record<string, string>; why: string; by?: string; at?: string; approved_by?: string }
@@ -439,4 +513,5 @@ export interface NewDesignSystem {
   preferences?: { library?: string; feel?: string }; // for "agent"
   domains?: string[]; // domain pack ids, or ["agent"] to let the agent pick from the company context
   brief?: SavedBrief; // agreed with the agent first (agent start only)
+  product_brief?: ProductBrief;
 }

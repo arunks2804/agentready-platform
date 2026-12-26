@@ -67,6 +67,8 @@ type Server struct {
 	Tiles        *maptiles.Proxy     // map tiles for previews; nil turns them off
 	Secrets      connections.Secrets // where keys added in the app go; nil outside the cluster
 	KeyCheck     *http.Client        // checks a key with its provider; nil uses a default client
+	// RunJob runs a background agent job; nil runs it in a goroutine (tests set it to run synchronously).
+	RunJob func(id, started string, in createJob)
 }
 
 func (s *Server) Routes() http.Handler {
@@ -283,6 +285,12 @@ func (s *Server) getStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Versions, d.Readiness, d.Events, d.Approvals = nonNil(d.Versions), nonNil(d.Readiness), nonNil(d.Events), nonNil(d.Approvals)
+	if d.Status == "running" {
+		// Best effort: the page still works without it, it just shows less.
+		if p, err := s.Orchestrator.Progress(r.Context(), id); err == nil && p != nil {
+			d.Progress = p
+		}
+	}
 	writeJSON(w, http.StatusOK, d)
 }
 
@@ -591,7 +599,14 @@ func isJSONObject(b json.RawMessage) bool {
 }
 
 func decode(w http.ResponseWriter, r *http.Request, v any) bool {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBody))
+	return decodeMax(w, r, v, maxBody)
+}
+
+// maxDraftBody fits a design system draft with its uploaded maps, logo files and font files.
+const maxDraftBody = 6 << 20
+
+func decodeMax(w http.ResponseWriter, r *http.Request, v any, limit int64) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, limit))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		problem(w, http.StatusBadRequest, "invalid JSON", "")

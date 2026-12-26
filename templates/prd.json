@@ -1,0 +1,199 @@
+{
+  "id": "prd",
+  "version": 1,
+  "name": "Product requirements document",
+  "about": "The default PRD: every section is required. It says what to build and why, for design and product readiness. Stories, epics and technical detail are written later, at Breakdown, in the backlog (Jira when connected). The stage workflow writes and checks one section at a time in this order.",
+  "sections": [
+    {
+      "key": "problem",
+      "title": "Problem",
+      "must": "The problem in one or two sentences, who has it, at least 2 pieces of evidence (numbers, tickets, quotes; cite the MRD's source ids where they apply), and what it costs them today.",
+      "example": {
+        "statement": "Small business owners re-type invoices into their tax return every quarter, so filing takes a day and errors bring penalties.",
+        "who": "Owners of UK businesses with 1-50 staff who file their own VAT returns",
+        "evidence": [
+          {"text": "Owners spend about 30 hours a year on filing.", "sources": ["S3"]},
+          {"text": "1 in 5 small firms filed late last year.", "sources": ["S2"]}
+        ],
+        "cost_today": "About 30 hours a year, or an accountant fee of £400-£900 a year.",
+        "assumptions": []
+      }
+    },
+    {
+      "key": "solution",
+      "title": "Proposed solution",
+      "must": "The idea in one or two sentences, the value proposition (at least 2 points, tied to the MRD's differentiation), the main capabilities (C1, C2, ...) in plain words with no screens or technology, and the alternatives considered and why they were rejected.",
+      "example": {
+        "idea": "Invoices are read from the bank feed and filled into the VAT return automatically; the owner checks and submits in one step.",
+        "value_proposition": ["Filing takes minutes, not a day", "Fewer errors, because nothing is re-typed"],
+        "capabilities": [
+          {"id": "C1", "name": "Import invoices", "description": "Bring in invoices from the connected bank and accounting tools."},
+          {"id": "C2", "name": "Fill the return", "description": "Work out each box of the VAT return from the invoices."},
+          {"id": "C3", "name": "Check and submit", "description": "Show the return for checking, then submit it to the tax office."}
+        ],
+        "alternatives": [{"option": "A filing checklist with reminders", "why_not": "Doesn't remove the re-typing, which is the main cost."}],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "goals",
+      "title": "Initiative and goals",
+      "must": "The company initiative or goal this serves, and at least 2 goals, each with a metric, today's baseline, a numeric target and when.",
+      "example": {
+        "initiative": "Grow small-business revenue by 20% this year",
+        "goals": [
+          {"goal": "Faster filing", "metric": "Median time to file a VAT return", "baseline": "1 day", "target": "Under 15 minutes", "by": "90 days after launch"},
+          {"goal": "Adoption", "metric": "Share of active customers filing through the product", "baseline": "0%", "target": "30%", "by": "6 months after launch"}
+        ],
+        "assumptions": ["Baseline time comes from the MRD's survey source"]
+      }
+    },
+    {
+      "key": "users",
+      "title": "Users and roles",
+      "must": "Every persona from the MRD (same names), each marked primary or not with what they need from this; and the roles in the product with what each can and can't do.",
+      "example": {
+        "personas": [
+          {"name": "Priya", "role": "Owner of a 6-person design studio", "primary": true, "needs": "File in minutes and trust the numbers"},
+          {"name": "Mark", "role": "The studio's external accountant", "primary": false, "needs": "Review the return before it's submitted"}
+        ],
+        "roles": [
+          {"role": "Owner", "can": ["Connect bank", "Submit the return"], "cannot": []},
+          {"role": "Accountant", "can": ["View and comment on the return"], "cannot": ["Submit the return"]}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "non_goals",
+      "title": "Non-goals",
+      "must": "At least 2 things this will not do, each with why, so nobody builds them.",
+      "example": {
+        "items": [
+          {"text": "Payroll and income tax", "why": "Different rules and buyers; a later product."},
+          {"text": "Filing for other countries", "why": "UK only at first; the MRD's SAM is UK."}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "journey",
+      "title": "User journey",
+      "must": "Where the user starts, the main steps (at least 3; who does what and how the product responds), the outcome, and at least 2 edge cases with what happens (empty, error, no permission, and so on).",
+      "example": {
+        "entry_point": "The 'VAT return due' reminder email, or the Taxes page",
+        "steps": [
+          {"actor": "Owner", "action": "Opens the return for the quarter", "response": "The return is shown, filled in from the quarter's invoices"},
+          {"actor": "Owner", "action": "Checks the boxes and the invoices behind each", "response": "Any invoice it couldn't read is flagged"},
+          {"actor": "Owner", "action": "Submits", "response": "The tax office's receipt is shown and saved"}
+        ],
+        "outcome": "The return is filed on time, with the receipt saved",
+        "edge_cases": [
+          {"case": "No invoices this quarter", "behaviour": "Offer a nil return, with a confirmation"},
+          {"case": "The tax office is down", "behaviour": "Keep the return ready and retry; tell the owner it isn't filed yet"}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "requirements",
+      "title": "Requirements",
+      "must": "At least 3 requirements (FR-01, FR-02, ...). Each: what the system shall do, one behaviour each; its priority (P1 must, P2 should, P3 could; at least one P1); the capability it delivers (C1, ...); and 1-3 acceptance outcomes the user can observe, with numbers instead of words like 'fast' or 'easy'. Every capability needs at least one requirement.",
+      "example": {
+        "items": [
+          {"id": "FR-01", "text": "The system shall import invoices from the connected bank feed every day.", "priority": "P1", "capability": "C1", "acceptance": ["Invoices dated yesterday appear by 06:00 today", "An invoice that can't be read is flagged with the reason"]},
+          {"id": "FR-02", "text": "The system shall work out boxes 1-9 of the VAT return from the quarter's invoices.", "priority": "P1", "capability": "C2", "acceptance": ["Each box matches a manual calculation of the same invoices"]},
+          {"id": "FR-03", "text": "The system shall let an accountant comment on a return before it's submitted.", "priority": "P2", "capability": "C3", "acceptance": ["The owner sees the comment before submitting"]}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "information",
+      "title": "Information involved",
+      "must": "The information the product uses or keeps (at least 2): what it is, where it comes from, whether it's sensitive, and how long it's kept. No types or database design: that comes later.",
+      "example": {
+        "items": [
+          {"name": "Invoices", "description": "Date, amount, VAT and supplier of each invoice", "source": "Bank feed and accounting tools", "sensitive": true, "retention": "6 years (tax rules)"},
+          {"name": "Filing receipts", "description": "The tax office's confirmation", "source": "Tax office", "sensitive": false, "retention": "6 years"}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "nfr",
+      "title": "Non-functional requirements",
+      "must": "One item for each category: performance, availability, security, privacy, accessibility, scale, localisation, compatibility. Each has a measurable target, or says why it doesn't apply. Accessibility follows the design system's level (WCAG AA or AAA).",
+      "example": {
+        "items": [
+          {"category": "performance", "requirement": "The return opens quickly after the page loads", "target": "Under 2 seconds for 95% of opens", "not_applicable_why": ""},
+          {"category": "accessibility", "requirement": "Usable with a keyboard and screen reader", "target": "WCAG 2.2 AA", "not_applicable_why": ""},
+          {"category": "localisation", "requirement": "", "target": "", "not_applicable_why": "UK only, English only at launch (see non-goals)"}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "integrations",
+      "title": "Integrations and dependencies",
+      "must": "The services, outside systems, teams or other work this depends on (at least 1): what each provides and whether it exists, needs a change, is new, or is unknown. Then the services or repositories expected to change; if you don't know, say 'Discovery decides' and list it as an assumption.",
+      "example": {
+        "items": [
+          {"name": "Open banking provider", "kind": "external", "provides": "Daily transactions", "status": "exists"},
+          {"name": "Tax office API", "kind": "external", "provides": "Return submission and receipts", "status": "unknown"}
+        ],
+        "services_touched": ["invoices-service", "web app"],
+        "assumptions": ["The tax office API allows submission for our customers"]
+      }
+    },
+    {
+      "key": "analytics",
+      "title": "Analytics",
+      "must": "The events to record (at least 2): name, when it fires, the details it carries, and which goal it measures (the goal's exact name). Every goal needs at least one event.",
+      "example": {
+        "events": [
+          {"name": "return_submitted", "when": "The tax office accepts a return", "properties": ["minutes_from_open", "invoice_count"], "measures_goal": "Faster filing"},
+          {"name": "return_opened", "when": "An owner opens a return", "properties": ["quarter"], "measures_goal": "Adoption"}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "compliance",
+      "title": "Compliance",
+      "must": "Every rule from the MRD's regulation section (same names), what it requires of this product, and which requirements (FR ids) meet it. If no rules apply, say why.",
+      "example": {
+        "relevant": true,
+        "items": [
+          {"rule": "Making Tax Digital", "requirement": "Returns must be submitted through approved software with digital records", "requirement_ids": ["FR-02"]},
+          {"rule": "GDPR", "requirement": "Invoice data is personal data: keep it 6 years at most and show a privacy notice", "requirement_ids": ["FR-01"]}
+        ],
+        "not_relevant_why": "",
+        "assumptions": []
+      }
+    },
+    {
+      "key": "risks_questions",
+      "title": "Risks and open questions",
+      "must": "At least 2 risks with likelihood, impact and mitigation; and at least 1 open question, each with who decides (a role) and by when.",
+      "example": {
+        "risks": [
+          {"risk": "The bank feed misses some invoices", "likelihood": "medium", "impact": "high", "mitigation": "Show a count of invoices per month and let owners add missing ones"}
+        ],
+        "questions": [
+          {"question": "Do we support quarterly and monthly VAT periods at launch?", "owner": "PM", "needed_by": "Before design"}
+        ],
+        "assumptions": []
+      }
+    },
+    {
+      "key": "summary",
+      "title": "Summary",
+      "write_last": true,
+      "must": "Three to five sentences: the problem, who it's for, what we'll build, and how we'll know it worked. Written last, from the other sections.",
+      "example": {
+        "text": "Small business owners lose a day each quarter re-typing invoices into their VAT return. We'll fill the return automatically from their bank feed so they check and submit it in minutes. Success is a median filing time under 15 minutes and 30% of active customers filing through us within six months."
+      }
+    }
+  ]
+}

@@ -84,7 +84,7 @@ type entry struct {
 // New builds a proxy; getenv reads the provider keys (os.Getenv in production).
 func New(getenv func(string) string) *Proxy {
 	p := &Proxy{providers: map[string]Provider{}, keys: map[string]string{}, client: &http.Client{Timeout: 10 * time.Second},
-		agent: "AgentReady-platform/0.1 (map previews)", slow: make(chan struct{}, 1), cache: map[string]*list.Element{}, order: list.New(), max: 3000}
+		agent: "Shipyard/0.1 (map previews)", slow: make(chan struct{}, 1), cache: map[string]*list.Element{}, order: list.New(), max: 3000}
 	for _, pr := range Known() {
 		if pr.env != "" {
 			if k := strings.TrimSpace(getenv(pr.env)); k != "" {
@@ -164,7 +164,7 @@ func (p *Proxy) Get(ctx context.Context, provider string, z, x, y int) (Tile, er
 	if err != nil {
 		return Tile{}, ErrUpstream // the error would include the URL, and so the key
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	ct := strings.ToLower(strings.TrimSpace(strings.Split(res.Header.Get("Content-Type"), ";")[0]))
 	if res.StatusCode != http.StatusOK || (ct != "image/png" && ct != "image/jpeg" && ct != "image/webp") {
 		return Tile{}, ErrUpstream

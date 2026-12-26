@@ -66,7 +66,7 @@ func (k *Kube) do(ctx context.Context, method, path, ctype string, body any) ([]
 	if err != nil {
 		return nil, errors.New("couldn't reach the cluster")
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	out, _ := io.ReadAll(io.LimitReader(res.Body, 1<<20))
 	if res.StatusCode >= 300 {
 		// The body of a failed secret patch can echo the request, so it is never passed on.

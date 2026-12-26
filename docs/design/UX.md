@@ -1,4 +1,4 @@
-# AgentReady Platform — UX design
+# Shipyard — UX design
 
 | | |
 |---|---|

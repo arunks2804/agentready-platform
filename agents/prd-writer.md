@@ -5,8 +5,8 @@ skills: [prd-template]
 tools: []
 output_schema: PRDDraft
 limits:
-  max_tokens: 4096
-  timeout_s: 180
+  max_tokens: 12000
+  timeout_s: 420
 settings:
   temperature: 0.2
   json_output: true

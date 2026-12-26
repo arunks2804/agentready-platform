@@ -34,13 +34,20 @@ type StageDef struct {
 	Agent  string `json:"agent"`
 	Role   string `json:"role"`
 	Deps   []int  `json:"deps"`
+	// Template, when set, runs the stage as template steps (see steps.go) instead of one agent call.
+	Template string `json:"template,omitempty"`
+	// PrepareTitle and FinishTitle name a templated stage's first and last steps on the run page ("Research" when
+	// PrepareTitle is empty; no finish step shown when FinishTitle is empty).
+	PrepareTitle string `json:"prepare_title,omitempty"`
+	FinishTitle  string `json:"finish_title,omitempty"`
 }
 
 // RunStages are the stages that run once per run, in order. Stage 2 designs a working prototype from the approved
 // PRD with the product's combined design system; the stages after it aren't connected yet, so a run completes there.
 var RunStages = []StageDef{
-	{Number: 0, Key: "mrd", Name: "MRD", Agent: "research-agent", Role: "pm"},
-	{Number: 1, Key: "prd", Name: "PRD", Agent: "prd-reviewer", Role: "pm", Deps: []int{0}},
+	{Number: 0, Key: "mrd", Name: "MRD", Agent: "research-agent", Role: "pm", Template: "mrd"},
+	{Number: 1, Key: "prd", Name: "PRD", Agent: "prd-reviewer", Role: "pm", Deps: []int{0}, Template: "prd",
+		PrepareTitle: "Reading the MRD", FinishTitle: "Review and product readiness"},
 	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "tech-lead", Deps: []int{1}},
 }
 
@@ -90,6 +97,9 @@ type StageState struct {
 	Resolutions []json.RawMessage `json:"resolutions,omitempty"` // answers and accepted risks for the readiness check
 	PendingEdit json.RawMessage   `json:"pending_edit,omitempty"`
 	EditUser    string            `json:"edit_user,omitempty"`
+	// Steps and Partial are a templated stage's progress; Partial is dropped once its version is saved.
+	Steps   []StepState `json:"steps,omitempty"`
+	Partial *Partial    `json:"partial,omitempty"`
 }
 
 type EngineState struct {
@@ -425,10 +435,18 @@ func (e *engine) runAgent(def StageDef, inputs activities.Inputs) (bool, error) 
 		_ = workflow.ExecuteActivity(e.db, e.a.LoadVersion, activities.LoadVersionInput{RunID: e.in.RunID, Stage: def.Number, Version: ss.Version}).Get(e.ctx, &prev)
 	}
 	var res activities.AgentResult
-	err := workflow.ExecuteActivity(e.agent, ActRunStage, activities.RunStageInput{
-		RunID: e.in.RunID, Stage: def.Number, Agent: def.Agent, Inputs: inputs,
-		Previous: prev, Requests: mustJSON(ss.Requests), Resolutions: ss.Resolutions,
-	}).Get(e.ctx, &res)
+	var err error
+	if def.Template != "" {
+		res, err = e.runSteps(def, StepInput{
+			RunID: e.in.RunID, Stage: def.Number, Agent: def.Agent, Template: def.Template, Inputs: inputs,
+			Previous: prev, Requests: mustJSON(ss.Requests), Resolutions: ss.Resolutions,
+		})
+	} else {
+		err = workflow.ExecuteActivity(e.agent, ActRunStage, activities.RunStageInput{
+			RunID: e.in.RunID, Stage: def.Number, Agent: def.Agent, Inputs: inputs,
+			Previous: prev, Requests: mustJSON(ss.Requests), Resolutions: ss.Resolutions,
+		}).Get(e.ctx, &res)
+	}
 	if err != nil {
 		return false, e.agentFailed(def, err)
 	}
@@ -449,6 +467,7 @@ func (e *engine) runAgent(def StageDef, inputs activities.Inputs) (bool, error) 
 		return false, err
 	}
 	ss.Requests = nil
+	ss.Partial = nil
 	return true, nil
 }
 
@@ -472,6 +491,8 @@ func (e *engine) agentFailed(def StageDef, cause error) error {
 		return e.closeApproval(approvalID, "rejected")
 	case "change", "answer":
 		e.stage(def.Number).Requests = append(e.stage(def.Number).Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, User: ev.User})
+		// A new request changes what every section should say: write them again. A plain retry keeps them.
+		e.stage(def.Number).Partial = nil
 	}
 	return e.closeApproval(approvalID, "resolved")
 }

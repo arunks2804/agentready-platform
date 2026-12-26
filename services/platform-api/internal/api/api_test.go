@@ -117,6 +117,11 @@ type fakeOrch struct {
 	tasks    []orchestrator.TaskInput
 	taskOut  json.RawMessage
 	taskErr  error
+	progress *orchestrator.Progress
+}
+
+func (f *fakeOrch) Progress(_ context.Context, _ string) (*orchestrator.Progress, error) {
+	return f.progress, nil
 }
 
 func (f *fakeOrch) Task(_ context.Context, in orchestrator.TaskInput) (orchestrator.TaskResult, error) {
@@ -138,6 +143,12 @@ func (f *fakeOrch) Ask(_ context.Context, in orchestrator.AskInput) (orchestrato
 }
 
 func setup() (*fakeStore, *fakeOrch, http.Handler) {
+	st, or, s := setupServer()
+	return st, or, s.Routes()
+}
+
+// setupServer is setup with the Server itself; background agent jobs run before the request returns.
+func setupServer() (*fakeStore, *fakeOrch, *Server) {
 	st := &fakeStore{
 		runs:     map[string]db.RunDetail{runID: {Run: db.Run{ID: runID, Status: "waiting", CurrentStage: 1}}},
 		approval: db.Approval{ID: approvalID, RunID: runID, Stage: 1, Kind: "approval", Role: "pm", Status: "waiting", Version: 2},
@@ -152,7 +163,8 @@ func setup() (*fakeStore, *fakeOrch, http.Handler) {
 		"dl":     {Name: "dana", Roles: []string{"design-lead"}},
 	}
 	s := &Server{Store: st, Orchestrator: or, Docs: seededDocs(), Verifier: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	return st, or, s.Routes()
+	s.RunJob = s.runCreate
+	return st, or, s
 }
 
 func do(h http.Handler, method, path, token string, body any) *httptest.ResponseRecorder {
@@ -375,4 +387,14 @@ func TestCreateRunKeepsAProductSnapshot(t *testing.T) {
 	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "No product", "prd": "# PRD"})
 	require.Equal(t, http.StatusCreated, rec.Code, "a run without a product still works")
 	require.Nil(t, st.created[len(st.created)-1].Product)
+}
+
+func TestRunningStageShowsWhatTheAgentIsDoing(t *testing.T) {
+	st, or, h := setup()
+	path := "/v1/runs/" + runID + "/stages/1"
+	or.progress = &orchestrator.Progress{Attempt: 2, MaxAttempts: 3, Try: 2, Tries: 2, Note: "answer cut off"}
+	require.NotContains(t, do(h, "GET", path, "viewer", nil).Body.String(), "progress", "only while it runs")
+	st.stage.Status = "running"
+	rec := do(h, "GET", path, "viewer", nil)
+	require.Contains(t, rec.Body.String(), `"progress":{"attempt":2,"max_attempts":3,"try":2,"tries":2,"note":"answer cut off"}`)
 }

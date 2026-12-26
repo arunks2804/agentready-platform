@@ -69,7 +69,7 @@ export function MapsTab({ work, editable, onChange, onPreview }: { work: Work; e
         </div>
         <div className="stack" style={{ gap: 8, minWidth: 0 }}>
           {shown ? <SourcePreview src={shown} brand={work.brand} providers={providers} /> : <div className="card card-pad small muted">Add a source to preview it.</div>}
-          <p className="tiny muted" style={{ margin: 0 }}>Map components (markers, routes, heatmaps…) are in the Component list. <button type="button" className="link-btn" onClick={onPreview}>See them in Components</button></p>
+          <p className="tiny muted" style={{ margin: 0 }}>Map components (markers, routes, heatmaps…) are chosen in Choose components. <button type="button" className="link-btn" onClick={onPreview}>See them in Style components</button></p>
         </div>
       </div>
 

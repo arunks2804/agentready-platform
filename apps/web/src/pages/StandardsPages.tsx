@@ -12,6 +12,7 @@ import { ago, plural } from "../format";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 import { plainError } from "./DesignSystemPages";
+import { NewProduct } from "./NewProduct";
 import { ProductLook } from "./ProductLook";
 
 function Head({ eyebrow, title, children, actions }: { eyebrow: ReactNode; title: string; children?: ReactNode; actions?: ReactNode }) {
@@ -30,14 +31,15 @@ const Loading = () => <div className="page page-wide"><Skeleton h={120} r={16} /
 
 // ---------- Products ----------
 export function ProductsPage() {
-  const { api } = useSession();
+  const { api, has } = useSession();
+  const [adding, setAdding] = useState(false);
   const q = useQuery({ queryKey: ["products"], queryFn: api.listProducts });
   const ds = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
   const tp = useQuery({ queryKey: ["tech-profiles"], queryFn: api.listTechProfiles });
   if (q.isError) return <div className="page"><ErrorBox error={q.error} /></div>;
   return (
     <div className="page page-wide">
-      <Head eyebrow="Company" title="Products">
+      <Head eyebrow="Company" title="Products" actions={(has("pm") || has("platform-admin")) && <button type="button" className="btn btn-primary" onClick={() => setAdding(true)}><Plus size={15} aria-hidden /> New product</button>}>
         Each product can pick a design system and a tech profile. Both are optional, and a product stays on the version it picked until someone upgrades it.
       </Head>
       {!q.data ? (
@@ -71,6 +73,7 @@ export function ProductsPage() {
           })}
         </div>
       )}
+      {adding && <NewProduct onClose={() => setAdding(false)} />}
     </div>
   );
 }

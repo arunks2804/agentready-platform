@@ -6,6 +6,7 @@ package standards
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -21,12 +22,147 @@ const (
 	KindDesignSystem = "design_system"
 	KindTechProfile  = "tech_profile"
 	KindProduct      = "product"
+	KindTalk         = "talk" // a person's unfinished talks with the Design System agent
 )
 
 // DomainAreas are the component groups a domain pack can add to.
 var DomainAreas = []string{"tables", "forms", "statuses", "charts", "components", "rules"}
 
 var hex = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+// colourKeys are the colours a design system may set by hand; the rest come from the brand colour.
+var colourKeys = []string{"accent", "background", "foreground", "muted", "border", "success", "warning", "destructive", "info"}
+
+// MaxChartColours is how many chart series colours a design system may set.
+const MaxChartColours = 8
+
+// fontData is a base64 font file; imageData (maps.go) is the same check for images.
+var (
+	fontData = regexp.MustCompile(`^data:(font/woff2|application/font-woff2|font/woff|application/font-woff);base64,[A-Za-z0-9+/=]+$`)
+)
+
+// Brand file limits: data URLs are stored with the design system.
+const (
+	MaxBrandImage = 420_000 // about 300 KB of file, base64
+	MaxBrandFont  = 560_000 // about 400 KB of file, base64
+)
+
+// BrandReasons are the brand choices the Design System agent explains in brand.why.
+var BrandReasons = []string{"primary", "neutral", "fonts", "radius", "density", "shadow", "motion", "text_size", "contrast", "tap", "border", "icons", "focus", "imagery"}
+
+// brandChoices are the settings with a fixed set of values.
+var brandChoices = map[string][]string{
+	"shadow": {"flat", "subtle", "raised"}, "motion": {"none", "subtle", "lively"}, "text_size": {"small", "regular", "large"},
+	"contrast": {"AA", "AAA"}, "tap": {"standard", "large"}, "border": {"hairline", "regular"},
+}
+
+// checkBrandSettings checks the logo files, font files and the brand's other settings.
+func checkBrandSettings(b map[string]any) error {
+	for k, allowed := range brandChoices {
+		if v, ok := b[k]; ok && v != nil && !slices.Contains(allowed, fmt.Sprint(v)) {
+			return ErrBadRequest(fmt.Sprintf("brand %s must be one of %s", k, strings.Join(allowed, ", ")))
+		}
+	}
+	for _, k := range []string{"logo_data", "logo_dark", "app_icon"} {
+		if v, ok := b[k]; ok && v != nil {
+			s, _ := v.(string)
+			if len(s) > MaxBrandImage || !imageData.MatchString(s) {
+				return ErrBadRequest("logo files must be PNG, SVG, WebP or JPEG images under 300 KB")
+			}
+		}
+	}
+	if v, ok := b["fonts"]; ok && v != nil {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ErrBadRequest("brand fonts must have heading and body files")
+		}
+		for k, f := range m {
+			switch k {
+			case "licensed":
+				continue
+			case "heading", "body":
+			default:
+				return ErrBadRequest("unknown brand font " + k)
+			}
+			if f == nil {
+				continue
+			}
+			ff, _ := f.(map[string]any)
+			data, _ := ff["data"].(string)
+			if len(data) > MaxBrandFont || !fontData.MatchString(data) {
+				return ErrBadRequest("font files must be woff2 or woff, under 400 KB")
+			}
+			if lic, _ := m["licensed"].(bool); !lic {
+				return ErrBadRequest("confirm you have the rights to embed these fonts before uploading them")
+			}
+		}
+	}
+	if v, ok := b["why"]; ok && v != nil {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ErrBadRequest("brand why must map settings to reasons")
+		}
+		for k, r := range m {
+			if !slices.Contains(BrandReasons, k) {
+				return ErrBadRequest("brand why has an unknown setting " + k)
+			}
+			if s, ok := r.(string); !ok || len(s) > 200 {
+				return ErrBadRequest("keep each brand reason as text under 200 characters")
+			}
+		}
+	}
+	nested := map[string]map[string][]string{
+		"icons":   {"style": {"outline", "filled"}, "weight": {"thin", "regular", "bold"}},
+		"focus":   {"colour": {"brand", "high"}, "width": {"thin", "thick"}},
+		"imagery": {"kind": {"photos", "illustrations", "none"}},
+	}
+	for k, fields := range nested {
+		v, ok := b[k]
+		if !ok || v == nil {
+			continue
+		}
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ErrBadRequest("brand " + k + " must be an object")
+		}
+		for f, val := range m {
+			if f == "note" && k == "imagery" {
+				if s, _ := val.(string); len(s) > 300 {
+					return ErrBadRequest("keep the imagery note under 300 characters")
+				}
+				continue
+			}
+			allowed, known := fields[f]
+			if !known {
+				return ErrBadRequest("unknown brand setting " + k + "." + f)
+			}
+			if val != nil && !slices.Contains(allowed, fmt.Sprint(val)) {
+				return ErrBadRequest(fmt.Sprintf("brand %s.%s must be one of %s", k, f, strings.Join(allowed, ", ")))
+			}
+		}
+	}
+	return nil
+}
+
+// checkColours accepts a missing set, or named hex colours from keys.
+func checkColours(v any, keys []string, what string) error {
+	if v == nil {
+		return nil
+	}
+	m, ok := v.(map[string]any)
+	if !ok {
+		return ErrBadRequest(what + " must be named hex colours")
+	}
+	for k, c := range m {
+		if !slices.Contains(keys, k) {
+			return ErrBadRequest("unknown colour " + k + " in " + what)
+		}
+		if s, _ := c.(string); !hex.MatchString(s) {
+			return ErrBadRequest("the " + k + " colour must be a hex colour like #2563eb")
+		}
+	}
+	return nil
+}
 
 func mustRead(name string) []byte {
 	b, err := data.ReadFile("data/" + name)
@@ -158,6 +294,9 @@ type LibraryChoice struct {
 	Library string `json:"library"`
 	Status  string `json:"status"`
 	Reason  string `json:"reason"`
+	// AgentPick and AgentReason keep what the agent suggested once a person changes it.
+	AgentPick   string `json:"agent_pick,omitempty"`
+	AgentReason string `json:"agent_reason,omitempty"`
 }
 
 // Decision is a decision record. Only the fields the server acts on are typed; the rest pass through.
@@ -209,7 +348,72 @@ type DesignSystem struct {
 	// Brief is what the design lead agreed with the agent before it was created: its understanding, the answers,
 	// and the choice per area with the agent's reasons. Shown on the design system so people see why.
 	Brief json.RawMessage `json:"brief,omitempty"`
+	// Job is the agent creating this design system in the background, until it finishes. Nil when there's none.
+	Job *Job `json:"job,omitempty"`
+	// ProductBrief is what the apps using this design system are for: the north star the agent works to.
+	ProductBrief *ProductBrief `json:"product_brief,omitempty"`
+	// AgentDraft is the agent's first draft as it made it, so publishing can tell its picks from people's changes.
+	AgentDraft *DSVersion `json:"agent_draft,omitempty"`
 }
+
+// ProductBrief is the design system brief: who the screens are for, how they should feel, the apps it covers, its
+// must-haves and what to avoid. Every line is optional. (It keeps its old name in the API, "product_brief".)
+type ProductBrief struct {
+	Who   string `json:"who"`             // who uses the screens made with it
+	Feel  string `json:"feel"`            // how they should feel
+	Apps  string `json:"apps"`            // the apps it covers
+	Must  string `json:"must,omitempty"`  // must-haves: accessibility level, brand rules
+	Avoid string `json:"avoid,omitempty"` // what it should avoid
+	// Older briefs had these two product lines; they're still read and shown, but no longer asked for.
+	Promise string `json:"promise,omitempty"`
+	Focus   string `json:"focus,omitempty"`
+	// Scope is who the design system serves: "system" (just this design system, the default), "group" (a division or
+	// several related products) or "company" (the whole company, so agents also get its goals and products).
+	Scope string `json:"scope,omitempty"`
+	// UseCompany is true when Scope is "company"; kept so older briefs still work.
+	UseCompany bool `json:"use_company,omitempty"`
+}
+
+// Scopes a design system brief may have.
+var Scopes = []string{"system", "group", "company"}
+
+// Clean trims each line, checks lengths and the scope, and keeps Scope and UseCompany in step; nil when empty.
+func (b *ProductBrief) Clean() (*ProductBrief, error) {
+	if b == nil {
+		return nil, nil
+	}
+	out := *b
+	for _, f := range []*string{&out.Who, &out.Feel, &out.Apps, &out.Must, &out.Avoid, &out.Promise, &out.Focus} {
+		*f = strings.TrimSpace(*f)
+		if len(*f) > 400 {
+			return nil, ErrBadRequest("keep each line of the design system brief under 400 characters")
+		}
+	}
+	switch {
+	case out.Scope == "" && out.UseCompany:
+		out.Scope = "company"
+	case out.Scope == "":
+		out.Scope = "system"
+	case !slices.Contains(Scopes, out.Scope):
+		return nil, ErrBadRequest("the brief's scope must be system, group or company")
+	}
+	out.UseCompany = out.Scope == "company"
+	if out.Who+out.Feel+out.Apps+out.Must+out.Avoid+out.Promise+out.Focus == "" && out.Scope == "system" {
+		return nil, nil
+	}
+	return &out, nil
+}
+
+// Job is an agent working on a design system on the server, so closing the browser doesn't stop it.
+type Job struct {
+	State     string          `json:"state"` // creating or failed
+	Error     string          `json:"error,omitempty"`
+	StartedAt string          `json:"started_at"`
+	Input     json.RawMessage `json:"input,omitempty"` // what Retry runs again; never sent to browsers
+}
+
+// ErrCreating means the agent is still creating the design system, so it can't be changed yet.
+var ErrCreating = errors.New("the agent is still creating this design system; wait for it to finish")
 
 type TPVersion struct {
 	Version     int             `json:"version"`
@@ -367,6 +571,26 @@ func (p DraftPatch) Check() error {
 	if p.Brand != nil {
 		if s, _ := p.Brand["primary"].(string); !hex.MatchString(s) {
 			return ErrBadRequest("the brand's main colour must be a hex colour like #2563eb")
+		}
+		if err := checkColours(p.Brand["colours"], colourKeys, "brand colours"); err != nil {
+			return err
+		}
+		if err := checkBrandSettings(p.Brand); err != nil {
+			return err
+		}
+		if err := checkColours(p.Brand["dark"], append([]string{"primary"}, colourKeys...), "dark mode colours"); err != nil {
+			return err
+		}
+		if ch, ok := p.Brand["chart"]; ok && ch != nil {
+			list, ok := ch.([]any)
+			if !ok || len(list) > MaxChartColours {
+				return ErrBadRequest(fmt.Sprintf("chart colours must be a list of up to %d hex colours", MaxChartColours))
+			}
+			for i, v := range list {
+				if s, _ := v.(string); s != "" && !hex.MatchString(s) {
+					return ErrBadRequest(fmt.Sprintf("chart colour %d must be a hex colour like #2563eb", i+1))
+				}
+			}
 		}
 	}
 	if p.Styles != nil {

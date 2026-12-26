@@ -1,4 +1,5 @@
-// The one-page PRD template. Keep in step with templates/prd.md (the agents use skills/prd-template.md).
+// A starting PRD people can paste and fill in when they start from a PRD. The agent maps any PRD into the full
+// template (templates/prd.json) section by section; templates/prd-one-page.md is this text for reference.
 export const PRD_TEMPLATE = `# PRD: <feature name>
 
 ## Problem
@@ -28,3 +29,10 @@ Security, privacy, compliance, performance and compatibility limits that apply.
 ## Open questions
 What isn't decided yet, and who decides it.
 `;
+
+/** The run's title from the PRD's first heading ("# PRD: Receipts" → "Receipts"); empty for the untouched template. */
+export function titleFromPrd(text: string): string {
+  const h = /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+  const t = h.replace(/^PRD\s*[:—–-]\s*/i, "").trim();
+  return t.includes("<") ? "" : t.slice(0, 200);
+}

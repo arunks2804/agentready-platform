@@ -1,6 +1,10 @@
 import { Check, Globe, Lightbulb, MessageCircleQuestion, PenLine, ShieldCheck, Sparkles } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Claim, MRDOutput, PRDOutput } from "../api/client";
+import { isTemplatedMRD, type TemplatedMRD } from "../api/mrd";
+import { MRDSections } from "./MRDSections";
+import { isTemplatedPRD } from "../api/prd";
+import { PRDSections, ReadinessPanel } from "./PRDSections";
 import { plural } from "../format";
 import { Markdown } from "./Markdown";
 import { StatusPill } from "./ui";
@@ -45,15 +49,11 @@ function Claims({ title, items, sources }: { title: string; items: Claim[]; sour
   );
 }
 
-export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?: (s: string) => void; editor?: ReactNode }) {
+/** The short MRD older runs have. */
+function LegacyMRD({ out }: { out: MRDOutput }) {
   const m = out.mrd;
-  const cited = [m.problem, m.customers, m.market, m.differentiation, m.risks].flat().filter((c) => c?.sources?.length).length;
   return (
-    <div className="doc-split">
-      <article className="doc">
-        <div className="eyebrow" style={{ marginBottom: 8 }}>
-          Market requirements
-        </div>
+    <>
         <p className="lede">{m.summary}</p>
         <Claims title="The problem" items={m.problem} sources={out.sources} />
         <Claims title="Customers" items={m.customers} sources={out.sources} />
@@ -86,13 +86,36 @@ export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?
             </ul>
           </>
         )}
+    </>
+  );
+}
+
+/** How many lists of sources in the MRD cite at least one source. */
+function countCited(v: unknown): number {
+  if (Array.isArray(v)) return v.reduce((n: number, x) => n + countCited(x), 0);
+  if (v && typeof v === "object") {
+    return Object.entries(v).reduce((n, [k, x]) => n + (k === "sources" ? (Array.isArray(x) && x.length ? 1 : 0) : countCited(x)), 0);
+  }
+  return 0;
+}
+
+export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?: (s: string) => void; editor?: ReactNode }) {
+  const cited = countCited(out.mrd);
+  return (
+    <div className="doc-split">
+      <article className="doc">
+        <div className="eyebrow" style={{ marginBottom: 8 }}>
+          Market requirements
+        </div>
+        {isTemplatedMRD(out) ? editor ?? <MRDSections m={out.mrd as unknown as TemplatedMRD} sources={out.sources} /> : <LegacyMRD out={out} />}
+        {out.prd_draft && (
         <details style={{ marginTop: 28 }} open={!!editor || undefined}>
           <summary className="h2" style={{ cursor: "pointer", fontFamily: "var(--sans)", fontSize: 15 }}>
             The drafted PRD{out.assumptions?.length ? ` · ${plural(out.assumptions.length, "assumption")}` : ""}
           </summary>
-          {out.assumptions?.length > 0 && (
+          {(out.assumptions?.length ?? 0) > 0 && (
             <div className="row-wrap" style={{ margin: "12px 0" }}>
-              {out.assumptions.map((a, i) => (
+              {out.assumptions!.map((a, i) => (
                 <span key={i} className="pill t-honey">
                   <Lightbulb aria-hidden /> {a}
                 </span>
@@ -100,9 +123,10 @@ export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?
             </div>
           )}
           <div className="doc-page" style={{ marginTop: 12 }}>
-            {editor ?? <Markdown text={out.prd_draft} onComment={onComment} />}
+            {(!isTemplatedMRD(out) && editor) || <Markdown text={out.prd_draft} onComment={onComment} />}
           </div>
         </details>
+        )}
       </article>
 
       <aside className="side-col">
@@ -154,9 +178,11 @@ export function MRDView({ out, onComment, editor }: { out: MRDOutput; onComment?
 export function PRDView({ out, onComment, editor, onApply, busy }: { out: PRDOutput; onComment?: (s: string) => void; editor?: ReactNode; onApply?: (current: string, suggested: string) => void; busy?: boolean }) {
   const r = out.review;
   const blocking = r.questions.filter((q) => q.blocking).length;
+  const templated = isTemplatedPRD(out);
   return (
     <div className="stack-lg doc-col">
-      {!editor && (
+      {!editor && templated && <ReadinessPanel r={out.readiness} review={r} words={out.words} />}
+      {!editor && !templated && (
         <div className={`review-banner ${r.ready_for_design ? "ok" : "warn"}`}>
           <span className="item-icon t-lav">
             <ShieldCheck aria-hidden />
@@ -176,7 +202,20 @@ export function PRDView({ out, onComment, editor, onApply, busy }: { out: PRDOut
         </div>
       )}
 
-      <div className="doc-page">{editor ?? <Markdown text={out.prd} onComment={onComment} />}</div>
+      <div className="doc-page">
+        {editor ??
+          (templated ? (
+            <article className="doc">
+              <div className="eyebrow" style={{ marginBottom: 8 }}>
+                Product requirements
+              </div>
+              <h1 className="prd-title">{out.title}</h1>
+              <PRDSections s={out.sections} onComment={onComment} />
+            </article>
+          ) : (
+            <Markdown text={out.prd} onComment={onComment} />
+          ))}
+      </div>
 
       {!editor && r.suggested_edits.length > 0 && (
         <section>

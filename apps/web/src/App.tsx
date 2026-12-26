@@ -52,11 +52,11 @@ export function App() {
     <ToastProvider>
       <div className="shell">
         <aside className="side">
-          <NavLink to="/" className="brand" aria-label="AgentReady home">
+          <NavLink to="/" className="brand" aria-label="Shipyard home">
             <span className="brand-mark" aria-hidden>
-              a
+              s
             </span>
-            <span className="brand-name">AgentReady</span>
+            <span className="brand-name">Shipyard</span>
           </NavLink>
           {has("pm") && (
             <NavLink to="/runs/new" className="btn btn-primary side-new" title="New run (C)">

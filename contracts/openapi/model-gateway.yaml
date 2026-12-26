@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: AgentReady model gateway
+  title: Shipyard model gateway
   version: 0.1.0
   description: One chat API for every agent. Routes each call to a model version, records cost and quality in the registry.
   license: { name: Apache-2.0, identifier: Apache-2.0 }
@@ -94,6 +94,7 @@ components:
         model: { type: string, description: Pin a model family instead of routing }
         temperature: { type: number, minimum: 0, maximum: 2, default: 0.1 }
         max_tokens: { type: integer, minimum: 1, maximum: 32768, default: 2048 }
+        timeout_s: { type: number, minimum: 10, maximum: 900, description: "The caller's whole time budget; each model try gets what is left. Slow models get more time for long answers." }
         json_output: { type: boolean, default: false }
         run_id: { type: string }
     Usage:

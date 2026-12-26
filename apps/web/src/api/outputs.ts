@@ -42,6 +42,7 @@ export interface ArchNode {
 export interface Prototype {
   foundation?: "kit" | "shadcn"; // which component library renders it; "kit" is the built-in stand-in
   theme?: BrandTokens;
+  theme_mode?: "light" | "dark"; // previews only: show the dark-mode colours
   component_styles?: ComponentStyles; // the design system's component styles, applied on top of the theme // the design system's brand; omitted means the platform's default look
   map_sources?: MapSource[]; // what the prototype's maps and floor plans are drawn on (the design system's map sources)
   title: string; // the product's name in the prototype's navigation

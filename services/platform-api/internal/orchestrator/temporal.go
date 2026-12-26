@@ -78,6 +78,19 @@ type Orchestrator interface {
 	Signal(ctx context.Context, runID string, ev Event) error
 	Ask(ctx context.Context, in AskInput) (AskResult, error)
 	Task(ctx context.Context, in TaskInput) (TaskResult, error)
+	// Progress is what the agent working on a run is doing now; nil when no agent is working.
+	Progress(ctx context.Context, runID string) (*Progress, error)
+}
+
+// Progress is a running agent's state, from Temporal: the activity's attempt and what the agent last reported.
+type Progress struct {
+	Attempt     int    `json:"attempt"`                // the platform's retry of the whole stage, from 1
+	MaxAttempts int    `json:"max_attempts"`           // how many times the platform tries the stage
+	Try         int    `json:"try,omitempty"`          // the agent's own try within this attempt, from 1
+	Tries       int    `json:"tries,omitempty"`        // how many tries the agent makes
+	Note        string `json:"note,omitempty"`         // why the last try didn't work, in the agent's words
+	LastFailure string `json:"last_failure,omitempty"` // why the previous attempt failed
+	Since       string `json:"since,omitempty"`        // when this attempt started
 }
 
 type Temporal struct{ Client client.Client }
@@ -103,6 +116,40 @@ func (t *Temporal) Ask(ctx context.Context, in AskInput) (AskResult, error) {
 	var res AskResult
 	err = run.Get(ctx, &res)
 	return res, err
+}
+
+func (t *Temporal) Progress(ctx context.Context, runID string) (*Progress, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	desc, err := t.Client.DescribeWorkflow(ctx, WorkflowID(runID), "")
+	if err != nil {
+		return nil, err
+	}
+	d := desc.RawResponse
+	for _, a := range d.GetPendingActivities() {
+		if a.GetActivityType().GetName() != "run_stage" {
+			continue
+		}
+		p := &Progress{Attempt: int(a.GetAttempt()), MaxAttempts: int(a.GetMaximumAttempts())}
+		if f := a.GetLastFailure(); f != nil {
+			p.LastFailure = f.GetMessage()
+		}
+		if ts := a.GetLastStartedTime(); ts != nil {
+			p.Since = ts.AsTime().UTC().Format(time.RFC3339)
+		}
+		if hb := a.GetHeartbeatDetails().GetPayloads(); len(hb) > 0 {
+			var beat struct {
+				Try   int    `json:"try"`
+				Tries int    `json:"tries"`
+				Note  string `json:"note"`
+			}
+			if json.Unmarshal(hb[len(hb)-1].GetData(), &beat) == nil {
+				p.Try, p.Tries, p.Note = beat.Try, beat.Tries, beat.Note
+			}
+		}
+		return p, nil
+	}
+	return nil, nil
 }
 
 func (t *Temporal) Task(ctx context.Context, in TaskInput) (TaskResult, error) {

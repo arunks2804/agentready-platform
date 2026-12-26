@@ -54,6 +54,8 @@ class GatewayClient:
             "max_tokens": max_tokens,
             "json_output": json_output,
             "run_id": run_id,
+            # The gateway won't start a model call it can't finish within this budget.
+            "timeout_s": max(10.0, min(900.0, timeout)),
         }
         async with self._client(timeout) as c:
             r = await c.post("/v1/chat", json=body)

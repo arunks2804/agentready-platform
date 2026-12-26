@@ -18,7 +18,7 @@ const STAGE_CLS: Record<ComponentStage, string> = { later: "t-stone", planned: "
 const errText = (e: unknown) => String((e as Error)?.message ?? e).replace(/^(Bad request|Conflict|Forbidden|Not found):\s*/i, "");
 
 export function ComponentListTab({ dsId, work, requests, editable, onChange, onOpenComponents }: { dsId: string; work: Work; requests: ProductRequest[]; editable: boolean; onChange: (p: Partial<Work>) => void; onOpenComponents: () => void }) {
-  const { api } = useSession();
+  const { api, user } = useSession();
   const toast = useToast();
   const productsQ = useQuery({ queryKey: ["products"], queryFn: api.listProducts });
   const products = productsQ.data ?? [];
@@ -26,7 +26,7 @@ export function ComponentListTab({ dsId, work, requests, editable, onChange, onO
   const set = (next: DSComponent[]) => onChange({ components: next });
   const update = (id: string, f: (c: DSComponent) => DSComponent) => set(list.map((c) => (c.id === id ? f(c) : c)));
   const remove = (id: string) => set(list.filter((c) => c.id !== id));
-  const add = (c: DSComponent) => set([...list.filter((x) => x.id !== c.id), c]);
+  const add = (c: DSComponent) => set([...list.filter((x) => x.id !== c.id), { added_by: user, ...c }]);
   const [adding, setAdding] = useState(false);
 
   const gaps = useMutation({ mutationFn: () => api.gapCheck(dsId, list) });
@@ -49,7 +49,7 @@ export function ComponentListTab({ dsId, work, requests, editable, onChange, onO
           <div className="stack" style={{ gap: 4 }}>
             <SecTitle icon={ListChecks}>What this design system has, and what's coming</SecTitle>
             <span className="small muted">
-              The core UI is always in. Add charts, maps, live operations or media when a product needs them, mark them <b>Needed later</b> to plan ahead, or describe a component of your own.
+              The core UI is always in. Add charts, maps, media, booking, social, AI and other families when a product needs them, mark them <b>Needed later</b> to plan ahead, or describe a component of your own.
             </span>
           </div>
           {editable && (
@@ -77,9 +77,10 @@ export function ComponentListTab({ dsId, work, requests, editable, onChange, onO
             <SecTitle icon={FAMILY_ICON[f.id] ?? Shapes} aside={<span className="tiny muted">{f.id === "core" ? "Always in" : plural(rows.length, "component") + " added"}</span>}>{f.name}</SecTitle>
             <p className="small muted" style={{ margin: 0 }}>
               {f.about}{" "}
-              {f.id === "core" && <>All {COMPONENTS.filter((c) => !isOptional(c)).length} are in every prototype; <button type="button" className="link-btn" onClick={onOpenComponents}>style them in Components</button>. The ones below are tracked for building.</>}
+              {f.id === "core" && <>All {COMPONENTS.filter((c) => !isOptional(c)).length} are in every prototype; <button type="button" className="link-btn" onClick={onOpenComponents}>style them in Style components</button>. The ones below are tracked for building.</>}
+              {f.id === "maps" && (rows.length > 0 ? "The Maps tab sets which map they're drawn on." : "Adding one also adds a Maps tab, to choose which map they're drawn on.")}
             </p>
-            {rows.length > 0 && <Rows rows={rows} askedBy={askedBy} editable={editable} onStage={(id, s) => update(id, (c) => withStage(c, s))} onRemove={f.id === "core" ? undefined : remove} />}
+            {rows.length > 0 && <Rows rows={rows} core={f.id === "core"} askedBy={askedBy} editable={editable} onStage={(id, s) => update(id, (c) => withStage(c, s))} onRemove={f.id === "core" ? undefined : remove} />}
             {editable && notYet.length > 0 && (
               <div className="row-wrap" style={{ gap: 6 }}>
                 <span className="tiny muted">Not added:</span>
@@ -109,22 +110,36 @@ export function ComponentListTab({ dsId, work, requests, editable, onChange, onO
   );
 }
 
-function Rows({ rows, askedBy, editable, onStage, onRemove }: { rows: DSComponent[]; askedBy: (c: DSComponent) => string[]; editable: boolean; onStage: (id: string, s: ComponentStage) => void; onRemove?: (id: string) => void }) {
+function Rows({ rows, core, askedBy, editable, onStage, onRemove }: { rows: DSComponent[]; core: boolean; askedBy: (c: DSComponent) => string[]; editable: boolean; onStage: (id: string, s: ComponentStage) => void; onRemove?: (id: string) => void }) {
   return (
     <div className="card" style={{ overflow: "hidden" }}>
       <table className="tbl">
-        <thead><tr><th style={{ paddingLeft: 16 }}>Component</th><th>Stage</th><th>Asked for by</th><th aria-label="Actions" /></tr></thead>
+        <thead><tr><th style={{ paddingLeft: 16 }}>Component</th><th>Stage</th><th>Why it's here</th><th>Asked for by</th><th aria-label="Actions" /></tr></thead>
         <tbody>
           {rows.map((c) => (
             <tr key={c.id}>
               <td style={{ paddingLeft: 16 }}><b>{c.name}</b><div className="tiny muted">{c.about ?? BY_ID[c.id]?.about ?? c.note ?? ""}</div></td>
               <td><StageSelect value={stageOf(c)} editable={editable} label={c.name} onChange={(s) => onStage(c.id, s)} /></td>
+              <td style={{ maxWidth: 280 }}><WhyHere c={c} core={core} /></td>
               <td><AskedBy names={askedBy(c)} /></td>
               <td style={{ textAlign: "right" }}>{editable && onRemove && <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove ${c.name}`} onClick={() => onRemove(c.id)}><Trash2 size={14} aria-hidden /></button>}</td>
             </tr>
           ))}
         </tbody>
       </table>
+    </div>
+  );
+}
+
+/** Why a component is in the design system, and who put it there. */
+function WhyHere({ c, core }: { c: DSComponent; core: boolean }) {
+  const why = c.why ?? (core ? "Core: every product uses it" : undefined);
+  const who = c.added_by === "agent" ? "Agent" : c.added_by ? `Added by ${c.added_by}` : undefined;
+  if (!why && !who) return <span className="tiny muted">—</span>;
+  return (
+    <div className="stack" style={{ gap: 2 }}>
+      {why && <span className="small">{why}</span>}
+      {who && <span className="tiny muted">{who}</span>}
     </div>
   );
 }
@@ -138,7 +153,7 @@ function AskedBy({ names }: { names: string[] }) {
 function StageSelect({ value, editable, label, onChange }: { value: ComponentStage; editable: boolean; label: string; onChange: (s: ComponentStage) => void }) {
   if (!editable) return <span className={`pill ${STAGE_CLS[value]}`}>{STAGE_LABEL[value]}</span>;
   return (
-    <select className="input" style={{ width: "auto", height: 30, fontSize: 13 }} aria-label={`Stage of ${label}`} value={value} onChange={(e) => onChange(e.target.value as ComponentStage)} title={STAGES.find((s) => s.id === value)?.hint}>
+    <select className="input" style={{ width: "auto", height: 32, padding: "4px 28px 4px 10px", fontSize: 13, lineHeight: "22px" }} aria-label={`Stage of ${label}`} value={value} onChange={(e) => onChange(e.target.value as ComponentStage)} title={STAGES.find((s) => s.id === value)?.hint}>
       {STAGES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
     </select>
   );
@@ -278,6 +293,7 @@ function CustomCard({ dsId, c, askedBy, editable, onChange, onRemove }: { dsId: 
           {editable && <button type="button" className="btn btn-sm btn-ghost" aria-label={`Remove ${c.name}`} onClick={onRemove}><Trash2 size={14} aria-hidden /></button>}
         </div>
       </div>
+      {(c.why || c.added_by) && <div className="row" style={{ gap: 6, alignItems: "flex-start" }}><span className="tiny muted" style={{ flex: "none" }}>Why it's here</span><WhyHere c={c} core={false} /></div>}
       {askedBy.length > 0 && <div className="row" style={{ gap: 6 }}><span className="tiny muted">Asked for by</span><AskedBy names={askedBy} /></div>}
       {draft.isError && <div className="notice" role="alert"><CircleAlert size={15} aria-hidden /> The agent couldn't draft it: {errText(draft.error)}</div>}
       <div className="row-wrap" style={{ gap: 8 }}>
@@ -294,8 +310,9 @@ function GapResults({ result, have, products, editable, onAdd, onClose }: { resu
   const [done, setDone] = useState<Set<number>>(new Set());
   const name = (g: ComponentGap) => (g.component && BY_ID[g.component] ? BY_ID[g.component].title : g.custom?.name ?? "Component");
   const take = (i: number, g: ComponentGap, stage: ComponentStage) => {
-    if (g.component && BY_ID[g.component]) onAdd(fromCatalog(g.component, stage, g.products));
-    else if (g.custom) onAdd(withStage({ id: customId(g.custom.name, []), name: g.custom.name, from: "custom", custom: true, family: g.custom.family, about: g.custom.about, products: g.products, stage, status: "proposed" }, stage));
+    const from = { why: g.why, added_by: "agent" };
+    if (g.component && BY_ID[g.component]) onAdd({ ...fromCatalog(g.component, stage, g.products), ...from });
+    else if (g.custom) onAdd(withStage({ id: customId(g.custom.name, []), name: g.custom.name, from: "custom", custom: true, family: g.custom.family, about: g.custom.about, products: g.products, stage, status: "proposed", ...from }, stage));
     setDone((s) => new Set(s).add(i));
   };
   const productName = (id: string) => products.find((p) => p.id === id)?.name ?? id;
@@ -339,7 +356,7 @@ function GapResults({ result, have, products, editable, onAdd, onClose }: { resu
 function Requests({ requests, have, editable, onAdd }: { requests: ProductRequest[]; have: Set<string>; editable: boolean; onAdd: (c: DSComponent) => void }) {
   const [added, setAdded] = useState<Set<string>>(new Set());
   const take = (q: ProductRequest, stage: ComponentStage) => {
-    if (q.component && BY_ID[q.component]) onAdd(fromCatalog(q.component, stage, [q.product]));
+    if (q.component && BY_ID[q.component]) onAdd({ ...fromCatalog(q.component, stage, [q.product]), why: q.about || `${q.product_name} asked for it` });
     else onAdd(withStage({ id: customId(q.name, []), name: q.name, from: "custom", custom: true, family: "other", about: q.about, products: [q.product], stage, status: "proposed" }, stage));
     setAdded((s) => new Set(s).add(q.id));
   };

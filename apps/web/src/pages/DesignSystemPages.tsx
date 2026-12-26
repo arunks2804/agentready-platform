@@ -1,16 +1,20 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Layers, ListChecks, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Info, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Target, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
-import type { BrandTokens, ComponentStyles, DesignSystem, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import { missingBrandItems, withoutStaleReasons } from "../standards/brandReasons";
+import type { BrandReason, BrandTokens, ComponentStyles, DesignSystem, ProductBrief, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
 import { ComponentPanel, type Pending } from "./ComponentPanel";
+import { ProductBriefFields, ProductBriefView } from "../components/ProductBriefFields";
+import { emptyBrief } from "../standards/productBrief";
 import { ComponentListTab } from "./ComponentListTab";
 import { MapsTab } from "./MapsTab";
-import { customForGallery, enabledOptional, mapsForPreview } from "../standards/components";
+import { customForGallery, enabledOptional, mapsForPreview, usesMaps } from "../standards/components";
 import { AREA_LABEL } from "../standards/brief";
+import { draftChangelog } from "../standards/changelog";
 import { BY_ID, componentCss, withDefaults } from "../prototype/componentCatalog";
 import { DomainTab, DomainPicker, resolveDomains, type ResolvedDomain } from "./DomainTab";
 import { OptionsDecision, StatusLegend, StatusTag } from "../components/Standards";
@@ -18,7 +22,7 @@ import { Empty, ErrorBox, Skeleton } from "../components/ui";
 import { SecTitle } from "../components/views/common";
 import { ago, plural } from "../format";
 import gallery from "../prototype/gallery/shadcn.gallery.js?raw";
-import { brandTheme, contrast, FONTS, isHex } from "../prototype/theme";
+import { brandTheme, COLOUR_SLOTS, contrast, DARK_SLOTS, FONTS, isFontData, isHex, isImageData, type DarkKey, type Theme } from "../prototype/theme";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -74,7 +78,8 @@ export function galleryPrototype(
   editable = false,
   parts: { enabled?: string[]; custom?: ReturnType<typeof customForGallery>; maps?: ReturnType<typeof mapsForPreview> } = {},
 ): Prototype {
-  const ds = { title: `${name} library`, brand: brand.logo_text, domains, editable, enabled: parts.enabled ?? [], custom: parts.custom ?? [] };
+  const assets = { letters: brand.logo_text, logo_dark: isImageData(brand.logo_dark) ? brand.logo_dark : undefined, app_icon: isImageData(brand.app_icon) ? brand.app_icon : undefined, imagery: brand.imagery };
+  const ds = { title: `${name} library`, brand: brand.logo_text, domains, editable, enabled: parts.enabled ?? [], custom: parts.custom ?? [], assets };
   return {
     map_sources: parts.maps,
     component_styles: styles,
@@ -120,10 +125,12 @@ function BrandSwatch({ b }: { b: BrandTokens }) {
 // ---------- List ----------
 export function DesignSystemsPage() {
   const { api, has } = useSession();
-  const q = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
+  const q = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems, refetchInterval: (query) => (query.state.data?.some((d) => d.job?.state === "creating") ? 5000 : false) });
   const cat = useQuery({ queryKey: ["library-catalog"], queryFn: api.libraryCatalog });
   const [creating, setCreating] = useState(false);
   const canCreate = has("design-lead");
+  const talks = useQuery({ queryKey: ["talks"], queryFn: api.listTalks, enabled: canCreate });
+  const nav = useNavigate();
   return (
     <div className="page page-wide">
       <PageHead
@@ -137,6 +144,18 @@ export function DesignSystemsPage() {
       >
         Branding, component libraries and design rules your products share. Optional: a product without one still gets good designs, because agents follow its existing style or propose one.
       </PageHead>
+      {!!talks.data?.length && (
+        <section className="card" style={{ padding: "14px 18px", marginBottom: 18 }} aria-label="Unfinished talks">
+          <div className="small" style={{ marginBottom: 8 }}><MessageCircle size={14} aria-hidden /> <b>Unfinished talks with the agent.</b> Pick up where you left off.</div>
+          <div className="row-wrap" style={{ gap: 8 }}>
+            {talks.data.map((t) => (
+              <button key={t.key} type="button" className="btn btn-sm" onClick={() => nav("/design-systems/new", { state: { name: t.name, description: t.description } })}>
+                {t.name} <span className="tiny muted">· {ago(t.updated_at)}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {q.isError ? (
         <ErrorBox error={q.error} />
       ) : !q.data ? (
@@ -163,7 +182,11 @@ export function DesignSystemsPage() {
                   ))}
                 </div>
                 <div className="ds-card-foot tiny muted">
-                  {d.current ? <span>v{d.current} published {ago(live.published_at!)}</span> : <span className="pill t-lav"><Sparkles aria-hidden /> Not published yet</span>}
+                  {d.job?.state === "creating" ? (
+                    <span className="pill t-lav"><Loader2 className="spin" aria-hidden /> Agent creating…</span>
+                  ) : d.job?.state === "failed" ? (
+                    <span className="pill t-rose"><CircleAlert aria-hidden /> Agent couldn't finish</span>
+                  ) : d.current ? <span>v{d.current} published {ago(live.published_at!)}</span> : <span className="pill t-lav"><Sparkles aria-hidden /> Not published yet</span>}
                   {draft && d.current > 0 && <span className="pill t-honey">Draft v{draft.version}</span>}
                   <span className="grow" />
                   <span>{d.used_by.length ? `Used by ${plural(d.used_by.length, "product")}` : "Not used yet"}</span>
@@ -187,13 +210,13 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const toast = useToast();
-  const [f, setF] = useState<NewDesignSystem>({ name: "", description: "", start: "agent", guidelines: "", preferences: { library: "agent", feel: "" }, domains: ["agent"] });
+  const [f, setF] = useState<NewDesignSystem>({ name: "", description: "", start: "agent", guidelines: "", preferences: { library: "agent", feel: "" }, domains: ["agent"], product_brief: emptyBrief() });
   const packs = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
   const systems = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
   const copyable = (systems.data ?? []).filter((d) => d.current > 0);
   const [err, setErr] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () => api.createDesignSystem(f),
+    mutationFn: () => api.createDesignSystem({ ...f, product_brief: f.start === "copy" ? undefined : f.product_brief }),
     onSuccess: (d) => {
       qc.invalidateQueries({ queryKey: ["design-systems"] });
       toast(f.start === "agent" ? "The agent proposed a draft. Review each part before publishing." : "Draft created");
@@ -202,7 +225,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
     onError: (e: Error) => setErr(plainError(e)),
   });
   const starts: { id: NewDesignSystem["start"]; title: string; body: string; icon: typeof Sparkles }[] = [
-    { id: "agent", title: "Let an agent propose it", body: "Reads your company goals and products, then proposes branding and libraries with reasons. You review every part.", icon: Sparkles },
+    { id: "agent", title: "Let an agent propose it", body: "Works from your design system brief, then proposes branding and libraries with reasons. You review every part.", icon: Sparkles },
     { id: "import", title: "Bring your own guidelines", body: "Paste brand guidelines, colours, fonts or a link. The agent turns them into a draft you check.", icon: BookOpen },
     { id: "manual", title: "Start from the defaults", body: "The platform's accessible defaults, ready to adjust by hand.", icon: Palette },
     ...(copyable.length ? [{ id: "copy" as const, title: "Start from a copy", body: "Copies another design system's latest version: brand, components, maps and rules. Change what's different, like a darker look for operations.", icon: Copy }] : []),
@@ -219,10 +242,10 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
           e.preventDefault();
           if (!f.name.trim()) return setErr("Give the design system a name, like the product family it's for.");
           if (f.start === "copy" && !f.from) return setErr("Pick the design system to copy.");
-          if (f.start === "agent" && !f.description.trim()) return setErr("Tell the agent what it's for, in a sentence. It checks this against your north star.");
+          if (f.start === "agent" && !f.description.trim()) return setErr("Tell the agent what it's for, in a sentence.");
           setErr(null);
           // The agent talks it through first: what it understood, its questions, then suggestions per area.
-          if (f.start === "agent") return nav("/design-systems/new", { state: { name: f.name.trim(), description: f.description.trim() } });
+          if (f.start === "agent") return nav("/design-systems/new", { state: { name: f.name.trim(), description: f.description.trim(), product_brief: f.product_brief } });
           create.mutate();
         }}
       >
@@ -232,12 +255,13 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
         </div>
         <label className="stack" style={{ gap: 6 }}>
           <span className="small" style={{ fontWeight: 500 }}>Name</span>
-          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nova Shopper" autoFocus aria-invalid={!!err && !f.name.trim()} />
+          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="CareCircle" autoFocus aria-invalid={!!err && !f.name.trim()} />
         </label>
         <label className="stack" style={{ gap: 6 }}>
           <span className="small" style={{ fontWeight: 500 }}>What it's for {f.start !== "agent" && <span className="muted">(optional)</span>}</span>
-          <input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Screens shoppers see: checkout, receipts, loyalty" aria-invalid={!!err && f.start === "agent" && !f.description.trim()} />
+          <input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Medicine reminders a family caregiver can follow" aria-invalid={!!err && f.start === "agent" && !f.description.trim()} />
         </label>
+        {f.start !== "copy" && f.start !== "manual" && <ProductBriefFields name={f.name} description={f.description} value={f.product_brief ?? emptyBrief()} onChange={(product_brief) => setF({ ...f, product_brief })} />}
         <fieldset className="stack" style={{ gap: 8, border: "none", padding: 0, margin: 0 }}>
           <legend className="small" style={{ fontWeight: 500, marginBottom: 6 }}>How to start</legend>
           {starts.map((s) => (
@@ -264,7 +288,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
         {f.start === "agent" && (
           <div className="notice" role="note" style={{ margin: 0 }}>
             <MessageCircle size={15} aria-hidden />
-            <span>Next, the agent tells you what it understood, checks it against your north star, and asks a few designer questions. Then it suggests each part with reasons, and you pick or type your own before anything is created.</span>
+            <span>Next, the agent tells you what it understood, says what it still needs to know, and asks a few designer questions. Then it suggests each part with reasons, and you pick or type your own before anything is created.</span>
           </div>
         )}
         {f.start === "import" && (
@@ -293,12 +317,46 @@ export type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "
 const pick = (v: DesignSystemVersion): Work =>
   structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [], styles: withDefaults(v.styles), maps: mapsForPreview(v.maps) });
 
+/** The agent creating a design system on the server: progress while it works, why it failed and Retry if it didn't. */
+function JobBanner({ job, canRetry, retrying, onRetry, retryError }: { job: NonNullable<DesignSystem["job"]>; canRetry: boolean; retrying: boolean; onRetry: () => void; retryError: unknown }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (job.state !== "creating") return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [job.state]);
+  if (job.state === "creating") {
+    const secs = Math.max(0, Math.round((now - Date.parse(job.started_at)) / 1000));
+    return (
+      <div className="notice" role="status" aria-live="polite">
+        <Loader2 size={15} className="spin" aria-hidden />
+        <span className="grow"><b>The agent is creating this design system</b> from your brief ({secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)} min ${secs % 60}s`} so far, usually 1 to 5 minutes). It runs on the server: you can close this page and come back. Until it finishes you see the platform defaults, and nothing can be changed.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="notice" role="alert" style={{ borderColor: "var(--rose)" }}>
+      <CircleAlert size={15} className="rose-ink" aria-hidden />
+      <span className="grow">
+        <b>The agent couldn't finish.</b> {job.error} Your brief is kept. Retry runs it again; or change the defaults below by hand and publish.
+        {retryError ? <span className="rose-ink"> {plainError(retryError)}</span> : null}
+      </span>
+      {canRetry && (
+        <button type="button" className="btn btn-sm btn-primary" onClick={onRetry} disabled={retrying}>
+          <RotateCcw size={14} aria-hidden /> {retrying ? "Starting…" : "Retry"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function DesignSystemPage() {
   const { id = "" } = useParams();
   const { api, has } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ["design-system", id], queryFn: () => api.getDesignSystem(id) });
+  // While the agent creates it on the server, check every few seconds until it's done.
+  const q = useQuery({ queryKey: ["design-system", id], queryFn: () => api.getDesignSystem(id), refetchInterval: (query) => (query.state.data?.job?.state === "creating" ? 4000 : false) });
   const cat = useQuery({ queryKey: ["library-catalog"], queryFn: api.libraryCatalog });
   const packsQ = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
   const allQ = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
@@ -310,7 +368,17 @@ export function DesignSystemPage() {
   const d = q.data;
   const draft = d?.versions.find((v) => v.state === "draft");
   const shown = d ? (d.versions.find((v) => v.version === viewing) ?? draft ?? d.versions.find((v) => v.version === d.current)!) : undefined;
-  const editable = !!d && !!shown && has("design-lead") && (shown.state === "draft" || shown.version === d.current);
+  const creatingNow = d?.job?.state === "creating";
+  const editable = !!d && !!shown && !creatingNow && has("design-lead") && (shown.state === "draft" || shown.version === d.current);
+  const wasCreating = useRef(false);
+  useEffect(() => {
+    if (wasCreating.current && d && !d.job) {
+      toast("The agent finished. Every part is marked Proposed until you accept it.");
+      qc.invalidateQueries({ queryKey: ["design-systems"] });
+    }
+    wasCreating.current = creatingNow;
+  }, [d, creatingNow]); // eslint-disable-line react-hooks/exhaustive-deps -- tell people once, when it finishes
+  const retry = useMutation({ mutationFn: () => api.retryDesignSystem(id), onSuccess: (x) => (qc.setQueryData(["design-system", id], x), toast("Trying again. You can leave this page.")) });
 
   useEffect(() => {
     if (shown && !dirty) setWork(pick(shown));
@@ -341,15 +409,16 @@ export function DesignSystemPage() {
     ["brand", "Brand", Palette],
     ["libraries", "Libraries", Layers],
     ["domain", "Domain", Blocks],
-    ["components", "Components", Shapes],
-    ["list", "Component list", ListChecks],
-    ["maps", "Maps", MapIcon],
+    ["list", "Choose components", ListChecks],
+    ["components", "Style components", Shapes],
+    ...(usesMaps(work.components) ? ([["maps", "Maps", MapIcon]] as [Tab, string, typeof Palette][]) : []),
     ["rules", "Rules and words", Type],
     ["versions", "Versions and usage", Rocket],
   ];
   if (d.brief) tabs.unshift(["brief", "Agent's brief", MessageCircle]);
   const openDecisions = d.decisions.filter((x) => x.status === "proposed").length;
-  const tab: Tab = tabSel ?? (d.brief ? "brief" : "brand");
+  // A tab that went away (Maps, after the last map component is removed) falls back to the component choice.
+  const tab: Tab = tabSel && tabs.some(([k]) => k === tabSel) ? tabSel : tabSel ? "list" : d.brief ? "brief" : "brand";
 
   return (
     <div className="page page-wide">
@@ -373,7 +442,7 @@ export function DesignSystemPage() {
                 </option>
               ))}
             </select>
-            {has("design-lead") && draft && (
+            {has("design-lead") && draft && !creatingNow && (
               <button type="button" className="btn btn-primary" onClick={() => setTab("versions")}>
                 <Rocket size={15} aria-hidden /> Publish v{draft.version}
               </button>
@@ -384,6 +453,7 @@ export function DesignSystemPage() {
         {d.description}
       </PageHead>
 
+      {d.job && <JobBanner job={d.job} canRetry={has("design-lead")} retrying={retry.isPending} onRetry={() => retry.mutate()} retryError={retry.error} />}
       {shown.state === "published" && shown.version !== d.current && (
         <div className="notice" role="status"><Lock size={15} aria-hidden /> You're looking at v{shown.version}, an older version. Products pinned to it keep using it until their owner upgrades. It can't be edited.</div>
       )}
@@ -400,7 +470,7 @@ export function DesignSystemPage() {
         ))}
       </div>
 
-      {tab === "brief" && d.brief && <BriefTab brief={d.brief} onOpen={setTab} />}
+      {tab === "brief" && d.brief && <BriefTab brief={d.brief} product={d.product_brief} onOpen={setTab} />}
       {tab === "brand" && <BrandTab work={work} name={d.name} domains={domains} editable={editable} onChange={change} />}
       {tab === "libraries" && (
         <LibrariesTab work={work} catalog={catalog} editable={editable} onChange={change}>
@@ -414,7 +484,7 @@ export function DesignSystemPage() {
       {tab === "list" && <ComponentListTab dsId={d.id} work={work} requests={d.requests ?? []} editable={editable} onChange={change} onOpenComponents={() => setTab("components")} />}
       {tab === "maps" && <MapsTab work={work} editable={editable} onChange={change} onPreview={() => setTab("components")} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
-      {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
+      {tab === "versions" && <VersionsTab d={d} catalog={catalog} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
       {editable && (dirty || (draft && shown.state === "draft")) && tab !== "versions" && (
         <div className="save-bar" role="region" aria-label="Unsaved changes">
@@ -436,7 +506,7 @@ export function DesignSystemPage() {
 }
 
 // ---------- Brand ----------
-function Seg<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
+function Seg<T extends string>({ label, value, options, onChange, disabled, note }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean; note?: ReactNode }) {
   return (
     <div className="stack" style={{ gap: 6 }}>
       <span className="small" style={{ fontWeight: 500 }} id={`seg-${label}`}>{label}</span>
@@ -445,6 +515,7 @@ function Seg<T extends string>({ label, value, options, onChange, disabled }: { 
           <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} disabled={disabled}>{l}</button>
         ))}
       </div>
+      {note}
     </div>
   );
 }
@@ -462,17 +533,23 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
   const b = work.brand;
   const [hex, setHex] = useState(b.primary);
   useEffect(() => setHex(b.primary), [b.primary]);
-  const set = (p: Partial<BrandTokens>) => onChange({ brand: { ...b, ...p } });
+  const set = (p: Partial<BrandTokens>) => onChange({ brand: withoutStaleReasons(b, p) });
   const theme = brandTheme(b);
+  const why = (k: BrandReason) => <AgentWhy text={b.why?.[k]} />;
+  const [target, level] = b.contrast === "AAA" ? [7, "AAA"] : [4.5, "AA"];
   const preview = useDebounced(b, 400);
   const domainKey = JSON.stringify(domains);
+  const [mode, setMode] = useState<"light" | "dark">("light");
+  const parts = useMemo(() => ({ enabled: enabledOptional(work.components), custom: customForGallery(work.components), maps: mapsForPreview(work.maps) }), [work.components, work.maps]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- domainKey stands in for domains
-  const proto = useMemo(() => galleryPrototype(preview, name, domains, work.styles), [preview, name, domainKey, work.styles]);
+  const built = useMemo(() => galleryPrototype(preview, name, domains, work.styles, false, parts), [preview, name, domainKey, work.styles, parts]);
+  const proto = useMemo(() => (mode === "dark" ? { ...built, theme_mode: "dark" as const } : built), [built, mode]);
   const onBrand = contrast(theme.vars.primary, theme.vars["primary-foreground"]);
   const asText = contrast(theme.vars.link, "#ffffff");
   return (
     <div className="brand-split">
       <form className="card card-pad stack brand-form" onSubmit={(e) => e.preventDefault()} aria-label="Brand">
+        <ForYouToAdd b={b} />
         <div className="stack" style={{ gap: 6 }}>
           <label className="small" style={{ fontWeight: 500 }} htmlFor="brand-hex">Brand colour</label>
           <div className="row" style={{ gap: 8 }}>
@@ -491,11 +568,12 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
             />
           </div>
           <span id="brand-hex-hint" className={`tiny ${isHex(hex) ? "muted" : "rose-ink"}`}>{isHex(hex) ? "Used for the main action, links and focus. Status colours stay separate." : "Enter a colour like #1f7a5c."}</span>
+          {why("primary")}
         </div>
         <ul className="aa-list" aria-label="Accessibility checks">
           <li>
-            <span className={`fit ${onBrand >= 4.5 ? "fit-good" : "fit-poor"}`} aria-hidden>{onBrand >= 4.5 ? <Check /> : <X />}</span>
-            <span>Button text on brand colour: <b>{onBrand.toFixed(1)}:1</b> {onBrand >= 4.5 ? "(meets AA)" : "(below AA 4.5:1)"}</span>
+            <span className={`fit ${onBrand >= target ? "fit-good" : "fit-poor"}`} aria-hidden>{onBrand >= target ? <Check /> : <X />}</span>
+            <span>Button text on brand colour: <b>{onBrand.toFixed(1)}:1</b> {onBrand >= target ? `(meets ${level})` : `(below ${level} ${target}:1)`}</span>
           </li>
           <li>
             <span className="fit fit-good" aria-hidden><Check /></span>
@@ -506,30 +584,292 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
           </li>
         </ul>
         {theme.notes.map((n) => <p key={n} className="tiny honey-ink" style={{ margin: 0 }}>{n}</p>)}
-        <Seg label="Neutral greys" value={b.neutral} options={[["slate", "Cool"], ["zinc", "Neutral"], ["stone", "Warm"]]} onChange={(neutral) => set({ neutral })} disabled={!editable} />
-        <div className="two-select">
-          {(["font_heading", "font_body"] as const).map((k) => (
-            <label key={k} className="stack" style={{ gap: 6 }}>
-              <span className="small" style={{ fontWeight: 500 }}>{k === "font_heading" ? "Headings" : "Body text"}</span>
-              <select className="input" value={b[k]} onChange={(e) => set({ [k]: e.target.value })} disabled={!editable}>
-                {Object.entries(FONTS).map(([v, f]) => <option key={v} value={v}>{f.label}</option>)}
-              </select>
-            </label>
-          ))}
-        </div>
-        <Seg label="Corners" value={b.radius} options={[["square", "Square"], ["soft", "Soft"], ["round", "Round"]]} onChange={(radius) => set({ radius })} disabled={!editable} />
-        <Seg label="Density" value={b.density} options={[["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]]} onChange={(density) => set({ density })} disabled={!editable} />
-        <label className="stack" style={{ gap: 6 }}>
-          <span className="small" style={{ fontWeight: 500 }}>Logo mark</span>
-          <input className="input" value={b.logo_text} maxLength={3} onChange={(e) => set({ logo_text: e.target.value })} disabled={!editable} aria-describedby="logo-hint" />
-          <span id="logo-hint" className="tiny muted">Up to 3 letters until a logo file is uploaded (comes with the backend).</span>
-        </label>
-        <p className="tiny muted" style={{ margin: 0 }}>Fonts use the closest system fonts, because prototypes run offline. Custom font files come with the backend.</p>
+        <Seg label="Neutral greys" value={b.neutral} options={[["slate", "Cool"], ["zinc", "Neutral"], ["stone", "Warm"]]} onChange={(neutral) => set({ neutral })} disabled={!editable} note={why("neutral")} />
+        <ColoursSection b={b} theme={theme} mode={mode} editable={editable} onMode={setMode} onChange={set} />
+        <BrandGroup title="Type">
+          <div className="two-select">
+            {(["font_heading", "font_body"] as const).map((k) => (
+              <label key={k} className="stack" style={{ gap: 6 }}>
+                <span className="small" style={{ fontWeight: 500 }}>{k === "font_heading" ? "Headings" : "Body text"}</span>
+                <select className="input" value={b[k]} onChange={(e) => set({ [k]: e.target.value })} disabled={!editable}>
+                  {Object.entries(FONTS).map(([v, f]) => <option key={v} value={v}>{f.label}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          {why("fonts")}
+          <FontFiles b={b} editable={editable} onChange={(fonts) => set({ fonts })} />
+          <Seg label="Text size" value={b.text_size ?? "regular"} options={[["small", "Small"], ["regular", "Regular"], ["large", "Large"]]} onChange={(text_size) => set({ text_size })} disabled={!editable} note={why("text_size")} />
+        </BrandGroup>
+        <BrandGroup title="Shape">
+          <Seg label="Corners" value={b.radius} options={[["square", "Square"], ["soft", "Soft"], ["round", "Round"]]} onChange={(radius) => set({ radius })} disabled={!editable} note={why("radius")} />
+          <Seg label="Borders" value={b.border ?? "hairline"} options={[["hairline", "Hairline"], ["regular", "Regular"]]} onChange={(border) => set({ border })} disabled={!editable} note={why("border")} />
+          <Seg label="Shadows" value={b.shadow ?? "subtle"} options={[["flat", "Flat"], ["subtle", "Subtle"], ["raised", "Raised"]]} onChange={(shadow) => set({ shadow })} disabled={!editable} note={why("shadow")} />
+          <Seg label="Density" value={b.density} options={[["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]]} onChange={(density) => set({ density })} disabled={!editable} note={why("density")} />
+        </BrandGroup>
+        <BrandGroup title="Icons and motion">
+          <Seg label="Icon style" value={b.icons?.style ?? "outline"} options={[["outline", "Outline"], ["filled", "Soft fill"]]} onChange={(style) => set({ icons: { ...b.icons, style } })} disabled={!editable} />
+          <Seg label="Icon lines" value={b.icons?.weight ?? "regular"} options={[["thin", "Thin"], ["regular", "Regular"], ["bold", "Bold"]]} onChange={(weight) => set({ icons: { ...b.icons, weight } })} disabled={!editable} note={why("icons")} />
+          <Seg label="Motion" value={b.motion ?? "subtle"} options={[["none", "None"], ["subtle", "Subtle"], ["lively", "Lively"]]} onChange={(motion) => set({ motion })} disabled={!editable} note={why("motion")} />
+          <span className="tiny muted">Motion always stops when someone's device asks to reduce motion.</span>
+        </BrandGroup>
+        <BrandGroup title="Accessibility">
+          <Seg label="Contrast target" value={b.contrast ?? "AA"} options={[["AA", "AA (4.5:1)"], ["AAA", "AAA (7:1)"]]} onChange={(contrast) => set({ contrast })} disabled={!editable} note={why("contrast")} />
+          <span className="tiny muted">The colour checks above aim for this. AAA suits older readers and low vision.</span>
+          <Seg label="Tap size" value={b.tap ?? "standard"} options={[["standard", "Standard (44 px)"], ["large", "Large (48 px)"]]} onChange={(tap) => set({ tap })} disabled={!editable} note={why("tap")} />
+          <Seg label="Focus ring" value={b.focus?.colour ?? "brand"} options={[["brand", "Brand colour"], ["high", "High contrast"]]} onChange={(colour) => set({ focus: { ...b.focus, colour } })} disabled={!editable} />
+          <Seg label="Focus width" value={b.focus?.width ?? "thin"} options={[["thin", "Thin"], ["thick", "Thick"]]} onChange={(width) => set({ focus: { ...b.focus, width } })} disabled={!editable} note={why("focus")} />
+        </BrandGroup>
+        <BrandGroup title="Logo">
+          <label className="stack" style={{ gap: 6 }}>
+            <span className="small" style={{ fontWeight: 500 }}>Letters</span>
+            <input className="input" value={b.logo_text} maxLength={3} onChange={(e) => set({ logo_text: e.target.value })} disabled={!editable} aria-describedby="logo-hint" />
+            <span id="logo-hint" className="tiny muted">Up to 3 letters, used wherever there's no logo file.</span>
+          </label>
+          <div className="asset-grid">
+            <AssetUpload label="Logo" hint="PNG, SVG or WebP" kind="image" value={b.logo_data} editable={editable} onChange={(logo_data) => set({ logo_data })} />
+            <AssetUpload label="Logo on dark" hint="For dark mode" kind="image" value={b.logo_dark} editable={editable} dark onChange={(logo_dark) => set({ logo_dark })} />
+            <AssetUpload label="App icon" hint="Square, for phones and tabs" kind="image" value={b.app_icon} editable={editable} onChange={(app_icon) => set({ app_icon })} />
+          </div>
+        </BrandGroup>
+        <BrandGroup title="Imagery">
+          <Seg label="Pictures" value={(b.imagery?.kind ?? "") as "photos"} options={[["photos", "Photos"], ["illustrations", "Illustrations"], ["none", "None"]]} onChange={(kind) => set({ imagery: { ...b.imagery, kind } })} disabled={!editable} note={why("imagery")} />
+          <label className="stack" style={{ gap: 6 }}>
+            <span className="small" style={{ fontWeight: 500 }}>Style notes</span>
+            <input className="input" value={b.imagery?.note ?? ""} maxLength={300} placeholder="Real women, warm light, no stock smiles" onChange={(e) => set({ imagery: { ...b.imagery, note: e.target.value } })} disabled={!editable} />
+            <span className="tiny muted">Agents follow this when screens need pictures; the preview shows placeholders in this style.</span>
+          </label>
+        </BrandGroup>
       </form>
       <div className="stack" style={{ gap: 10, minWidth: 0 }}>
-        <div className="row small muted" style={{ gap: 8 }}><Sparkles size={14} aria-hidden /> Live: every component in the library, in this brand. It updates as you change things.</div>
+        <div className="row small muted" style={{ gap: 8 }}><Sparkles size={14} aria-hidden /> Live: every component in the library, in this brand{mode === "dark" ? ", in dark mode" : ""}. It updates as you change things.</div>
         <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={720} />
       </div>
+    </div>
+  );
+}
+
+function AgentWhy({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <span className="agent-why tiny">
+      <Sparkles size={12} aria-hidden /> <span><b>Agent:</b> {text}</span>
+    </span>
+  );
+}
+
+function ForYouToAdd({ b }: { b: BrandTokens }) {
+  const items = missingBrandItems(b);
+  if (!items.length) return null;
+  return (
+    <div className="for-you" role="note" aria-label="For you to add">
+      <b className="small">For you to add</b>
+      <span className="tiny muted">The agent chose everything else{b.why ? " and says why under each setting" : ""}. These need files or words only you have:</span>
+      <ul className="tiny">{items.map((i) => <li key={i}>{i}</li>)}</ul>
+    </div>
+  );
+}
+
+function BrandGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="stack brand-group" style={{ gap: 12 }} aria-label={title}>
+      <h3 className="brand-group-title">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+const MAX_IMAGE = 300_000;
+const MAX_FONT = 400_000;
+const readData = (f: File) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(f);
+  });
+
+/** One brand file: a logo, dark logo or app icon. Stored with the design system as a data URL. */
+function AssetUpload({ label, hint, value, editable, dark, onChange }: { label: string; hint: string; kind: "image"; value?: string; editable: boolean; dark?: boolean; onChange: (v: string | undefined) => void }) {
+  const [error, setError] = useState("");
+  const id = `asset-${label.toLowerCase().replace(/\W+/g, "-")}`;
+  return (
+    <div className="asset">
+      <div className={`asset-preview${dark ? " asset-dark" : ""}`}>{isImageData(value) ? <img src={value} alt={label} /> : <span className="tiny muted">None</span>}</div>
+      <b className="small">{label}</b>
+      <span className="tiny muted">{hint}</span>
+      {editable && (
+        <div className="row" style={{ gap: 6 }}>
+          <label className="btn btn-sm" htmlFor={id}>{value ? "Replace" : "Upload"}</label>
+          <input id={id} type="file" accept="image/png,image/svg+xml,image/webp,image/jpeg" className="visually-hidden"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f) return;
+              if (f.size > MAX_IMAGE) return setError("Keep it under 300 KB.");
+              const data = await readData(f);
+              if (!isImageData(data)) return setError("Use a PNG, SVG, WebP or JPEG.");
+              setError("");
+              onChange(data);
+            }} />
+          {value && <button type="button" className="link-btn tiny" onClick={() => onChange(undefined)}>Remove</button>}
+        </div>
+      )}
+      {error && <span className="tiny rose-ink" role="alert">{error}</span>}
+    </div>
+  );
+}
+
+/** The company's own font files. Uploading needs a tick that the company may embed them in apps. */
+function FontFiles({ b, editable, onChange }: { b: BrandTokens; editable: boolean; onChange: (f: BrandTokens["fonts"]) => void }) {
+  const fonts = b.fonts ?? {};
+  const [error, setError] = useState("");
+  const write = (next: BrandTokens["fonts"]) => onChange(next && (next.heading || next.body || next.licensed) ? next : undefined);
+  const pick = (k: "heading" | "body") => async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > MAX_FONT) return setError("Keep each font file under 400 KB (woff2 is smallest).");
+    let data = await readData(f);
+    // Browsers often report fonts as application/octet-stream; name the type from the file extension.
+    const ext = f.name.toLowerCase().split(".").pop();
+    if (ext === "woff2" || ext === "woff") data = data.replace(/^data:[^;]*;/, `data:font/${ext};`);
+    if (!isFontData(data)) return setError("Use a .woff2 or .woff font file.");
+    setError("");
+    write({ ...fonts, [k]: { name: f.name, data } });
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="small" style={{ fontWeight: 500 }}>Your own font files <span className="muted" style={{ fontWeight: 400 }}>· optional</span></span>
+      <label className="check tiny">
+        <input type="checkbox" checked={!!fonts.licensed} disabled={!editable} onChange={(e) => write({ ...fonts, licensed: e.target.checked })} />
+        We have the rights to embed these fonts in our apps
+      </label>
+      {(["heading", "body"] as const).map((k) => {
+        const f = fonts[k];
+        const id = `font-${k}`;
+        return (
+          <div key={k} className="row-wrap" style={{ gap: 8 }}>
+            <span className="tiny" style={{ minWidth: 70 }}>{k === "heading" ? "Headings" : "Body text"}</span>
+            {f ? <span className="tiny mono">{f.name}</span> : <span className="tiny muted">Built-in style</span>}
+            {editable && (
+              <>
+                <label className={`btn btn-sm${fonts.licensed ? "" : " is-disabled"}`} htmlFor={id} aria-disabled={!fonts.licensed} title={fonts.licensed ? undefined : "Tick the rights box first."}>{f ? "Replace" : "Upload"}</label>
+                <input id={id} type="file" accept=".woff2,.woff,font/woff2,font/woff" className="visually-hidden" disabled={!fonts.licensed} onChange={pick(k)} />
+                {f && <button type="button" className="link-btn tiny" onClick={() => write({ ...fonts, [k]: undefined })}>Remove</button>}
+              </>
+            )}
+          </div>
+        );
+      })}
+      {error && <span className="tiny rose-ink" role="alert">{error}</span>}
+    </div>
+  );
+}
+
+/** Every colour can be changed, in light and dark mode. Checks say what may go wrong; they never block. */
+function ColoursSection({ b, theme, mode, editable, onMode, onChange }: { b: BrandTokens; theme: Theme; mode: "light" | "dark"; editable: boolean; onMode: (m: "light" | "dark") => void; onChange: (p: Partial<BrandTokens>) => void }) {
+  const dark = mode === "dark";
+  const own: Partial<Record<DarkKey, string>> = (dark ? b.dark : b.colours) ?? {};
+  const slots = dark ? DARK_SLOTS : COLOUR_SLOTS;
+  const vars = dark ? theme.dark.vars : theme.vars;
+  const suggested = dark ? theme.dark.suggested : theme.suggested;
+  const checks = [...(dark ? theme.dark.checks : theme.checks), ...(dark ? [] : theme.chart.checks)];
+  const changed = slots.filter((s) => own[s.key]).length;
+  const write = (next: Partial<Record<DarkKey, string>>) => {
+    const clean = Object.keys(next).length ? next : undefined;
+    onChange(dark ? { dark: clean } : { colours: clean as BrandTokens["colours"] });
+  };
+  const setOne = (k: DarkKey, v: string | undefined) => {
+    const next = { ...own };
+    if (v) next[k] = v;
+    else delete next[k];
+    write(next);
+  };
+  const chart = b.chart ?? [];
+  const setChart = (i: number, v: string | undefined) => {
+    const next = theme.chart.colours.map((_, j) => (j === i ? v ?? "" : chart[j] ?? ""));
+    while (next.length && !next[next.length - 1]) next.pop();
+    onChange({ chart: next.length ? next : undefined });
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }} aria-label="Colours">
+      <div className="row" style={{ justifyContent: "space-between" }}>
+        <span className="small" style={{ fontWeight: 500 }}>Colours</span>
+        <div className="seg seg-sm" role="group" aria-label="Colour mode">
+          <button type="button" aria-pressed={!dark} onClick={() => onMode("light")}>Light</button>
+          <button type="button" aria-pressed={dark} onClick={() => onMode("dark")}>Dark</button>
+        </div>
+      </div>
+      <span className="tiny muted">
+        {dark ? "For people who use dark mode. Suggested from the light colours, lifted so they read on a dark background." : "Suggested from the brand colour and greys."} Change any of them; the checks below say if a choice may cause trouble.
+        {changed > 0 && editable && <> <button type="button" className="link-btn tiny" onClick={() => write({})}>Reset all {changed} to suggested</button></>}
+      </span>
+      <div className="colour-list">
+        {slots.map((s) => (
+          <ColourRow key={`${mode}-${s.key}`} id={`colour-${mode}-${s.key}`} label={s.label} use={s.use} value={vars[s.key]} mine={!!own[s.key]} suggested={suggested[s.key] ?? vars[s.key]} editable={editable} onChange={(v) => setOne(s.key, v)} />
+        ))}
+      </div>
+      {!dark && (
+        <div className="stack" style={{ gap: 6, marginTop: 4 }} aria-label="Chart colours">
+          <span className="small" style={{ fontWeight: 500 }}>Chart colours</span>
+          <span className="tiny muted">The order charts use for lines and bars. The first follows the brand colour; the rest stay apart for colour-blind readers. Dark mode lifts them automatically.</span>
+          <div className="chart-swatches">
+            {theme.chart.colours.map((c, i) => {
+              const mine = !!(chart[i] && isHex(chart[i]));
+              return (
+                <div key={i} className="chart-swatch">
+                  <input type="color" className="color-pick color-pick-sm" aria-label={`Pick chart colour ${i + 1}`} value={c} onChange={(e) => setChart(i, e.target.value)} disabled={!editable} />
+                  <span className="tiny mono">{i + 1}</span>
+                  {mine && editable ? <button type="button" className="link-btn tiny" title={`Suggested: ${theme.chart.suggested[i]}`} onClick={() => setChart(i, undefined)}>Reset</button> : <span className="tiny muted">{mine ? "Set" : "Auto"}</span>}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+      {checks.length > 0 ? (
+        <ul className="colour-checks" aria-label="Colour checks">
+          {checks.map((c) => (
+            <li key={c.text} className={c.level === "warn" ? "honey-ink" : "muted"}>
+              {c.level === "warn" ? <CircleAlert size={14} aria-hidden /> : <Info size={14} aria-hidden />}
+              <span>{c.text}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="tiny muted row" style={{ margin: 0, gap: 6 }}><Check size={14} aria-hidden /> No colour problems found{dark ? " in dark mode" : ""}.</p>
+      )}
+    </div>
+  );
+}
+
+function ColourRow({ id, label, use, value, mine, suggested, editable, onChange }: { id: string; label: string; use: string; value: string; mine: boolean; suggested: string; editable: boolean; onChange: (v: string | undefined) => void }) {
+  const [hex, setHex] = useState(value);
+  useEffect(() => setHex(value), [value]);
+  return (
+    <div className="colour-row">
+      <input type="color" className="color-pick color-pick-sm" aria-label={`Pick ${label}`} value={isHex(value) ? value : "#ffffff"} onChange={(e) => onChange(e.target.value)} disabled={!editable} />
+      <label className="stack" style={{ gap: 0, minWidth: 0 }} htmlFor={id}>
+        <span className="small" style={{ fontWeight: 500 }}>{label}</span>
+        <span className="tiny muted">{use}</span>
+      </label>
+      <input
+        id={id}
+        className="input mono colour-hex"
+        value={hex}
+        aria-invalid={!isHex(hex)}
+        disabled={!editable}
+        onChange={(e) => {
+          setHex(e.target.value);
+          if (isHex(e.target.value)) onChange(e.target.value.toLowerCase());
+        }}
+      />
+      {mine ? (
+        editable ? <button type="button" className="link-btn tiny" title={`Suggested: ${suggested}`} onClick={() => onChange(undefined)}>Reset</button> : <span className="tiny muted">Set</span>
+      ) : (
+        <span className="tiny muted" title="Comes from the brand colour and greys">Suggested</span>
+      )}
     </div>
   );
 }
@@ -541,7 +881,10 @@ function LibrariesTab({ work, catalog, editable, onChange, children }: { work: W
   const setChoice = (kind: LibraryKind, library: string) => {
     const reason = library === "agent" ? "The Design System agent will propose options with reasons." : library === "none" ? "Not needed for these products." : library === "company" ? "Use the company's existing components." : "Chosen by the design lead.";
     const status = library === "agent" ? "proposed" : "guidance";
-    onChange({ libraries: [...work.libraries.filter((l) => l.kind !== kind), { kind, library, status, reason }] });
+    // Keep what the agent suggested, so people see what they changed and why the agent thought otherwise.
+    const was = work.libraries.find((l) => l.kind === kind);
+    const agent = was?.agent_pick ? { agent_pick: was.agent_pick, agent_reason: was.agent_reason } : was?.status === "proposed" && was.library !== "agent" ? { agent_pick: was.library, agent_reason: was.reason } : {};
+    onChange({ libraries: [...work.libraries.filter((l) => l.kind !== kind), { kind, library, status, reason, ...agent }] });
   };
   return (
     <div className="stack-lg">
@@ -595,7 +938,16 @@ function LibrariesTab({ work, catalog, editable, onChange, children }: { work: W
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setOther(null)}>Cancel</button>
                     </form>
                   )}
-                  {c.reason && <p className="small" style={{ margin: 0 }}>{c.reason}</p>}
+                  {c.agent_pick && c.agent_pick !== c.library ? (
+                    <p className="small" style={{ margin: 0 }}>
+                      <span className="pill t-honey" style={{ marginRight: 6 }}>Changed by you</span>
+                      <span className="muted">The agent suggested <b>{libName(catalog, c.agent_pick)}</b>{c.agent_reason ? `: ${c.agent_reason}` : "."}</span>
+                    </p>
+                  ) : c.reason ? (
+                    <p className="small" style={{ margin: 0 }}>{c.status === "proposed" && <span className="muted">Agent: </span>}{c.reason}</p>
+                  ) : (
+                    <p className="small muted" style={{ margin: 0 }}>The agent didn't suggest anything here. Choose one if your apps need it.</p>
+                  )}
                   {warn.map((w) => <p key={w} className="tiny honey-ink" style={{ margin: 0 }}><CircleAlert size={12} aria-hidden style={{ verticalAlign: -2 }} /> {w}</p>)}
                 </div>
               </div>
@@ -708,6 +1060,9 @@ function ComponentsTab({
       {lib && lib.support !== "live" && (
         <div className="notice" role="status"><CircleAlert size={15} aria-hidden /> {lib.name} has guidance-only support. This preview shows your brand on shadcn/ui components as a stand-in; agents write real {lib.name} code at the Build stage.</div>
       )}
+      <p className="small muted" style={{ margin: 0 }}>
+        Showing the core set{enabled.length > 0 ? ` plus ${enabled.length} you chose` : ""}. Add more in <button type="button" className="link-btn" onClick={onOpenList}>Choose components</button>; click a component in the preview to style it.
+      </p>
       <div className="cp-split">
         <div style={{ minWidth: 0 }}>
           <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={780} goTo={goTo} onScreen={onScreen} onSelect={onSelect} liveCss={liveCss} liveData={liveData} highlight={highlight} loadTile={api.mapTile} />
@@ -731,18 +1086,21 @@ function ComponentsTab({
           onOpenBrand={onOpenBrand}
         />
       </div>
-      <p className="small muted" style={{ margin: 0 }}>
-        Charts, maps, live operations and media show here once they're added. <button type="button" className="link-btn" onClick={onOpenList}>Open the component list</button> to add components, mark ones as needed later, or describe your own.
-      </p>
     </div>
   );
 }
 
 // ---------- The brief agreed with the agent before it was created ----------
 const AREA_TAB: Record<string, Tab> = { direction: "brand", libraries: "libraries", brand: "brand", forms: "components", tables: "components", domain: "domain", words: "rules" };
-function BriefTab({ brief, onOpen }: { brief: SavedBrief; onOpen: (t: Tab) => void }) {
+function BriefTab({ brief, product, onOpen }: { brief: SavedBrief; product?: ProductBrief; onOpen: (t: Tab) => void }) {
   return (
     <div className="stack-lg">
+      {product && (
+        <section className="card card-pad stack">
+          <SecTitle icon={Target}>Design system brief</SecTitle>
+          <ProductBriefView b={product} />
+        </section>
+      )}
       <section className="card card-pad stack">
         <SecTitle icon={Sparkles}>What the agent understood</SecTitle>
         <p style={{ margin: 0, lineHeight: 1.55 }}>{brief.understanding}</p>
@@ -786,7 +1144,7 @@ function RulesTab({ work, editable, onChange }: { work: Work; editable: boolean;
     <div className="two-col" style={{ alignItems: "start" }}>
       <section className="stack">
         <SecTitle icon={Lock}>Platform rules</SecTitle>
-        <p className="small muted" style={{ marginTop: -4 }}>AgentReady applies these to every design system. Agents and the design checker enforce them.</p>
+        <p className="small muted" style={{ marginTop: -4 }}>Shipyard applies these to every design system. Agents and the design checker enforce them.</p>
         <ol className="rule-list card card-pad">{platform.map((r) => <li key={r.id}>{r.text}</li>)}</ol>
         <SecTitle icon={BookOpen}>Your rules</SecTitle>
         <ul className="rule-list card card-pad own">
@@ -850,18 +1208,24 @@ function RulesTab({ work, editable, onChange }: { work: Work; editable: boolean;
 }
 
 // ---------- Versions and usage ----------
-function VersionsTab({ d, onPublished, canPublish }: { d: DesignSystem; onPublished: (x: DesignSystem) => void; canPublish: boolean }) {
+function VersionsTab({ d, catalog, onPublished, canPublish }: { d: DesignSystem; catalog: LibraryEntry[]; onPublished: (x: DesignSystem) => void; canPublish: boolean }) {
   const { api, has } = useSession();
   const toast = useToast();
   const draft = d.versions.find((v) => v.state === "draft");
-  const [log, setLog] = useState("");
+  // Filled in from what's in the draft, for the person to check and edit; their edits are kept.
+  const suggested = useMemo(() => draftChangelog(d, catalog).join("\n"), [d, catalog]);
+  const [log, setLog] = useState(suggested);
+  const [edited, setEdited] = useState(false);
+  useEffect(() => {
+    if (!edited) setLog(suggested);
+  }, [suggested, edited]);
   const [err, setErr] = useState<string | null>(null);
   const lines = log.split("\n").map((l) => l.replace(/^[-•*]\s*/, "").trim()).filter(Boolean);
   const publish = useMutation({
     mutationFn: () => api.publishDesignSystem(d.id, lines),
     onSuccess: (x) => {
       onPublished(x);
-      setLog("");
+      setEdited(false);
       toast(`v${x.current} published. Products stay on their version until their owners upgrade.`);
     },
     onError: (e: Error) => setErr(plainError(e)),
@@ -877,7 +1241,9 @@ function VersionsTab({ d, onPublished, canPublish }: { d: DesignSystem; onPublis
           </p>
           <label className="stack" style={{ gap: 6 }}>
             <span className="small" style={{ fontWeight: 500 }}>What changed (one line each)</span>
-            <textarea className="input" rows={4} value={log} onChange={(e) => setLog(e.target.value)} placeholder={"New brand colour\nCharts: Recharts chosen for payout reports"} aria-invalid={!!err} />
+            <span className="tiny muted">Filled in from the draft{d.agent_draft && !d.current ? ", with the agent's picks and your changes kept apart" : ""}. Check it, edit anything, then publish.</span>
+            <textarea className="input" rows={Math.min(12, Math.max(4, lines.length + 1))} value={log} onChange={(e) => (setLog(e.target.value), setEdited(true))} placeholder={"New brand colour\nCharts: Recharts added for the history view"} aria-invalid={!!err} />
+            {edited && <button type="button" className="btn btn-sm btn-ghost" style={{ alignSelf: "flex-start" }} onClick={() => setEdited(false)}>Fill in again from the draft</button>}
           </label>
           {err && <p className="small rose-ink" role="alert" style={{ margin: 0 }}>{err}</p>}
           <div className="row" style={{ gap: 8 }}>

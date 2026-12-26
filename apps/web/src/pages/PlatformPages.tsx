@@ -153,7 +153,7 @@ export function ServicesPage() {
   return (
     <div className="page page-wide">
       <PageHead eyebrow="Services" title="How ready each repository is for agents">
-        Scores come from AgentReady's checks: docs, tests, API contracts, CI and structure. Gaps found during runs are fixed by pull request and checked again.
+        Scores come from the readiness checks: docs, tests, API contracts, CI and structure. Gaps found during runs are fixed by pull request and checked again.
       </PageHead>
       {q.isError && <ErrorBox error={q.error} />}
       {q.isPending ? (

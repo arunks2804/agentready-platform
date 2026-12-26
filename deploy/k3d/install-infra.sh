@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs shared infrastructure into the k3d cluster. Idempotent.
 set -euo pipefail
-# Always act on the AgentReady cluster, whatever the current kubectl context is.
+# Always act on the Shipyard cluster (k3d name: agentready), whatever the current kubectl context is.
 CTX=${KUBE_CONTEXT:-k3d-agentready}
 cd "$(dirname "$0")/../helm"
 
@@ -22,6 +22,8 @@ printf '%s\n%s\n' "$admin" "$login" | kubectl --context "$CTX" -n identity exec 
   set -e; read -r A; read -r P
   kc=/opt/keycloak/bin/kcadm.sh
   $kc config credentials --server http://localhost:8080/auth --realm master --user admin --password "$A" >/dev/null
+  # The name on the sign-in page (the realm id stays "agentready").
+  $kc update realms/agentready -s displayName=Shipyard -s displayNameHtml=Shipyard >/dev/null
   for spec in '"$users"'; do
     u=${spec%%:*}; roles=${spec#*:}
     for r in ${roles//,/ }; do $kc get "roles/$r" -r agentready >/dev/null 2>&1 || $kc create roles -r agentready -s name="$r" >/dev/null; done

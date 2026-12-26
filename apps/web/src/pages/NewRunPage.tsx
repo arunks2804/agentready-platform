@@ -4,7 +4,7 @@ import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CreateRun, Mode } from "../api/client";
 import { ErrorBox } from "../components/ui";
-import { PRD_TEMPLATE } from "../prdTemplate";
+import { PRD_TEMPLATE, titleFromPrd } from "../prdTemplate";
 import { useSession } from "../session";
 import { STAGES } from "../stages";
 import { useToast } from "../toast";
@@ -27,9 +27,16 @@ export function NewRunPage() {
   const toast = useToast();
   const [params] = useSearchParams();
   const [startFrom, setStartFrom] = useState<"idea" | "prd">(params.get("from") === "prd" ? "prd" : "idea");
-  const [title, setTitle] = useState("");
+  const [title, setTitleRaw] = useState("");
+  const [titleTyped, setTitleTyped] = useState(false); // once people type a title, the PRD no longer fills it
+  const setTitle = (t: string) => (setTitleRaw(t), setTitleTyped(true));
   const [brief, setBrief] = useState("");
-  const [prd, setPrd] = useState(PRD_TEMPLATE);
+  const [prd, setPrdRaw] = useState(PRD_TEMPLATE);
+  const setPrd = (text: string) => {
+    setPrdRaw(text);
+    const t = titleFromPrd(text);
+    if (!titleTyped && t) setTitleRaw(t);
+  };
   const [mode, setMode] = useState<Mode>("review");
   const [pauseAfter, setPauseAfter] = useState<number[]>(DEFAULT_PAUSE);
   const products = useQuery({ queryKey: ["products"], queryFn: api.listProducts });
@@ -49,8 +56,9 @@ export function NewRunPage() {
 
   async function loadFile(f: File | undefined) {
     if (!f) return;
-    setPrd(await f.text());
-    if (!title) setTitle(f.name.replace(/\.(md|markdown|txt)$/i, ""));
+    const text = await f.text();
+    setPrd(text);
+    if (!title && !titleFromPrd(text)) setTitleRaw(f.name.replace(/\.(md|markdown|txt)$/i, ""));
   }
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -108,7 +116,7 @@ export function NewRunPage() {
             <Lightbulb size={20} aria-hidden />
           </span>
           <h3>An idea</h3>
-          <p>The Research Agent searches the web, writes a short MRD with sources, and drafts the PRD.</p>
+          <p>The Research Agent searches the web and writes the MRD section by section (market size, segments, personas and more). Then the PRD is written from it.</p>
         </button>
         <button type="button" className="choice" aria-pressed={startFrom === "prd"} onClick={() => setStartFrom("prd")}>
           <span className="tick">{startFrom === "prd" && <Check size={13} aria-hidden />}</span>
@@ -116,7 +124,7 @@ export function NewRunPage() {
             <FileText size={20} aria-hidden />
           </span>
           <h3>A PRD</h3>
-          <p>Paste or load a PRD. The one-page template keeps it short enough for agents.</p>
+          <p>Paste or load a PRD. The agent maps it into the PRD template and fills any gaps as assumptions.</p>
         </button>
       </div>
 
@@ -157,8 +165,12 @@ export function NewRunPage() {
             </div>
             <textarea id="prd" className="input mono" style={{ marginTop: 8 }} rows={20} value={prd} onChange={(e) => setPrd(e.target.value)} aria-describedby="prd-help" />
             <p id="prd-help" className="help">
-              <span className="num">{words.toLocaleString()} words</span> · aim for about one page.
-              {words > 1000 && <span style={{ color: "var(--honey)" }}> Longer PRDs make agents less accurate.</span>}
+              <span className="num">{words.toLocaleString()} words</span>
+              {words > 2000 ? (
+                <span style={{ color: "var(--honey)" }}> · Over 2,000 words. The review will ask you to shorten it, because very long PRDs make agents miss details.</span>
+              ) : words > 1200 ? (
+                <span> · Long but fine.</span>
+              ) : null}
               {prd.length > MAX_PRD && <span style={{ color: "var(--rose)" }}> Too long.</span>}
             </p>
           </>
@@ -209,3 +221,4 @@ export function NewRunPage() {
     </form>
   );
 }
+

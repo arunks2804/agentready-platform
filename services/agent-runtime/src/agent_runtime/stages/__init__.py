@@ -33,6 +33,8 @@ class StageResult:
     output: dict
     summary: str
     calls: list[AgentResult]
+    # Cost of model calls made outside `calls` (earlier steps when the stage runs in one go).
+    cost_usd: float = 0.0
 
     def to_dict(self, agent: str) -> dict:
         last = self.calls[-1] if self.calls else None
@@ -44,7 +46,7 @@ class StageResult:
             "version": last.version if last else "",
             "provider": last.provider if last else "",
             "spec_hash": last.spec_hash if last else "",
-            "cost_usd": round(sum(c.cost_usd for c in self.calls), 8),
+            "cost_usd": round(self.cost_usd + sum(c.cost_usd for c in self.calls), 8),
             "latency_ms": sum(c.latency_ms for c in self.calls),
             "attempts": sum(c.attempts for c in self.calls),
         }
@@ -103,7 +105,20 @@ def product_block(inp: StageInput) -> str:
 
 
 from .design import run_design  # noqa: E402
-from .mrd import run_mrd  # noqa: E402
-from .prd import run_prd  # noqa: E402
+from .mrd import mrd_finish, mrd_prepare, mrd_section, run_mrd  # noqa: E402
+from .prd import prd_finish, prd_prepare, prd_section, run_prd  # noqa: E402
 
 HANDLERS = {"research-agent": run_mrd, "prd-reviewer": run_prd, "ux-designer": run_design}
+
+
+@dataclass(frozen=True)
+class Steps:
+    """A stage the workflow runs as separate steps: prepare, one step per template section, then finish."""
+
+    prepare: object
+    section: object
+    finish: object
+
+
+# Templates whose stage runs step by step, keyed by template id (the worker's StageDef.Template).
+STEPS = {"mrd": Steps(mrd_prepare, mrd_section, mrd_finish), "prd": Steps(prd_prepare, prd_section, prd_finish)}

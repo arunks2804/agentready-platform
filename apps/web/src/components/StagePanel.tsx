@@ -19,12 +19,15 @@ import type {
   VerifyOutput,
 } from "../api/outputs";
 import { foldDiff, lineDiff, mainText } from "../diff";
-import { ago, money, plural } from "../format";
+import { agentFailure, ago, money, plural } from "../format";
 import { useSession } from "../session";
 import { agentName, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
 import { MRDView, PRDView } from "./StageOutputs";
+import { isTemplatedMRD, MRD_SECTION_TITLES, type StageStep } from "../api/mrd";
+import { isTemplatedPRD, PRD_SECTION_TITLES } from "../api/prd";
+import { SectionsEditor } from "./SectionsEditor";
 import { Avatar, ErrorBox, Loading, StatusPill } from "./ui";
 import { BuildView, CIView, DeployView, FixView, QAView, RepoReadinessView, SecurityView, TestsView, VerifyView } from "./views/BuildViews";
 import { TraceView } from "./views/common";
@@ -45,6 +48,8 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const [tab, setTab] = useState<Tab>("output");
   const [section, setSection] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | BreakdownOutput | null>(null);
+  // A templated MRD or PRD is edited section by section.
+  const [secDraft, setSecDraft] = useState<Record<string, unknown> | null>(null);
   const composeRef = useRef<HTMLTextAreaElement>(null);
   const q = useQuery({
     queryKey: ["stage", runId, number, story],
@@ -71,6 +76,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
       toast({ change: "Change requested: the agent is on it", answer: "Answers sent: the agent is updating it", edit: "Saved as a new version", resolve: "Sent: checking again", retry: "Retrying" }[body.kind] ?? "Sent");
       setTab("output");
       setDraft(null);
+      setSecDraft(null);
       document.getElementById("stage-title")?.scrollIntoView({ behavior: "smooth", block: "center" });
       refresh();
     },
@@ -106,7 +112,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const missing = report?.items.filter((i) => i.blocking && i.status === "fail") ?? [];
   const out = s.output as Record<string, unknown> | undefined;
   const trace = (out?.trace as TraceStep[] | undefined) ?? undefined;
-  const editing = draft !== null;
+  const editing = draft !== null || secDraft !== null;
 
   // What the dock asks: missing information before the agent starts, or the PRD review's questions.
   let questions: DockQuestion[] = [];
@@ -126,11 +132,20 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
 
   function startEdit() {
     if (!out) return;
+    setTab("output");
+    if (number === 0 && isTemplatedMRD(out)) return setSecDraft(structuredClone(out.mrd as unknown as Record<string, unknown>));
+    if (number === 1 && isTemplatedPRD(out)) return setSecDraft(structuredClone(out.sections as unknown as Record<string, unknown>));
     setDraft(number === 0 ? String(out.prd_draft ?? "") : number === 1 ? String(out.prd ?? "") : number === 2 ? String(out.doc ?? "") : structuredClone(out as unknown as BreakdownOutput));
     setTab("output");
   }
   function saveEdit(note: string) {
-    if (draft === null || !out) return;
+    if (!out) return;
+    if (secDraft) {
+      const output = number === 0 ? { ...out, mrd: secDraft } : { ...out, sections: secDraft };
+      send.mutate({ kind: "edit", output, text: note || undefined });
+      return;
+    }
+    if (draft === null) return;
     const output = number === 0 ? { ...out, prd_draft: draft } : number === 1 ? { ...out, prd: draft } : number === 2 ? { ...out, doc: draft } : (draft as unknown as Record<string, unknown>);
     send.mutate({ kind: "edit", output: output as Record<string, unknown>, text: note || undefined });
   }
@@ -148,7 +163,9 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         ? "Promote to production"
         : `Approve v${open?.version ?? s.current_version}`;
   const decidable = open && open.kind !== "needs_input" && open.kind !== "failed";
-  const editor =
+  const editor = secDraft ? (
+    <SectionsEditor value={secDraft} titles={number === 0 ? MRD_SECTION_TITLES : PRD_SECTION_TITLES} onChange={setSecDraft} />
+  ) :
     editing && typeof draft === "string" ? (
       <Suspense fallback={<Loading label="Loading the editor" />}>
         <DocEditor value={draft} onChange={setDraft} label={number === 2 ? "Design document" : "PRD"} />
@@ -246,12 +263,54 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         waitingOn={decidable && !has(open.role) ? open.role : open?.kind === "needs_input" && !canResolve ? open.role : undefined}
         onApprove={() => open && decide.mutate({ id: open.id, decision: "approve" })}
         onReject={(reason) => open && decide.mutate({ id: open.id, decision: "reject", reason })}
-        editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => setDraft(null) } : undefined}
+        editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => (setDraft(null), setSecDraft(null)) } : undefined}
         version={s.current_version}
         busy={send.isPending || decide.isPending}
         composeRef={composeRef}
       />
     </>
+  );
+}
+
+const STEP_LABEL: Record<StageStep["status"], string> = { pending: "Waiting", writing: "Writing", redoing: "Redoing", done: "Checked", kept: "Kept from the last version", failed: "Failed its checks" };
+
+/** A templated stage's steps while it runs: research, then each section written, checked and redone if needed. */
+export function StageSteps({ steps, failed }: { steps: StageStep[]; failed?: boolean }) {
+  const done = steps.filter((x) => x.status === "done" || x.status === "kept").length;
+  return (
+    <div className="card card-pad stage-steps" aria-live="polite">
+      <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
+        <div className="h2">{failed ? "A section failed its checks" : "Writing section by section"}</div>
+        <span className="tiny muted">
+          {done} of {steps.length} done
+        </span>
+      </div>
+      <p className="tiny muted" style={{ margin: "4px 0 12px" }}>
+        Each section is written on its own and checked before the next starts. A section that misses something is redone with what was missing, up to 2 times.
+      </p>
+      <ol className="step-list">
+        {steps.map((x) => (
+          <li key={x.key} className={`step step-${x.status}`}>
+            <span className="step-dot" aria-hidden>
+              {x.status === "done" || x.status === "kept" ? <Check size={12} /> : x.status === "failed" ? <X size={12} /> : null}
+            </span>
+            <span className="grow">
+              {x.title || x.key}
+              {x.problems && x.problems.length > 0 && x.status !== "done" && (
+                <span className="tiny step-problems">
+                  {x.status === "failed" ? "Still wrong: " : "Fixing: "}
+                  {x.problems.slice(0, 3).join("; ")}
+                </span>
+              )}
+            </span>
+            <span className="tiny muted">
+              {STEP_LABEL[x.status]}
+              {(x.attempts ?? 0) > 1 ? ` · try ${x.attempts}` : ""}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }
 
@@ -280,6 +339,9 @@ function Output({
   busy: boolean;
   send: (b: StageEventIn) => void;
 }) {
+  const steps = (s.steps ?? []) as StageStep[];
+  const showSteps = steps.length > 0 && ["running", "checking", "failed"].includes(s.status);
+  if (showSteps) return <StageSteps steps={steps} failed={s.status === "failed"} />;
   if (!out)
     return (
       <div className="empty" style={{ textAlign: "left", display: "flex", gap: 18, alignItems: "center", padding: "36px 8px" }}>
@@ -305,7 +367,7 @@ function Output({
           onComment={onComment}
           editor={editor}
           busy={busy}
-          onApply={canChange ? (cur, sug) => send({ kind: "edit", output: { ...out, prd: String(out.prd).replace(cur, sug) }, text: "Applied the reviewer's suggested edit" }) : undefined}
+          onApply={canChange && !isTemplatedPRD(out) ? (cur, sug) => send({ kind: "edit", output: { ...out, prd: String(out.prd).replace(cur, sug) }, text: "Applied the reviewer's suggested edit" }) : undefined}
         />
       );
     case 2:
@@ -343,7 +405,7 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
     2: "Reading the PRD and the service catalog, and drafting the design.",
     3: "Breaking the design into stories, one pull request each.",
     4: "Reading catalog-info.yaml and openapi.yaml across the Nova repositories.",
-    5: "Cloning the repository and running AgentReady's checks in a sandbox.",
+    5: "Cloning the repository and running the readiness checks in a sandbox.",
     6: "Writing fixes for the gaps and opening pull requests.",
     7: "Working in a sandbox with no network or token: reading, writing and running the tests.",
     8: "Writing unit tests and measuring coverage of the changed lines.",
@@ -367,20 +429,7 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
         </div>
       );
     case "running":
-      return (
-        <div className="working" role="status">
-          <span className="orb" aria-hidden />
-          <div className="grow">
-            <b>{agent} is working</b>
-            <div className="small" style={{ color: "var(--ink-2)" }}>
-              {DOING[s.number]} This page updates on its own.
-            </div>
-          </div>
-          <span className="small" style={{ color: "var(--ink-2)" }}>
-            <Elapsed since={s.started_at} />
-          </span>
-        </div>
-      );
+      return <Working agent={agent} doing={DOING[s.number]} since={s.progress?.since ?? s.started_at} progress={s.progress} />;
     case "needs_input":
       return (
         <div className="notice t-rose">
@@ -405,7 +454,20 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
         <div className="notice t-rose">
           <TriangleAlert aria-hidden />
           <div className="grow">
-            <b>The agent failed.</b> {s.error}
+            {(() => {
+              const f = agentFailure(s.error, agentName);
+              return (
+                <>
+                  <b>{f.what}</b> {f.next}
+                  {s.error && (
+                    <details className="tiny muted" style={{ marginTop: 6 }}>
+                      <summary>Details</summary>
+                      <span className="mono" style={{ wordBreak: "break-word" }}>{s.error}</span>
+                    </details>
+                  )}
+                </>
+              );
+            })()}
           </div>
           {canChange && open?.kind === "failed" && (
             <button className="btn btn-sm btn-primary" type="button" onClick={onRetry} disabled={busy}>
@@ -554,16 +616,47 @@ function DiscussionTab({ s, asking, error }: { s: StageDetail; asking: boolean; 
   );
 }
 
-function Elapsed({ since }: { since?: string }) {
+type Progress = NonNullable<StageDetail["progress"]>;
+
+/** An agent at work: a moving indicator, how long so far, and what's really happening (tries, retries, slowness). */
+function Working({ agent, doing, since, progress: p }: { agent: string; doing?: string; since?: string; progress?: Progress }) {
+  const secs = useSeconds(since);
+  const retrying = (p?.attempt ?? 1) > 1;
+  const secondTry = (p?.try ?? 1) > 1;
+  const slow = secs > 240;
+  const status = retrying
+    ? `Trying again (attempt ${p!.attempt} of ${p!.max_attempts || 3}). Last time: ${agentFailure(p!.last_failure, agentName).what.replace(/\.$/, "")}.`
+    : secondTry
+      ? `Second try: ${p!.note || "the first answer couldn't be used"}. Asking again.`
+      : slow
+        ? "Taking longer than usual: most finish in 1 to 4 minutes. It's still working."
+        : doing;
+  return (
+    <div className={`working${retrying || secondTry || slow ? " working-warn" : ""}`} role="status" aria-live="polite">
+      <span className="orb" aria-hidden />
+      <div className="grow stack" style={{ gap: 6 }}>
+        <b>
+          {agent} is working<span className="dots" aria-hidden><i>.</i><i>.</i><i>.</i></span>
+        </b>
+        <div className="small" style={{ color: "var(--ink-2)" }}>{status} This page updates on its own.</div>
+        <div className="work-bar" aria-hidden><span /></div>
+      </div>
+      <span className="small num" style={{ color: "var(--ink-2)", alignSelf: "flex-start" }} title="Time so far">
+        <Hourglass size={14} aria-hidden className="hourglass" style={{ verticalAlign: -2 }} /> {secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`}
+      </span>
+    </div>
+  );
+}
+
+function useSeconds(since?: string) {
   const [, tick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => tick((x) => x + 1), 1000);
     return () => clearInterval(t);
   }, []);
-  if (!since) return null;
-  const s = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
-  return <span className="num">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</span>;
+  return since ? Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000)) : 0;
 }
+
 
 
 const EVENT_TEXT: Record<string, string> = {

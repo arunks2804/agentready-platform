@@ -2,6 +2,7 @@
 # A provider is enabled only when its key env var is set (from the Kubernetes secret).
 # price: USD per 1M tokens at published paid-tier rates, used to estimate cost even on free tiers.
 # prior: 1-3 quality prior used only before any version has a track record.
+# tpm: tokens per minute the free tier allows for one request (prompt + max_tokens); bigger requests skip the model.
 providers:
   nvidia:
     label: NVIDIA NIM (free tier)
@@ -13,8 +14,8 @@ providers:
     label: Groq (free tier)
     key_env: GROQ_API_KEY
     models:
-      - { name: gpt-oss-120b, litellm: groq/openai/gpt-oss-120b, price: { input: 0.90, output: 1.80 }, prior: 2, tps: 50, json_mode: true }
-      - { name: gpt-oss-20b, litellm: groq/openai/gpt-oss-20b, price: { input: 0.20, output: 0.40 }, prior: 1, tps: 75, json_mode: true }
+      - { name: gpt-oss-120b, litellm: groq/openai/gpt-oss-120b, price: { input: 0.90, output: 1.80 }, prior: 2, tps: 50, json_mode: true, tpm: 8000 }
+      - { name: gpt-oss-20b, litellm: groq/openai/gpt-oss-20b, price: { input: 0.20, output: 0.40 }, prior: 1, tps: 75, json_mode: true, tpm: 8000 }
   anthropic:
     label: Anthropic Claude
     key_env: ANTHROPIC_API_KEY

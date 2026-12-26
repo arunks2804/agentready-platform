@@ -103,7 +103,7 @@ export function OptionsDecision({ rec, canDecide, onChoose, busy }: { rec: Decis
                 <dt>Cost</dt><dd>{o.cost}</dd>
                 <dt>Team fit</dt><dd>{o.team_fit}</dd>
               </dl>
-              {o.changes_if && <p className="tiny muted" style={{ margin: 0 }}><b>Better choice if:</b> {o.changes_if}</p>}
+              {o.changes_if && <p className="tiny muted" style={{ margin: 0 }}><b>Choose this if:</b> {o.changes_if}</p>}
               {canDecide && !isChosen && (
                 <button type="button" className={`btn btn-sm ${isRec && !decided ? "btn-primary" : ""}`} style={{ alignSelf: "flex-start", marginTop: "auto" }} onClick={() => onChoose(o.id)} disabled={busy}>
                   {decided ? "Switch to this" : "Choose this"}

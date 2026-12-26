@@ -52,6 +52,14 @@ func (s *Store) SetStageStatus(ctx context.Context, in activities.SetStageStatus
 	})
 }
 
+func (s *Store) SetStageSteps(ctx context.Context, in activities.SetStageStepsInput) error {
+	_, err := s.DB.Exec(ctx, `UPDATE stages SET steps=$3 WHERE run_id=$1 AND story_id='' AND number=$2`, in.RunID, in.Stage, in.Steps)
+	if err != nil {
+		return fmt.Errorf("stage steps: %w", err)
+	}
+	return nil
+}
+
 func (s *Store) LoadInputs(ctx context.Context, in activities.LoadInputsInput) (activities.Inputs, error) {
 	out := activities.Inputs{Stages: map[int]json.RawMessage{}}
 	var product []byte

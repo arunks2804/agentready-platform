@@ -223,6 +223,12 @@ export function Avatar({ name, src, className }: { name: string; src?: string; c
   return (
     <AvatarP.Root data-slot="avatar" className={cn("relative flex size-8 shrink-0 overflow-hidden rounded-full", className)}>
       {src && <AvatarP.Image className="aspect-square size-full" src={src} alt={name} />}
+      {/* a stand-in photo, shown when the design system turns photos on */}
+      <svg data-slot="avatar-photo" viewBox="0 0 32 32" className="absolute inset-0 z-10 hidden size-full" aria-hidden>
+        <rect width="32" height="32" fill={`color-mix(in oklab,var(--ds-primary) ${20 + (name.length * 7) % 30}%,var(--ds-muted))`} />
+        <circle cx="16" cy="13" r="5.5" fill="color-mix(in oklab,var(--ds-primary) 55%,var(--ds-foreground))" opacity=".7" />
+        <path d="M5 32c1-7 5-11 11-11s10 4 11 11z" fill="color-mix(in oklab,var(--ds-primary) 55%,var(--ds-foreground))" opacity=".7" />
+      </svg>
       <AvatarP.Fallback data-slot="avatar-fallback" className="flex size-full items-center justify-center rounded-full bg-muted text-xs font-medium">{initials}</AvatarP.Fallback>
     </AvatarP.Root>
   );

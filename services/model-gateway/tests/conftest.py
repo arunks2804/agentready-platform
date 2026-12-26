@@ -5,7 +5,7 @@ from sqlalchemy.pool import StaticPool
 
 from model_gateway.catalog import load_catalog
 from model_gateway.main import create_app
-from model_gateway.providers import Completion, Cooldowns, ProviderError, RateLimited
+from model_gateway.providers import Completion, Cooldowns, ProviderError, RateLimited, TooLarge
 from model_gateway.registry import Registry
 
 
@@ -15,12 +15,16 @@ class FakeBackend:
     def __init__(self):
         self.behaviour: dict[str, str] = {}
         self.calls: list[tuple[str, str]] = []
+        self.timeouts: list[float | None] = []
 
-    async def complete(self, model, api_key, messages, temperature, max_tokens, json_output):
+    async def complete(self, model, api_key, messages, temperature, max_tokens, json_output, timeout_s=None):
         self.calls.append((model.name, api_key))
+        self.timeouts.append(timeout_s)
         b = self.behaviour.get(model.name, "ok")
         if b == "rate":
             raise RateLimited("RateLimitError: 429")
+        if b == "large":
+            raise TooLarge("RateLimitError: Request too large for model")
         if b == "error":
             raise ProviderError("APIError: 500")
         return Completion(

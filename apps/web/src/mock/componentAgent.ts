@@ -7,7 +7,7 @@ const FAMILY_PARTS: Record<string, { parts: string[]; data: string[]; interactio
   maps: { parts: ["Base map from the design system's map source", "The layer this component draws", "Legend that says what the colours mean", "Zoom and reset buttons"], data: ["Positions as longitude and latitude (or metres on a floor plan)", "A time for each point when it moves"], interactions: ["Drag to move, buttons or Ctrl and scroll to zoom", "Click an item for its details", "Switch the layer off in the legend"], similar: "map" },
   charts: { parts: ["Title with the unit", "Axis with a few round numbers", "The marks (lines, bars or cells)", "Legend when there is more than one series"], data: ["Values with their unit", "Labels for the time or category axis"], interactions: ["Hover or tap for exact values", "A table view with the same numbers"], similar: "line_chart" },
   live: { parts: ["Live status: how fresh the data is", "The newest items first", "State as a word and a colour"], data: ["Items with a time and a state", "When the data last updated"], interactions: ["New items appear without moving what the person is reading", "Pause the live updates"], similar: "live_feed" },
-  media: { parts: ["The picture or feed", "Name and time", "Live or offline state"], data: ["A source per feed or picture", "The time it was taken"], interactions: ["Open full size", "Step through pictures with the keyboard"], similar: "camera" },
+  media: { parts: ["The picture or video, in a fixed shape", "Title and details", "Play or open controls"], data: ["A source per picture or video", "Alt text that says what it shows"], interactions: ["Open full size", "Step through pictures with the keyboard"], similar: "media_card" },
   core: { parts: ["Label", "The control or content", "Help text or an error"], data: ["The value it shows or edits"], interactions: ["Keyboard and pointer", "A clear focus ring"] },
 };
 
@@ -44,7 +44,18 @@ const NEEDS: [RegExp, string[], string][] = [
   [/\b(emission|methane|sensor|air|pollut|density|heat|hotspot)/, ["heatmap", "gauge", "line_chart"], "it shows readings across an area or over time"],
   [/\b(floor|building|indoor|occupan|people|footfall|visitor|wayfind)/, ["floorplan", "movement", "pathway", "heatmap"], "it shows people or spaces inside buildings"],
   [/\b(live|real.?time|monitor|operations|ops|control room|dispatch)/, ["live_status", "live_feed", "alert_stream", "device_card"], "people watch it as it happens"],
-  [/\b(camera|video|cctv|inspection|photo)/, ["camera", "snapshots"], "it shows pictures or feeds"],
+  [/\b(camera|cctv|inspection)/, ["camera", "snapshots"], "it shows camera feeds or inspection pictures"],
+  [/\b(fitness|gym|class|classes|workout|yoga|trainer|studio)/, ["media_card", "hero", "day_picker", "slot_picker", "qr_code", "video_player", "streak", "progress_ring"], "classes and trainers are chosen by photo and time, and people check in and track progress"],
+  [/\b(food|restaurant|meal|menu|grocer|delivery app|order)/, ["media_card", "rating", "chips", "sticky_tabs", "bottom_sheet", "quantity", "checkout_summary", "live_tracker"], "people pick by photo and rating, customise items and follow the order"],
+  [/\b(travel|stay|hotel|booking|rental|property|home)/, ["gallery", "date_range", "quantity", "filter_panel", "media_card", "key_value", "review"], "people compare places by photos, dates and reviews"],
+  [/\b(shop|store|retail|product|cart|ecommerce|e-commerce)/, ["product_tile", "filter_panel", "sort", "swatches", "gallery", "review", "checkout_summary"], "people browse, filter and buy products"],
+  [/\b(social|community|feed|post|follow|creator)/, ["feed_post", "stories", "comment_thread", "composer", "profile_header", "follow_button", "reactions"], "people post, react and follow each other"],
+  [/\b(chat|messag|inbox|support)/, ["messages", "chat_row", "composer"], "people talk in conversations"],
+  [/\b(learn|course|lesson|school|student|quiz)/, ["media_card", "video_player", "checklist", "streak", "progress_ring", "accordion"], "people follow lessons and track progress"],
+  [/\b(music|podcast|audio|meditat|stream|video)/, ["audio_player", "video_player", "carousel", "hero"], "people play media and browse rows of it"],
+  [/\b(assistant|ai|copilot|chatbot|agent)/, ["prompt_input", "ai_answer", "suggested_prompts", "ai_steps"], "people ask an assistant and check its answers"],
+  [/\b(phone|mobile|ios|android)/, ["app_bar", "bottom_tabs", "bottom_sheet", "action_sheet", "list_row"], "it's a phone app"],
+  [/\b(subscription|plan|pricing|trial|paywall)/, ["pricing_table", "usage_meter"], "people choose and pay for plans"],
   [/\b(dashboard|report|insight|analytics|trend|payout|revenue)/, ["line_chart", "bar_chart", "sparkline"], "it shows numbers over time"],
 ];
 
@@ -69,7 +80,7 @@ export function localGaps(list: DSComponent[], products: Product[]): GapCheck {
   return {
     summary: gaps.length
       ? `Read ${products.length} products. ${gaps.length} catalog components would help them; the ones needed now are first. Demo mode matches words in the product descriptions; the real agent reasons about each product.`
-      : `Read ${products.length} products. None of them needs the ${optional} optional components yet (charts, maps, live operations, media). Demo mode matches words in the product descriptions.`,
+      : `Read ${products.length} products. None of them needs the ${optional} optional components yet (charts, maps, media, booking, social, AI and more). Demo mode matches words in the product descriptions.`,
     gaps,
     model: "Demo agent (simulated)",
   };

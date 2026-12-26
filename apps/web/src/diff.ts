@@ -28,8 +28,9 @@ export function lineDiff(a: string, b: string): DiffLine[] {
 /** The text a stage's output is best compared by: its main document, or the whole output. */
 export function mainText(stage: number, output: unknown): string {
   const o = (output ?? {}) as Record<string, unknown>;
+  if (stage === 1 && o.sections && typeof o.sections === "object") return JSON.stringify(o.sections, null, 2);
   if (stage === 1 && typeof o.prd === "string") return o.prd;
-  if (stage === 0 && o.mrd) return JSON.stringify(o.mrd, null, 2) + "\n\n" + String(o.prd_draft ?? "");
+  if (stage === 0 && o.mrd) return JSON.stringify(o.mrd, null, 2) + (o.prd_draft ? "\n\n" + String(o.prd_draft) : "");
   if (stage === 2 && typeof o.doc === "string") {
     const { doc, ...rest } = o;
     return doc + "\n\n" + JSON.stringify(rest, null, 2);

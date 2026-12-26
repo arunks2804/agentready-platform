@@ -148,3 +148,59 @@ async def test_search_reports_unavailable_when_challenged_twice(svc, monkeypatch
     respx.get("https://html.duckduckgo.com/html/").mock(return_value=httpx.Response(202))
     with pytest.raises(HTTPException):
         await svc.search("receipts blocked", 5)
+
+
+TAVILY_OK = {
+    "results": [
+        {
+            "title": "Receipts market",
+            "url": "https://t.example/a",
+            "content": "Short summary",
+            "raw_content": "Full page",
+        },
+        {"title": "No URL", "url": "javascript:x", "content": "dropped"},
+    ]
+}
+
+
+@pytest.fixture
+def tavily(tmp_path, monkeypatch):
+    monkeypatch.setenv("TAVILY_API_KEY", "tvly-test-key")
+    return Service(create_engine(f"sqlite:///{tmp_path}/t.db"), resolve=public)
+
+
+@respx.mock
+async def test_tavily_is_used_first_and_its_page_text_is_cached(tavily):
+    route = respx.post("https://api.tavily.com/search").mock(return_value=httpx.Response(200, json=TAVILY_OK))
+    ddg = respx.post("https://html.duckduckgo.com/html/").mock(return_value=httpx.Response(200, text=DDG))
+    page = respx.get("https://t.example/a").mock(return_value=httpx.Response(200, html="<p>scraped</p>"))
+    res = await tavily.search("receipts market size", 5)
+    assert res == [{"title": "Receipts market", "url": "https://t.example/a", "snippet": "Short summary"}]
+    assert route.calls[0].request.headers["authorization"] == "Bearer tvly-test-key"
+    assert ddg.call_count == 0
+    assert (await tavily.fetch("https://t.example/a"))["text"] == "Full page"
+    assert page.call_count == 0, "Tavily's page text is used, so the page isn't scraped"
+
+
+@pytest.mark.parametrize("status", [401, 429, 432, 500])
+@respx.mock
+async def test_tavily_failure_falls_back_to_duckduckgo(tavily, status):
+    respx.post("https://api.tavily.com/search").mock(return_value=httpx.Response(status, json={"detail": "x"}))
+    ddg = respx.post("https://html.duckduckgo.com/html/").mock(return_value=httpx.Response(200, text=DDG))
+    assert len(await tavily.search(f"receipts fallback {status}", 5)) == 2
+    assert ddg.call_count == 1
+
+
+@respx.mock
+async def test_tavily_down_falls_back_to_duckduckgo(tavily):
+    respx.post("https://api.tavily.com/search").mock(side_effect=httpx.ConnectError("down"))
+    respx.post("https://html.duckduckgo.com/html/").mock(return_value=httpx.Response(200, text=DDG))
+    assert len(await tavily.search("receipts down", 5)) == 2
+
+
+@respx.mock
+async def test_without_a_key_tavily_is_never_called(svc):
+    route = respx.post("https://api.tavily.com/search").mock(return_value=httpx.Response(200, json=TAVILY_OK))
+    respx.post("https://html.duckduckgo.com/html/").mock(return_value=httpx.Response(200, text=DDG))
+    await svc.search("receipts nokey", 5)
+    assert route.call_count == 0

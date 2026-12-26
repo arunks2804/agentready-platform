@@ -19,6 +19,7 @@ import {
 import { useEffect, useRef, useState } from "react";
 import type { Approval } from "../api/client";
 import { typing } from "../keys";
+import { plural } from "../format";
 
 export interface DockQuestion {
   id: string;
@@ -71,6 +72,7 @@ export function Dock(p: DockProps) {
   const [qi, setQi] = useState(0);
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [risk, setRisk] = useState<Record<string, string | undefined>>({});
+  const [confirmPartial, setConfirmPartial] = useState(false); // "2 unanswered. Send anyway?"
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ref = p.composeRef ?? localRef;
   useAutosize(ref, text);
@@ -101,6 +103,17 @@ export function Dock(p: DockProps) {
     else p.onAsk(scoped);
     setText("");
     p.onClearSection();
+  };
+  // Sending starts the agent again, so say when some questions are still unanswered before it goes.
+  const trySendAnswers = () => {
+    if (filled.length < qs.length && !confirmPartial) return setConfirmPartial(true);
+    setConfirmPartial(false);
+    sendAnswers();
+  };
+  const firstUnanswered = () => {
+    const i = qs.findIndex((x) => !answers[x.id]?.trim() && !risk[x.id]?.trim());
+    if (i >= 0) setQi(i);
+    setConfirmPartial(false);
   };
   const sendAnswers = () => {
     p.onSendAnswers?.(
@@ -188,7 +201,7 @@ export function Dock(p: DockProps) {
                     if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
                       e.preventDefault();
                       if (qi < qs.length - 1) setQi(qi + 1);
-                      else if (filled.length) sendAnswers();
+                      else if (filled.length) trySendAnswers();
                     }
                   }}
                 />
@@ -207,10 +220,19 @@ export function Dock(p: DockProps) {
                     Next <ChevronRight size={14} aria-hidden />
                   </button>
                 )}
-                <button type="button" className="btn btn-sm btn-primary" disabled={!filled.length || p.busy} onClick={sendAnswers}>
+                <button type="button" className="btn btn-sm btn-primary" disabled={!filled.length || p.busy} onClick={trySendAnswers}>
                   <ArrowUp size={14} aria-hidden /> Send {filled.length || ""} {filled.length === 1 ? "answer" : "answers"}
                 </button>
               </div>
+              {confirmPartial && (
+                <div className="notice t-honey" role="alert" style={{ marginTop: 8 }}>
+                  <span className="grow small">
+                    <b>{plural(qs.length - filled.length, "question")} still unanswered.</b> Sending starts the agent again now; it may ask {qs.length - filled.length === 1 ? "it" : "them"} again afterwards.
+                  </span>
+                  <button type="button" className="btn btn-sm" onClick={firstUnanswered}>Answer {qs.length - filled.length === 1 ? "it" : "them"}</button>
+                  <button type="button" className="btn btn-sm btn-primary" onClick={trySendAnswers} disabled={p.busy}>Send anyway</button>
+                </div>
+              )}
             </div>
           )}
         </div>

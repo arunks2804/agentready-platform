@@ -57,6 +57,13 @@ func FromProposal(p Proposal, model, by string, chosen []string) (DSVersion, []D
 	v.Version, v.State = 1, "draft"
 	if p.Brand != nil {
 		v.Brand = p.Brand
+		// The agent runtime validates the brand, but a draft must never start in a state people can't save:
+		// drop the newer settings if any of them fail the same check a save does.
+		if checkBrandSettings(v.Brand) != nil {
+			for _, k := range []string{"shadow", "motion", "text_size", "contrast", "tap", "border", "icons", "focus", "imagery", "why", "logo_data", "logo_dark", "app_icon", "fonts"} {
+				delete(v.Brand, k)
+			}
+		}
 	}
 	use := []map[string]string{}
 	for _, w := range p.Words {
@@ -66,8 +73,19 @@ func FromProposal(p Proposal, model, by string, chosen []string) (DSVersion, []D
 
 	if len(p.Libraries) > 0 {
 		v.Libraries = nil
+		seen := map[string]bool{}
 		for _, l := range p.Libraries {
+			if seen[l.Kind] {
+				continue
+			}
+			seen[l.Kind] = true
 			v.Libraries = append(v.Libraries, LibraryChoice{Kind: l.Kind, Library: l.Library, Status: "proposed", Reason: l.Reason})
+		}
+		// Every kind gets a row with a reason, so a gap is visible rather than a silent "Not needed".
+		for _, k := range LibraryKinds {
+			if !seen[k] && k != "primary" {
+				v.Libraries = append(v.Libraries, LibraryChoice{Kind: k, Library: "none", Status: "proposed", Reason: "The agent didn't consider this. Choose one if your apps need it."})
+			}
 		}
 	}
 	primary, tables := "", ""
@@ -170,3 +188,6 @@ func decisionFromAgent(d map[string]any, model string) Decision {
 	}
 	return out
 }
+
+// LibraryKinds are the kinds of library a design system chooses, in the order people see them.
+var LibraryKinds = []string{"primary", "tables", "charts", "editor", "diagrams", "maps", "spatial"}

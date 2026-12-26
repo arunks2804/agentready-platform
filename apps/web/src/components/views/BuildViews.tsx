@@ -51,7 +51,7 @@ export function RepoReadinessView({ out }: { out: RepoReadinessOutput }) {
             {out.repo} is {out.score >= 80 ? "ready for agents" : out.score >= 60 ? "nearly ready" : "not ready yet"}
           </div>
           <p className="muted" style={{ margin: "6px 0 0" }}>
-            {gaps.filter((g) => g.status === "fail").length} gaps, {gaps.filter((g) => g.fixable && g.status === "fail").length} the Fix Agent can close. AgentReady checks the
+            {gaps.filter((g) => g.status === "fail").length} gaps, {gaps.filter((g) => g.fixable && g.status === "fail").length} the Fix Agent can close. The readiness checks look at the
             repository before any coding agent touches it, so agents don't guess how to build, test or call it.
           </p>
         </div>

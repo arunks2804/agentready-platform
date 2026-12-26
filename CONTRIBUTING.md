@@ -11,6 +11,12 @@ security add-generic-password -a "nvidia" -s "agentready-nvidia" -w   # prompts 
 security add-generic-password -a "groq"   -s "agentready-groq"   -w
 ```
 
+- Optional: a [Tavily](https://app.tavily.com) key for the Research Agent's web search (free: 1,000 searches a month). Without it, search uses DuckDuckGo, which is slower and sometimes blocks.
+
+```bash
+security add-generic-password -a "tavily" -s "agentready-tavily" -w
+```
+
 ## Run it
 
 ```bash

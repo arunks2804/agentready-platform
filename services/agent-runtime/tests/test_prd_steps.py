@@ -1,0 +1,159 @@
+"""The PRD runs as template steps: each section is written, checked in code (against the MRD and the sections before
+it), and redone with its problems; then it is reviewed and its product readiness scored."""
+
+import copy
+import json
+
+from mrd_fixture import SECTIONS as MRD
+from prd_fixture import PRD_SECTIONS
+from test_activities import REVIEW, Gw, PreflightInput, acts, run
+
+from agent_runtime.activities import StepInput
+from agent_runtime.prd_sections import (
+    check_section,
+    load_prd_template,
+    prd_markdown,
+    prd_write_order,
+    readiness,
+    vague,
+)
+from agent_runtime.stages import StageInput
+from agent_runtime.stages.design import approved_prd
+
+IDS = {"S1", "S2"}
+MRD_OUT = {
+    "mrd": MRD,
+    "sources": [{"id": "S1", "title": "A", "url": "https://a"}, {"id": "S2", "title": "B", "url": "https://b"}],
+}
+
+
+def done_before(key: str) -> dict:
+    out = {}
+    for s in prd_write_order():
+        if s["key"] == key:
+            return out
+        out[s["key"]] = copy.deepcopy(PRD_SECTIONS[s["key"]])
+    return out
+
+
+def probs(key: str, sec: dict) -> list[str]:
+    return check_section(key, sec, done_before(key), MRD, IDS)[1]
+
+
+def test_template_has_every_section_in_order():
+    keys = [s["key"] for s in load_prd_template()["sections"]]
+    assert keys[:3] == ["problem", "solution", "goals"] and len(keys) == 14
+    assert keys.index("journey") < keys.index("requirements")
+    assert prd_write_order()[-1]["key"] == "summary"
+    assert all(s["must"] and s["example"] for s in load_prd_template()["sections"])
+
+
+def test_every_fixture_section_passes_and_unknown_citations_are_dropped():
+    done = {}
+    for s in prd_write_order():
+        out, p = check_section(s["key"], copy.deepcopy(PRD_SECTIONS[s["key"]]), done, MRD, IDS)
+        assert p == [], (s["key"], p)
+        done[s["key"]] = out
+    assert done["problem"]["evidence"][1]["sources"] == ["S2"]
+
+
+def test_every_mrd_persona_must_be_in_users():
+    u = copy.deepcopy(PRD_SECTIONS["users"])
+    u["personas"] = u["personas"][:2]
+    assert any("persona 'Ali'" in p for p in probs("users", u))
+
+
+def test_requirements_trace_to_capabilities_and_are_testable():
+    r = copy.deepcopy(PRD_SECTIONS["requirements"])
+    r["items"] = [x for x in r["items"] if x["capability"] == "C1"]
+    r["items"].append({**r["items"][0], "id": "FR-09", "capability": "C7"})
+    r["items"][0]["acceptance"] = ["Receipts arrive fast"]
+    p = probs("requirements", r)
+    assert any("Capability C2 (Find receipts) has no requirement" in x for x in p)
+    assert any("FR-09 names capability C7" in x for x in p)
+    assert any("'fast' isn't testable" in x for x in p)
+    assert vague("Arrives fast, within 60 seconds") is None, "a number makes it testable"
+
+
+def test_goals_analytics_compliance_and_nfr_checks():
+    g = copy.deepcopy(PRD_SECTIONS["goals"])
+    g["goals"][0]["target"] = "Much lower"
+    assert any("must be a number" in x for x in probs("goals", g))
+
+    a = copy.deepcopy(PRD_SECTIONS["analytics"])
+    a["events"] = a["events"][:1] + [{**a["events"][0], "name": "other_event", "measures_goal": "Something else"}]
+    assert any("measures the goal 'Adoption'" in x for x in probs("analytics", a))
+
+    c = copy.deepcopy(PRD_SECTIONS["compliance"])
+    c["items"][0]["rule"] = "PCI DSS"
+    c["items"][0]["requirement_ids"] = ["FR-77"]
+    p = probs("compliance", c)
+    assert any("MRD's rule 'UK GDPR'" in x for x in p) and any("FR-77" in x for x in p)
+
+    n = copy.deepcopy(PRD_SECTIONS["nfr"])
+    n["items"] = [i for i in n["items"] if i["category"] != "privacy"]
+    assert any("missing: privacy" in x for x in probs("nfr", n))
+
+
+def test_readiness_verdicts():
+    secs = copy.deepcopy(PRD_SECTIONS)
+    ok = readiness(secs, MRD, {"questions": []})
+    assert ok["verdict"] == "ready" and ok["score"] == 100 and ok["assumptions"] == 1
+    assert readiness(secs, MRD, REVIEW)["verdict"] == "gaps_first", "a blocking review question"
+    secs["analytics"]["events"] = secs["analytics"]["events"][:1]
+    gaps = readiness(secs, MRD, {"questions": []})
+    assert gaps["verdict"] == "proceed_with_gaps" and gaps["score"] < 100
+
+
+def test_a_persons_edits_reach_later_stages():
+    edited = copy.deepcopy(PRD_SECTIONS)
+    edited["requirements"]["items"][0]["text"] = "The system shall email a receipt and a text message."
+    out = {"title": "Receipts", "sections": edited, "prd": "# stale markdown"}
+    md = prd_markdown(out)
+    assert md.startswith("# PRD: Receipts") and "and a text message" in md
+    inp = StageInput("r1", 2, "ux-designer", {"stages": {"1": out}})
+    assert "and a text message" in approved_prd(inp)
+
+
+async def test_steps_from_the_mrd():
+    gw = Gw()
+    a = acts(gw)
+    base = dict(
+        run_id="r1",
+        stage=1,
+        agent="prd-reviewer",
+        template="prd",
+        inputs={"title": "Receipts", "brief": "Receipts", "stages": {"0": MRD_OUT}},
+    )
+    prep = await run(a.stage_prepare, StepInput(**base))
+    assert prep["keep"] == {} and len(prep["sections"]) == 14 and prep["call"] is None
+    sec = await run(a.stage_section, StepInput(**base, key="users", context=prep["context"], done=done_before("users")))
+    assert sec["ok"] is True
+    sent = gw.sent["prd-section-writer"][0]
+    assert "<mrd>" in sent and "Independent shops" in sent and "S1: A (https://a)" in sent
+    res = await run(a.stage_finish, StepInput(**base, context=prep["context"], done=copy.deepcopy(PRD_SECTIONS)))
+    o = res["output"]
+    assert o["from"] == "mrd" and o["readiness"]["verdict"] == "gaps_first"
+    assert "stories, epics" in gw.sent["prd-reviewer"][0]
+    json.dumps(res)
+
+
+async def test_a_change_request_rewrites_every_section():
+    gw = Gw()
+    prev = {"sections": PRD_SECTIONS, "review": REVIEW, "title": "Receipts"}
+    inp = StepInput(
+        run_id="r1",
+        stage=1,
+        agent="prd-reviewer",
+        template="prd",
+        inputs={"stages": {"0": MRD_OUT}},
+        previous=prev,
+        requests=[{"type": "change", "user": "priya", "text": "Add SMS receipts"}],
+    )
+    prep = await run(acts(gw).stage_prepare, inp)
+    assert prep["keep"] == {} and "Add SMS receipts" in prep["context"]["requests"]
+
+
+async def test_preflight_passes_when_the_prd_will_be_written_from_the_mrd():
+    rep = await run(acts().preflight, PreflightInput("r1", 1, "prd-reviewer", {"prd": "", "stages": {"0": MRD_OUT}}))
+    assert next(i for i in rep["items"] if i["id"] == "prd.present")["status"] == "pass"

@@ -9,7 +9,7 @@ import (
 )
 
 // Families are the component groups an add-on can bring from another design system.
-var Families = []string{"core", "charts", "maps", "live", "media"}
+var Families = []string{"core", "charts", "maps", "live", "media", "content", "navigation", "input", "booking", "account", "commerce", "social", "ai"}
 
 // Limits on what a product can add on top of its design system.
 const (

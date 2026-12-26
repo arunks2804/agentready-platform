@@ -3,7 +3,7 @@
 import type { DesignSystem, Family, Product } from "../api/standards";
 import { BY_ID } from "../prototype/componentCatalog";
 
-export const FAMILY_IDS: Family[] = ["core", "charts", "maps", "live", "media"];
+export const FAMILY_IDS: Family[] = ["core", "charts", "maps", "live", "media", "content", "navigation", "input", "booking", "account", "commerce", "social", "ai"];
 export const MAX_ADDONS = 4;
 
 /** A message for the person, or null when the product is fine. */

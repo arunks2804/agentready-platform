@@ -1,4 +1,4 @@
-# AgentReady Platform — run `make help`
+# Shipyard — run `make help`
 SHELL := /bin/bash
 # Prefer Homebrew Node 24 when present (Vite needs Node 20.19+).
 export PATH := $(if $(wildcard /opt/homebrew/opt/node@24/bin),/opt/homebrew/opt/node@24/bin:,)$(PATH)

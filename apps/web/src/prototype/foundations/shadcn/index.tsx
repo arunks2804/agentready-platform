@@ -8,6 +8,10 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import * as C from "./components";
 import * as Spatial from "./spatial";
+import * as Content from "./content";
+import * as Nav from "./nav";
+import * as Inputs from "./inputs";
+import * as AppKit from "./appkit";
 
 // Agents write plain HTML attributes (class, for); React and the components expect className and htmlFor.
 function h(type: React.ElementType, props: Record<string, unknown> | null, ...children: React.ReactNode[]) {
@@ -140,7 +144,7 @@ function Shell() {
     <div className="flex h-dvh bg-background font-body text-foreground">
       <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-sidebar md:flex">
         <div className="flex items-center gap-2.5 px-5 py-5">
-          <div className="flex size-8 items-center justify-center rounded-md bg-primary font-heading text-sm font-semibold text-primary-foreground">{config.brand ?? config.title[0]}</div>
+          <div data-slot="brand-mark" aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary font-heading text-sm font-semibold text-primary-foreground">{config.brand ?? config.title[0]}</div>
           <div className="font-heading font-semibold">{config.title}</div>
         </div>
         <nav className="flex flex-col gap-0.5 px-3" aria-label="Main">
@@ -197,6 +201,10 @@ const ui = {
   html,
   ...C,
   ...Spatial,
+  ...Content,
+  ...Nav,
+  ...Inputs,
+  ...AppKit,
   icons: Icons,
   db,
   useDb,
@@ -312,7 +320,7 @@ window.addEventListener("message", async (e) => {
     post({ type: "proto:error", message: String((err as Error)?.message || err) });
   }
 });
-styleTag("ds-spatial").textContent = Spatial.SPATIAL_CSS;
+styleTag("ds-spatial").textContent = Spatial.SPATIAL_CSS + Inputs.INPUTS_CSS;
 // Component styles come after the spatial defaults, so a style option wins.
 document.head.appendChild(styleTag("ds-components"));
 post({ type: "proto:ready" });

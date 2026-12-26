@@ -1,11 +1,11 @@
 // Demo implementation of the company-standards API (src/api/standards.ts). Agents are simulated: "Agent decides"
 // returns a proposal after a few seconds, labelled with the configured model that would have produced it.
 import type { Api } from "../api/client";
-import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Product, TechProfile } from "../api/standards";
+import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Product, ProductBriefLine, SavedTalk, TechProfile } from "../api/standards";
 import { allAreas, DOMAIN_PACKS } from "./domains";
 import * as S from "./standards";
 import { askComponent as askLocal } from "../pages/componentAsk";
-import { localBrief } from "./brief";
+import { agentBrand, brandFromBrief, localBrief } from "./brief";
 import { demoProviders, localGaps, localSpec } from "./componentAgent";
 import { createConnections } from "./connections";
 import { BY_ID } from "../prototype/componentCatalog";
@@ -23,7 +23,7 @@ type StandardsApi = Pick<
   Api,
   | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "designBrief" | "saveDesignSystemDraft"
   | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "askComponent" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
-  | "publishTechProfile" | "listProducts" | "getProduct" | "setProductStandards" | "decideProduct" | "mapTile" | "mapProviders" | "componentSpec" | "gapCheck"
+  | "publishTechProfile" | "listProducts" | "createProduct" | "getProduct" | "retryDesignSystem" | "draftProductBrief" | "listTalks" | "getTalk" | "saveTalk" | "deleteTalk" | "setProductStandards" | "decideProduct" | "mapTile" | "mapProviders" | "componentSpec" | "gapCheck"
   | "listConnections" | "setConnection" | "removeConnection" | "productLook" | "approveAdjustment" | "addComponentRequest" | "removeComponentRequest"
 >;
 
@@ -34,6 +34,8 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
   const profiles = S.techProfiles();
   const products = S.products();
   const conns = createConnections(roles, user);
+  const talks = new Map<string, SavedTalk[]>(); // per person, newest first
+  const myTalks = () => talks.get(user()) ?? [];
 
   // "agent": the Design System agent picks domains from the company context (Nova is a payments company).
   const pickDomains = (ids: string[] | undefined, start: string): DesignSystemVersion["domains"] => {
@@ -101,8 +103,8 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       const id = body.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "design-system";
       if (systems.some((d) => d.id === id)) throw fail(409, "Conflict: a design system with that name already exists.");
       const base = S.designSystems()[0].versions[0];
-      const fromBrief = body.brief?.choices.brand?.custom?.match(HEX)?.[0] ?? { teal: "#0f766e", green: "#1f7a5c", blue: "#2563eb" }[(body.brief?.choices.brand?.label ?? "").split(" ").pop()?.toLowerCase() ?? ""];
-      const primary = (body.start === "import" && body.guidelines?.match(HEX)?.[0]) || fromBrief || (body.start === "agent" ? "#2563eb" : "#4f46e5");
+      const fromBrief = body.brief ? brandFromBrief(body.brief, body.product_brief, base.brand) : {};
+      const primary = (body.start === "import" && body.guidelines?.match(HEX)?.[0]) || fromBrief.primary || (body.start === "agent" ? "#2563eb" : "#4f46e5");
       const briefPack = DOMAIN_PACKS.find((p) => p.name === body.brief?.choices.domain?.label)?.id;
       if (body.start === "copy") {
         const from = systems.find((x) => x.id === body.from);
@@ -122,8 +124,19 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
         state: "draft",
         published_at: undefined,
         published_by: undefined,
-        changelog: [body.brief ? "Created by the Design System agent from the brief you agreed with it." : body.start === "agent" ? "Proposed by the Design System agent from Nova's goals." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
-        brand: { ...base.brand, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
+        changelog: [body.brief ? "Created by the Design System agent from the brief you agreed with it." : body.start === "agent" ? body.product_brief?.use_company ? "Proposed by the Design System agent from Nova's goals." : "Proposed by the Design System agent from what you described." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
+        brand: body.start === "agent" || body.brief
+          ? { ...agentBrand(body.brief, body.product_brief, base.brand, fromBrief), primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" }
+          : { ...base.brand, ...fromBrief, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
+        // A new design system gets its own words: general ones, plus the chosen domain's; not another system's list.
+        voice: body.start === "manual" ? clone(base.voice) : {
+          tone: (body.brief?.choices.direction?.label ?? body.product_brief?.feel ?? "Clear").split(/,| and /).map((t) => t.trim()).filter(Boolean).map((t) => t[0].toUpperCase() + t.slice(1)).slice(0, 3),
+          use: [
+            { say: "Turn on", avoid: "Enable, Activate" },
+            { say: "Couldn't save your changes", avoid: "Error 500, Failed to process", why: "Say what happened in plain words." },
+            ...(DOMAIN_PACKS.find((p) => p.id === briefPack)?.words ?? []).map((w) => ({ ...w })),
+          ],
+        },
         libraries: base.libraries.map((l) => ({ ...l, status: l.library === "none" ? "guidance" : "proposed", reason: body.start === "manual" ? "Platform default; change it if you prefer another." : l.reason })),
         components: base.components.map((c) => ({ ...c, status: "proposed" })),
         rules: base.rules.filter((r) => r.source === "platform"),
@@ -228,6 +241,72 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       return clone(t);
     },
     listProducts: async () => (await latency(), clone(products)),
+    // Demo mode drafts the brief from the sentence: good enough to show the flow; lines the person wrote are kept.
+    draftProductBrief: async ({ description, product_brief: pb }) => {
+      must("creating a design system", "design-lead");
+      await latency();
+      const keep = (k: ProductBriefLine, guess: string) => (pb?.[k]?.trim() ? pb[k].trim() : guess);
+      const lines = {
+        who: keep("who", "The people described: " + description.slice(0, 80)),
+        feel: keep("feel", "Calm, clear, friendly"),
+        apps: keep("apps", "A phone app and a web view"),
+        must: keep("must", "AA contrast and readable text sizes"),
+        avoid: keep("avoid", "Clutter and jargon"),
+      };
+      const assumed = (["who", "feel", "apps", "must", "avoid"] as const).filter((k) => !pb?.[k]?.trim());
+      return { ...lines, assumed: [...assumed] };
+    },
+    // Demo mode creates design systems at once, so there's never a failed agent run to retry.
+    retryDesignSystem: async (id) => {
+      must("retrying a design system", "design-lead");
+      await latency();
+      ds(id);
+      throw fail(400, "Bad request: there's no failed agent run to retry.");
+    },
+    listTalks: async () => {
+      must("talking with the Design System agent", "design-lead");
+      await latency();
+      return myTalks().map(({ state: _s, ...t }) => clone(t));
+    },
+    getTalk: async (key) => {
+      must("talking with the Design System agent", "design-lead");
+      await latency();
+      const t = myTalks().find((x) => x.key === key);
+      if (!t) throw fail(404, "Not found: there's no saved talk with that name.");
+      return clone(t);
+    },
+    saveTalk: async (key, body) => {
+      must("talking with the Design System agent", "design-lead");
+      const t: SavedTalk = { key, name: body.name.trim(), description: body.description.trim(), state: clone(body.state), updated_at: new Date().toISOString() };
+      talks.set(user(), [t, ...myTalks().filter((x) => x.key !== key)].slice(0, 20));
+      const { state: _s, ...out } = t;
+      return out;
+    },
+    deleteTalk: async (key) => {
+      must("talking with the Design System agent", "design-lead");
+      talks.set(user(), myTalks().filter((x) => x.key !== key));
+    },
+    createProduct: async (body) => {
+      must("creating a product", "pm", "platform-admin");
+      await latency();
+      const name = body.name.trim(), description = body.description.trim();
+      const repos = body.kind === "existing" ? body.repos.map((r) => r.trim()).filter(Boolean) : [];
+      if (!name || name.length > 80) throw fail(400, "Bad request: give the product a name (up to 80 characters).");
+      if (description.length < 10 || description.length > 500) throw fail(400, "Bad request: say what the product is in a sentence (10 to 500 characters).");
+      if (body.kind === "existing" && !repos.length) throw fail(400, "Bad request: an existing product needs at least one repository.");
+      const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+      if (!id) throw fail(400, "Bad request: give the product a name with letters or numbers.");
+      if (products.some((p) => p.id === id)) throw fail(409, "Conflict: a product with that name already exists.");
+      const p: Product = {
+        id, name, description, kind: body.kind, repos, design_system: null, tech_profile: null,
+        stack: body.kind === "existing"
+          ? { source: "repos", items: [], note: `Read from ${repos.join(", ")} when a run needs it.` }
+          : { source: "company", items: [], note: "No code yet. The Architect proposes the stack at the Design stage." },
+        decisions: [], runs: 0, addons: [], adjustments: [], requests: [],
+      };
+      products.push(p);
+      return clone(p);
+    },
     getProduct: async (id) => (await latency(), clone(pr(id))),
     setProductStandards: async (id, body) => {
       must("changing a product's standards", "pm", "tech-lead", "design-lead");

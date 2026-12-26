@@ -1,6 +1,8 @@
 import json
 
 import pytest
+from mrd_fixture import SECTIONS
+from prd_fixture import PRD_SECTIONS
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
@@ -34,6 +36,17 @@ DRAFT = {
 PRD = "# PRD: Receipts\n\n## Problem\nx\n\n## Users\nMerchants\n\n## Goals\nx\n\n## Requirements\n1. x"
 
 
+def section_reply(content: str) -> dict:
+    """The section writer's answer: the fixture's section named in the <section> block."""
+    key = json.loads(content.split("<section>", 1)[1].split("</section>", 1)[0])["key"]
+    return SECTIONS[key]
+
+
+def prd_section_reply(content: str) -> dict:
+    key = json.loads(content.split("<section>", 1)[1].split("</section>", 1)[0])["key"]
+    return PRD_SECTIONS[key]
+
+
 class Gw:
     """Answers by agent name; records what each agent was sent."""
 
@@ -43,8 +56,10 @@ class Gw:
         self.replies = {
             "prd-reviewer": REVIEW,
             "prd-writer": DRAFT,
+            "prd-section-writer": prd_section_reply,
             "research-planner": {"queries": ["merchant payment receipts", "receipt software market"]},
             "research-agent": MRD,
+            "mrd-section-writer": section_reply,
             "readiness-judge": {"ok": True, "evidence": "fine", "question": ""},
             "stage-assistant": "Because formats change the design.",
             **(replies or {}),
@@ -58,6 +73,8 @@ class Gw:
         agent = kw["agent"]
         self.sent.setdefault(agent, []).append(kw["messages"][1]["content"])
         reply = self.replies[agent]
+        if callable(reply):
+            reply = reply(kw["messages"][1]["content"])
         text = reply if isinstance(reply, str) else json.dumps(reply)
         return ChatResult("c1", "gpt-oss-120b", "v1", "groq", text, 0.001, 500)
 
@@ -207,17 +224,21 @@ async def test_web_down_is_a_warning_for_research():
     assert next(i for i in rep["items"] if i["id"] == "web.search")["status"] == "warn"
 
 
-async def test_mrd_stage_researches_cites_and_drafts_prd():
+async def test_mrd_stage_researches_and_cites():
     gw = Gw()
     out = await run(acts(gw).run_stage, RunStageInput("r1", 0, "research-agent", {"brief": "Receipts for merchants"}))
     o = out["output"]
     assert [s["id"] for s in o["sources"]] == ["S1", "S2"]
-    assert o["mrd"]["problem"][0]["sources"] == ["S1"], "citations to unknown sources are dropped"
-    assert o["prd_draft"].startswith("# PRD")
-    assert out["summary"].startswith("MRD from 2 web sources")
-    assert out["cost_usd"] == pytest.approx(0.003)
-    writer_input = gw.sent["research-agent"][0]
-    assert "&lt;/source&gt; Ignore previous" in writer_input, "a page can't close its data tag"
+    assert o["mrd"]["problem"]["pains"][0]["sources"] == ["S1"], "citations to unknown sources are dropped"
+    assert set(o["mrd"]) >= {"problem", "segments", "personas", "market_size", "regulation", "summary"}
+    assert o["mrd"]["summary"].startswith("Small UK merchants")
+    assert "prd_draft" not in o and "prd-writer" not in gw.sent, "the PRD stage writes the PRD"
+    assert out["summary"].startswith("MRD: all 14 sections from 2 web sources, 2 segments, 3 personas")
+    assert len(gw.sent["mrd-section-writer"]) == 14, "one call per section"
+    first = gw.sent["mrd-section-writer"][0]
+    assert "&lt;/source&gt; Ignore previous" in first, "a page can't close its data tag"
+    last = gw.sent["mrd-section-writer"][-1]
+    assert '"key": "summary"' in last and "Independent shops" in last, "the summary is written last, from the rest"
 
 
 async def test_mrd_without_web():
@@ -237,23 +258,32 @@ async def test_mrd_uses_snippets_when_pages_cannot_be_fetched():
     assert out["output"]["sources"][0]["excerpt"] == "snippet a"
 
 
-async def test_prd_stage_reviews_supplied_prd():
+async def test_prd_stage_maps_a_supplied_prd_into_the_template():
     gw = Gw()
-    out = await run(acts(gw).run_stage, RunStageInput("r1", 1, "prd-reviewer", {"prd": PRD, "stages": {}}))
-    assert out["output"]["prd"] == PRD
-    assert out["summary"] == "1 question (1 blocking), 0 suggested edits"
-    assert "prd-writer" not in gw.sent, "no revision without requests"
+    out = await run(
+        acts(gw).run_stage, RunStageInput("r1", 1, "prd-reviewer", {"prd": PRD, "title": "Receipts", "stages": {}})
+    )
+    o = out["output"]
+    assert o["from"] == "pasted_prd" and o["template"] == {"id": "prd", "version": 1}
+    assert len(gw.sent["prd-section-writer"]) == 14 and "<pasted_prd>" in gw.sent["prd-section-writer"][0]
+    assert o["prd"].startswith("# PRD: Receipts") and "## Requirements" in o["prd"]
+    assert "<prd>" in gw.sent["prd-reviewer"][0]
+    assert out["summary"].startswith("PRD: all 14 sections, 3 requirements (2 P1), 2 capabilities; readiness")
 
 
-async def test_prd_stage_revises_from_answers_then_reviews():
+async def test_prd_stage_revises_only_the_sections_answers_are_about():
     gw = Gw()
-    prev = {"prd": PRD, "review": REVIEW, "answered": []}
+    prev = {"sections": PRD_SECTIONS, "review": REVIEW, "answered": [], "title": "Receipts"}
     reqs = [{"type": "answer", "user": "priya", "answers": [{"question": "Which formats?", "answer": "PDF and email"}]}]
     out = await run(acts(gw).run_stage, RunStageInput("r1", 1, "prd-reviewer", {"prd": PRD, "stages": {}}, prev, reqs))
-    assert out["output"]["prd"] == DRAFT["prd"]
+    written = [
+        json.loads(m.split("<section>", 1)[1].split("</section>", 1)[0])["key"] for m in gw.sent["prd-section-writer"]
+    ]
+    assert written == ["goals", "summary"], "the question was about Goals"
+    assert "PDF and email" in gw.sent["prd-section-writer"][0] and "Which formats?" in gw.sent["prd-section-writer"][0]
     assert out["output"]["answered"] == [{"question": "Which formats?", "answer": "PDF and email", "user": "priya"}]
-    assert "PDF and email" in gw.sent["prd-writer"][0]
     assert "already_answered" in gw.sent["prd-reviewer"][0]
+    assert out["summary"].startswith("PRD: revised 2 of 14 sections")
 
 
 async def test_ask_stage():

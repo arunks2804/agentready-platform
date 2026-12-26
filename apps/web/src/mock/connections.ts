@@ -10,6 +10,7 @@ export const CONNECTIONS: Base[] = [
   m("groq", "Groq", "GROQ_API_KEY", "https://console.groq.com/keys", "Free plan with rate limits"),
   m("anthropic", "Anthropic", "ANTHROPIC_API_KEY", "https://console.anthropic.com", "Paid"),
   m("openai", "OpenAI", "OPENAI_API_KEY", "https://platform.openai.com/api-keys", "Paid"),
+  { id: "tavily", name: "Tavily", group: "search", used_by: "web-research (MRD web search; DuckDuckGo when unset or failing)", keychain: "agentready-tavily", env: "TAVILY_API_KEY", get_key: "https://app.tavily.com", free: "1,000 searches a month free, no card" },
   map("maptiler", "MapTiler", "MAPTILER_API_KEY", "https://cloud.maptiler.com/account/keys/", "Free plan, limited requests a month, non-commercial"),
   map("stadia", "Stadia Maps", "STADIA_API_KEY", "https://client.stadiamaps.com", "Free for development and non-commercial use"),
   map("mapbox", "Mapbox", "MAPBOX_ACCESS_TOKEN", "https://account.mapbox.com/access-tokens/", "Free tier a month; check its terms for this use"),

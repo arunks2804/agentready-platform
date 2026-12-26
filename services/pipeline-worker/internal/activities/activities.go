@@ -21,6 +21,14 @@ type Store interface {
 	SetApprovalVersion(ctx context.Context, in SetApprovalVersionInput) error
 	SetRunControl(ctx context.Context, in SetRunControlInput) error
 	FinishRun(ctx context.Context, in FinishRunInput) error
+	SetStageSteps(ctx context.Context, in SetStageStepsInput) error
+}
+
+// SetStageStepsInput saves a templated stage's step progress, which the run page shows live.
+type SetStageStepsInput struct {
+	RunID string          `json:"run_id"`
+	Stage int             `json:"stage"`
+	Steps json.RawMessage `json:"steps"`
 }
 
 type SetStageStatusInput struct {
@@ -188,6 +196,13 @@ func (a *Activities) SetStageStatus(ctx context.Context, in SetStageStatusInput)
 		return fmt.Errorf("invalid status stage=%q run=%q", in.Status, in.RunStatus)
 	}
 	return a.Store.SetStageStatus(ctx, in)
+}
+
+func (a *Activities) SetStageSteps(ctx context.Context, in SetStageStepsInput) error {
+	if len(in.Steps) > 64<<10 {
+		return fmt.Errorf("stage steps too large: %d bytes", len(in.Steps))
+	}
+	return a.Store.SetStageSteps(ctx, in)
 }
 
 func (a *Activities) LoadInputs(ctx context.Context, in LoadInputsInput) (Inputs, error) {

@@ -1,6 +1,8 @@
 import { PLATFORM_RULES } from "../standards/platform";
+import { fromCatalog } from "../standards/components";
 // Demo data for company goals, the component-library catalog, design systems, tech profiles and products.
-import type { DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
+import { agentBrand } from "./brief";
+import type { ProductBrief, DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
 
 const ago = (days: number) => new Date(Date.now() - days * 864e5).toISOString();
 
@@ -196,6 +198,101 @@ const chartsDecision: DecisionRecord = {
 };
 
 type BaseVersion = Omit<DesignSystemVersion, "domains" | "styles">;
+// Bloomwell: a sample wellness phone app, made with the Design System agent from a design system brief (not Nova's goals).
+// Each with the reason the agent gave for adding it.
+const BLOOM_COMPONENTS: [string, string][] = [
+  ["app_bar", "Phone app, so a top bar with the screen title and back"],
+  ["bottom_tabs", "Phone app, so bottom tabs for Today, Routine, Insights and Bloom"],
+  ["bottom_sheet", "Quick logging (water, mood) without leaving the screen"],
+  ["action_sheet", "Phone-style choices, like what to log"],
+  ["segmented", "Switch Day, Week and Month in Insights"],
+  ["onboarding", "First run: a few screens on what Bloomwell does, always skippable"],
+  ["sign_in", "Private accounts, with a phone or email sign-in"],
+  ["permission_prompt", "Reminders need notifications; say why before asking"],
+  ["settings_list", "Privacy, reminders and units"],
+  ["notification_list", "Gentle reminders and weekly notes"],
+  ["checklist", "The daily routine: tick off water, a walk, a stretch, sleep"],
+  ["streak", "Days in a row, kept kind: a missed day isn't shown in red"],
+  ["progress_ring", "Today's routine done, at a glance"],
+  ["donut", "How the week split across habits"],
+  ["line_chart", "Mood and sleep over weeks"],
+  ["day_picker", "Pick a day to look back on"],
+  ["time_picker", "Set reminder times"],
+  ["timeline", "What happened today, in order"],
+  ["list_row", "Lists of habits, meals and entries"],
+  ["accordion", "Tips and help that fold away"],
+  ["banner", "A calm note at the top, like \u201cYou're offline; saved on this phone\u201d"],
+  ["chips", "Mood tags and meal types"],
+  ["slider", "How did you sleep or feel, from 1 to 5"],
+  ["media_card", "Short guided routines with a cover image"],
+  ["audio_player", "Guided breathing and meditation"],
+  ["video_player", "Stretch and movement videos"],
+  ["prompt_input", "Ask Bloom, the assistant"],
+  ["ai_answer", "Bloom's answers, with where they came from"],
+  ["suggested_prompts", "Starter questions for Bloom"],
+  ["ai_steps", "Show what Bloom is doing on longer tasks"],
+];
+const BLOOM_PB: ProductBrief = { who: "Women 18 to 60, busy with work and family, mostly on phones", feel: "Gentle, warm, encouraging", apps: "Phone app (Android and iPhone)", must: "Health details kept private, never on the lock screen; large tap targets", avoid: "Red or blame for a missed day; diet-culture words", scope: "system" };
+
+const bloomwellV1: BaseVersion = {
+  version: 1,
+  state: "published",
+  published_at: ago(2),
+  published_by: "dana",
+  changelog: ["Created by the Design System agent from the brief Dana agreed with it.", "Wellness components chosen for the phone app: navigation, onboarding, routine and progress, media and the assistant."],
+  // What the Design System agent proposed: every setting, each with a reason.
+  brand: agentBrand(undefined, BLOOM_PB, { primary: "#8a4f7d", neutral: "stone", font_heading: "humanist", font_body: "humanist", radius: "round", density: "comfortable", logo_text: "B" }, { primary: "#8a4f7d", tap: "large" }),
+  voice: {
+    tone: ["Friendly", "Warm", "Encouraging"],
+    use: [
+      { say: "Missed a day? Pick up today", avoid: "You broke your streak", why: "Encourage, never blame." },
+      { say: "your routine", avoid: "your schedule compliance" },
+      { say: "Turn on", avoid: "Enable, Activate" },
+      { say: "Couldn't save your entry", avoid: "Error 500, Failed to process", why: "Say what happened in plain words." },
+    ],
+  },
+  libraries: [
+    { kind: "primary", library: "shadcn", status: "guidance", reason: "React with Tailwind and no licence cost, as the team asked; prototypes render it." },
+    { kind: "tables", library: "none", status: "guidance", reason: "Simple phone screens; no tables." },
+    { kind: "charts", library: "recharts", status: "guidance", reason: "A few small charts: weekly progress and mood." },
+    { kind: "editor", library: "none", status: "guidance", reason: "Not needed." },
+    { kind: "diagrams", library: "none", status: "guidance", reason: "Not needed." },
+  ],
+  components: [
+    { id: "button", name: "Button", from: "shadcn", status: "guidance" },
+    { id: "input", name: "Input and Field", from: "shadcn", status: "guidance" },
+    { id: "dialog", name: "Dialog", from: "shadcn", status: "guidance" },
+    { id: "empty", name: "Empty state", from: "custom", status: "guidance" },
+    ...BLOOM_COMPONENTS.map(([id, why]) => ({ ...fromCatalog(id, "approved"), why, added_by: "agent" })),
+  ],
+  rules: rules(["Health details stay private: never in notifications or previews on the lock screen.", "Encourage, never blame: no red for a missed day.", "Calories can be hidden, and are never shown to teens."]),
+};
+const bloomwellBrief: DesignSystem["brief"] = {
+  understanding: "You want Bloomwell for a private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant, for women 18 to 60, busy with work and family, mostly on phones, feeling gentle, warm, encouraging, on phone app (Android and iPhone). It must have: health details kept private, never on the lock screen; large tap targets. It should avoid: red or blame for a missed day; diet-culture words.",
+  fit: { status: "fits", note: "I'll work to this brief, keeping the must-haves, not Nova's goals." },
+  answers: [
+    { question: "Who mostly uses it?", answer: "Customers or the public" },
+    { question: "Where do they use it?", answer: "Mostly on a phone" },
+    { question: "How should it feel?", answer: "Friendly and warm" },
+    { question: "Do you already have brand colours or a logo?", answer: "No, suggest some" },
+    { question: "Anything special about who can use it?", answer: "Used in a hurry or under stress" },
+    { question: "What's on most screens?", answer: "Simple screens: a few actions" },
+    { question: "What are the forms like?", answer: "Short and simple; Sensitive personal data" },
+    { question: "Anything the team must use or avoid?", answer: "React with Tailwind; No paid libraries" },
+  ],
+  choices: {
+    direction: { label: "Friendly and warm", title: "Friendly and warm", why: "You said friendly and warm, and what matters most is days a week people complete their routine; the look should make that easy, not loud.", bullets: ["Phone first: one column, big tap targets", "One main action per screen, nothing to hunt for"] },
+    libraries: { label: "shadcn/ui", title: "shadcn/ui", why: "It fits React with Tailwind and has no licence cost, as you asked.", bullets: ["Open source, no licence cost", "Prototypes render it, so you see real screens"] },
+    brand: { label: "Soft plum", title: "Soft plum, rounded", why: "Soft plum feels gentle. Status colours (red, amber) stay for status only, so the brand colour never looks like an alarm.", bullets: ["Soft plum #8a4f7d: gentle and personal", "AA contrast for text", "Humanist font, round corners"] },
+    forms: { label: "One page", title: "Short, one page", why: "You said forms are short, so one page is fastest.", bullets: ["Labels above fields", "Errors under the field, in plain words", "Explain why each personal detail is needed, and keep it private"] },
+    tables: { label: "Roomy", title: "Roomy, few columns", why: "Simple screens don't need dense tables.", bullets: ["Comfortable rows, 3–5 columns", "On a phone, rows become cards"] },
+    domain: { label: "None", title: "None", why: "Healthcare was the closest pack, but its words (patient, appointment) don't fit a wellness app, so Dana chose none.", bullets: ["No domain pack", "Add one later on the Domain tab"] },
+    words: { label: "Plain and warm", title: "Plain and warm", why: "Plain words work for every reader and translate well.", bullets: ["Short sentences, no jargon", "Encourage, never blame: \"Missed a day? Pick up today\""] },
+  },
+  chat: [],
+  model: "demo",
+};
+
 const baseDesignSystems = (): (Omit<DesignSystem, "versions"> & { versions: BaseVersion[] })[] => [
   {
     id: "nova-merchant",
@@ -243,6 +340,19 @@ const baseDesignSystems = (): (Omit<DesignSystem, "versions"> & { versions: Base
     ],
     decisions: [],
     used_by: [{ product: "ops-console", name: "Ops Console", version: 1 }],
+  },
+  {
+    id: "bloomwell",
+    name: "Bloomwell",
+    description: "A private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant.",
+    owner: "dana",
+    source: "agent",
+    current: 1,
+    versions: [bloomwellV1],
+    decisions: [],
+    used_by: [{ product: "bloomwell-app", name: "Bloomwell app", version: 1 }],
+    brief: bloomwellBrief,
+    product_brief: BLOOM_PB,
   },
 ];
 
@@ -365,6 +475,7 @@ export const products = (): Product[] => [
   { id: "merchant-dashboard", name: "Merchant Dashboard", description: "Where merchants see payments, payouts and settings.", kind: "existing", repos: ["nova-merchant-web", "nova-payments-service"], design_system: { id: "nova-merchant", version: 1 }, tech_profile: { id: "nova-cloud", version: 1 }, stack: { source: "profile", items: ["React + TypeScript", "Python + FastAPI", "PostgreSQL", "AWS EKS"], note: "From Nova Cloud Standard v1." }, decisions: [], runs: 6, addons: [], adjustments: [], requests: [] },
   { id: "checkout", name: "Nova Checkout", description: "The hosted payment page shoppers pay on.", kind: "existing", repos: ["nova-checkout-web", "nova-payments-service"], design_system: { id: "nova-merchant", version: 2 }, tech_profile: { id: "nova-cloud", version: 1 }, stack: { source: "profile", items: ["React + TypeScript", "Python + FastAPI", "PostgreSQL", "AWS EKS"], note: "From Nova Cloud Standard v1." }, decisions: [], runs: 3, addons: [], adjustments: [], requests: [] },
   { id: "ops-console", name: "Ops Console", description: "Internal tool for support and operations.", kind: "existing", repos: ["nova-ops-console"], design_system: { id: "nova-internal", version: 1 }, tech_profile: null, stack: { source: "repos", items: ["React + TypeScript", "MUI", "Python + FastAPI"], note: "Read from nova-ops-console: package.json and pyproject.toml." }, decisions: [], runs: 1, addons: [], adjustments: [], requests: [] },
+  { id: "bloomwell-app", name: "Bloomwell app", description: "A private wellness companion for women on their phone: a daily routine, meals, movement, cycle, mood and reminders, with Bloom, a gentle assistant.", kind: "new", repos: [], design_system: { id: "bloomwell", version: 1 }, tech_profile: null, stack: { source: "none", items: [], note: "No code yet. The Architect proposes a stack at the Design stage." }, decisions: [], runs: 1, addons: [], adjustments: [], requests: [] },
   { id: "loyalty", name: "Nova Loyalty", description: "Stamp cards and rewards merchants offer their regular customers.", kind: "new", repos: [], design_system: null, tech_profile: null, stack: { source: "company", items: ["React + TypeScript", "Python + FastAPI", "PostgreSQL", "AWS EKS"], note: "No code yet. Inferred from how Nova's 7 other services are built; the Architect will propose options at the Design stage." }, decisions: [loyaltyDecision], runs: 0, addons: [], adjustments: [], requests: [] },
 ];
 
@@ -379,13 +490,17 @@ export const designSystems = (): DesignSystem[] =>
       ...v,
       // Internal Tools is dense: compact tables with every border, square buttons, flat cards.
       styles:
-        d.id === "nova-internal"
+        d.id === "bloomwell"
+          ? { button: { shape: "pill" }, badge: { shape: "pill" }, card: { edge: "shadow" } }
+          : d.id === "nova-internal"
           ? { button: { shape: "square", size: "compact" }, table: { density: "compact", stripes: "on", borders: "all", header: "shaded" }, card: { edge: "border", padding: "compact" }, input: { size: "compact", label: "beside" } }
           : v.version >= 2
             ? { badge: { shape: "pill" }, button: { shape: "pill" }, tabs: { style: "underline" } }
             : {},
       domains:
-        d.id === "nova-merchant"
+        d.id === "bloomwell"
+          ? []
+          : d.id === "nova-merchant"
           ? v.version >= 2
             ? [{ pack: "payments", areas: on(["charts"]), status: "guidance" as const, reason: "Nova is a payments company. Charts are off until the charts library is chosen." }]
             : []

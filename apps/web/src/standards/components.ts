@@ -1,5 +1,5 @@
 // A design system's component list: which components it has, where each is in its life, and which products need it.
-// The core UI is always in; optional families (charts, maps, live operations, media) and the team's own components
+// The core UI is always in; optional families (charts, maps, media, content, navigation, input, booking, account, shopping, social, AI) and the team's own components
 // are added when products need them, now or "needed later".
 import type { ComponentStage, DSComponent, ItemStatus, MapSource } from "../api/standards";
 import { BY_ID, COMPONENTS, FAMILIES, isOptional, type ComponentDef } from "../prototype/componentCatalog";
@@ -42,6 +42,10 @@ export const enabledOptional = (list: DSComponent[]) =>
   list.filter((c) => !c.custom && BY_ID[c.id] && isOptional(BY_ID[c.id]) && stageOf(c) !== "later").map((c) => c.id);
 
 /** The team's own components, for the preview's "Your components" page. */
+/** The Maps tab shows only once the design system has a map component, added now or needed later. */
+export const usesMaps = (list: DSComponent[]) =>
+  list.some((c) => c.family === "maps" || (BY_ID[c.id] ? familyOf(BY_ID[c.id]) === "maps" : false));
+
 export const customForGallery = (list: DSComponent[]) =>
   list.filter((c) => c.custom).map((c) => ({ id: c.id, name: c.name, about: c.about ?? "", stage: stageOf(c), spec: c.spec ?? null }));
 
