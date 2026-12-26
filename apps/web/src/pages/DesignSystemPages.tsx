@@ -223,7 +223,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
     onError: (e: Error) => setErr(plainError(e)),
   });
   const starts: { id: NewDesignSystem["start"]; title: string; body: string; icon: typeof Sparkles }[] = [
-    { id: "agent", title: "Let an agent propose it", body: "Works from what you're building, then proposes branding and libraries with reasons. You review every part.", icon: Sparkles },
+    { id: "agent", title: "Let an agent propose it", body: "Works from your design system brief, then proposes branding and libraries with reasons. You review every part.", icon: Sparkles },
     { id: "import", title: "Bring your own guidelines", body: "Paste brand guidelines, colours, fonts or a link. The agent turns them into a draft you check.", icon: BookOpen },
     { id: "manual", title: "Start from the defaults", body: "The platform's accessible defaults, ready to adjust by hand.", icon: Palette },
     ...(copyable.length ? [{ id: "copy" as const, title: "Start from a copy", body: "Copies another design system's latest version: brand, components, maps and rules. Change what's different, like a darker look for operations.", icon: Copy }] : []),
@@ -936,7 +936,7 @@ function BriefTab({ brief, product, onOpen }: { brief: SavedBrief; product?: Pro
     <div className="stack-lg">
       {product && (
         <section className="card card-pad stack">
-          <SecTitle icon={Target}>What you're building</SecTitle>
+          <SecTitle icon={Target}>Design system brief</SecTitle>
           <ProductBriefView b={product} />
         </section>
       )}

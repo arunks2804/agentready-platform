@@ -59,25 +59,39 @@ def _products(items: list) -> list:
     return [{k: i[k] for k in keys if k in i} for i in items if isinstance(i, dict)]
 
 
-_BRIEF_LINES = ("who", "promise", "feel", "apps", "focus")
+_BRIEF_LINES = ("who", "feel", "apps", "must", "avoid")
+_OLD_LINES = ("promise", "focus")  # older briefs; passed on when present, never asked for
+_SCOPE = {
+    "system": "just this design system",
+    "group": "a division or several related products (see <products>)",
+    "company": "the whole company (see <company> and <products>)",
+}
 
 
 def _context(inp: dict, company_limit: int = 8000) -> list[str]:
-    """What's being built: the product brief, and the company and its products only when platform-api sent them."""
+    """The design system brief, and the company and its products only when platform-api sent them."""
     parts = []
     pb = inp.get("product_brief") if isinstance(inp.get("product_brief"), dict) else {}
     lines = {k: str(pb.get(k) or "")[:400] for k in _BRIEF_LINES}
-    if any(lines.values()):
-        parts.append(data("product_brief", _dump(lines, 2500)))
+    old = {k: str(pb.get(k) or "")[:400] for k in _OLD_LINES if pb.get(k)}
+    scope = pb.get("scope") if pb.get("scope") in _SCOPE else ("company" if pb.get("use_company") else "system")
+    if any(lines.values()) or old:
+        parts.append(data("product_brief", _dump({**lines, **old, "serves": _SCOPE[scope]}, 2500)))
+    missing = [k for k, v in lines.items() if not v]
+    unknown = f" Unknown brief lines: {', '.join(missing)}; assume sensibly and say so." if missing else ""
     if inp.get("company"):
         parts.append(data("company", _dump(inp["company"], company_limit)))
         parts.append(data("products", _dump(_products(inp.get("products") or []), 6000)))
-    else:
-        missing = [k for k, v in lines.items() if not v]
+        if unknown:
+            parts.append(unknown.strip())
+    elif inp.get("products"):
+        parts.append(data("products", _dump(_products(inp["products"]), 6000)))
         parts.append(
-            "You get no company context: don't mention any company, its goals or its products."
-            + (f" Unknown product brief lines: {', '.join(missing)}; assume sensibly and say so." if missing else "")
+            "You get no company goals: don't mention the company's goals. The design system serves a division or "
+            "several related products; the list above shows the company's products." + unknown
         )
+    else:
+        parts.append("You get no company context: don't mention any company, its goals or its products." + unknown)
     return parts
 
 
@@ -255,7 +269,7 @@ async def gap_check(inp: dict, gateway: GatewayClient) -> AgentResult:
 
 
 async def draft_product_brief(inp: dict, gateway: GatewayClient) -> AgentResult:
-    """The five product brief lines from a name and a sentence, for the design lead to correct; nothing is saved."""
+    """The design system brief lines from a name and a sentence, for the design lead to correct; nothing is saved."""
     name = str(inp.get("name") or "").strip()[:200]
     about = str(inp.get("description") or "").strip()[:2000]
     if not name or not about:
@@ -265,7 +279,7 @@ async def draft_product_brief(inp: dict, gateway: GatewayClient) -> AgentResult:
         [
             data("design_system", f"{name}. {about}"),
             *_context(inp, 6000),
-            "Follow 'Product brief: help me fill these'. Return only the ProductBriefDraft JSON object.",
+            "Follow 'Design system brief: help me fill these'. Return only the ProductBriefDraft JSON object.",
         ]
     )
     result = await run_json_agent(spec, ProductBriefDraft, user, gateway=gateway)

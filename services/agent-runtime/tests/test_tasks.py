@@ -225,17 +225,18 @@ async def test_without_company_context_the_agent_works_from_the_product_brief():
     assert "<product_brief>" in sent and "Family caregivers" in sent
     assert "<company>" not in sent and "<products>" not in sent
     assert "don't mention any company" in sent
-    assert "promise, feel, focus" in sent, "unknown lines are named so the agent says what it assumed"
+    assert "feel, must, avoid" in sent, "unknown lines are named so the agent says what it assumed"
+    assert "just this design system" in sent
     assert "each of the 7 kinds" in sent
 
 
 async def test_draft_product_brief_keeps_what_the_person_wrote():
     draft = {
         "who": "Caregivers",
-        "promise": "Never miss a dose",
         "feel": "Calm",
         "apps": "Phone app",
-        "focus": "On time",
+        "must": "Large text, AA contrast",
+        "avoid": "Alarming red",
         "assumed": ["who", "apps"],
     }
     gw = Gw({"design-system-agent": draft})
@@ -247,6 +248,34 @@ async def test_draft_product_brief_keeps_what_the_person_wrote():
     assert out["output"]["who"] == "Family caregivers, 50+"
     assert out["output"]["assumed"] == ["apps"]
     assert "<company>" not in gw.sent["design-system-agent"][0]
+
+
+async def test_a_group_design_system_gets_products_but_no_company_goals():
+    gw = Gw({"design-system-agent": PROPOSAL})
+    inp = {
+        "name": "Ops",
+        "product_brief": {"who": "Support staff", "scope": "group"},
+        "products": [{"id": "ops", "name": "Ops Console", "secret": "x"}],
+        "catalog": [],
+        "domains": [],
+    }
+    await run(gw, "design_system.propose", inp)
+    sent = gw.sent["design-system-agent"][0]
+    assert "<products>" in sent and "Ops Console" in sent and "secret" not in sent
+    assert "<company>" not in sent and "don't mention the company's goals" in sent
+    assert "a division or several related products" in sent
+
+
+async def test_older_briefs_keep_their_promise_and_focus():
+    gw = Gw({"design-system-agent": PROPOSAL})
+    inp = {
+        "name": "Old",
+        "product_brief": {"promise": "Never miss a dose", "focus": "On time"},
+        "catalog": [],
+        "domains": [],
+    }
+    await run(gw, "design_system.propose", inp)
+    assert "Never miss a dose" in gw.sent["design-system-agent"][0]
 
 
 async def test_draft_product_brief_needs_a_sentence():

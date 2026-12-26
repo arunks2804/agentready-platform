@@ -452,7 +452,7 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	pb, err := in.Product.Clean()
 	if err != nil {
-		s.docError(w, "the product brief", err)
+		s.docError(w, "the design system brief", err)
 		return
 	}
 	if len(in.Brief) > maxDSBrief {
@@ -691,28 +691,33 @@ func (s *Server) propose(ctx context.Context, name, description, start, guidelin
 	return v, decisions, nil
 }
 
-// addContext gives an agent what's being built: the product brief, and the company's goals and products only when the
-// person asked for them. Without that, agents assumed every design system served the seeded company's business.
+// addContext gives an agent the design system brief, plus the company's goals and products only when the brief says the
+// design system serves the whole company (or just the products, for a division or group of products). Without that,
+// agents assumed every design system served the seeded company's business.
 func (s *Server) addContext(ctx context.Context, in map[string]any, pb *st.ProductBrief) error {
 	if pb != nil {
 		in["product_brief"] = pb
 	}
-	if pb == nil || !pb.UseCompany {
+	if pb == nil || (pb.Scope != "company" && pb.Scope != "group" && !pb.UseCompany) {
+		return nil
+	}
+	products, err := s.Docs.ListDocs(ctx, st.KindProduct)
+	if err != nil {
+		return err
+	}
+	in["products"] = products
+	if pb.Scope == "group" {
 		return nil
 	}
 	company, err := s.Docs.GetDoc(ctx, st.KindCompany, companyID)
 	if err != nil {
 		return err
 	}
-	products, err := s.Docs.ListDocs(ctx, st.KindProduct)
-	if err != nil {
-		return err
-	}
-	in["company"], in["products"] = company, products
+	in["company"] = company
 	return nil
 }
 
-// draftProductBrief asks the agent to fill the five lines of a product brief from a name and one sentence, for the
+// draftProductBrief asks the agent to fill the lines of a design system brief from a name and one sentence, for the
 // person to correct. Nothing is saved.
 func (s *Server) draftProductBrief(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.can(w, r, "creating a design system", "design-lead"); !ok {
@@ -733,7 +738,7 @@ func (s *Server) draftProductBrief(w http.ResponseWriter, r *http.Request) {
 	}
 	pb, err := in.Product.Clean()
 	if err != nil {
-		s.docError(w, "the product brief", err)
+		s.docError(w, "the design system brief", err)
 		return
 	}
 	task := map[string]any{"name": in.Name, "description": in.Description}
@@ -771,7 +776,7 @@ func (s *Server) designBrief(w http.ResponseWriter, r *http.Request) {
 	}
 	pb, err := in.Product.Clean()
 	if err != nil {
-		s.docError(w, "the product brief", err)
+		s.docError(w, "the design system brief", err)
 		return
 	}
 	in.Name, in.Description = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
@@ -1387,7 +1392,7 @@ func (s *Server) gapCheck(w http.ResponseWriter, r *http.Request) {
 	}
 	pb := d.ProductBrief
 	if pb == nil { // made before product briefs: it serves the company
-		pb = &st.ProductBrief{UseCompany: true}
+		pb = &st.ProductBrief{Scope: "company", UseCompany: true}
 	}
 	if err := s.addContext(r.Context(), task, pb); err != nil {
 		s.internal(w, "company context", err)

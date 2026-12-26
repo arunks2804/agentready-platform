@@ -248,30 +248,49 @@ type DesignSystem struct {
 	AgentDraft *DSVersion `json:"agent_draft,omitempty"`
 }
 
-// ProductBrief says what's being built, in five short lines, so agents don't assume the company's other goals.
+// ProductBrief is the design system brief: who the screens are for, how they should feel, the apps it covers, its
+// must-haves and what to avoid. Every line is optional. (It keeps its old name in the API, "product_brief".)
 type ProductBrief struct {
-	Who     string `json:"who"`     // who it's for
-	Promise string `json:"promise"` // the one thing it promises them (value proposition)
-	Feel    string `json:"feel"`    // how it should feel
-	Apps    string `json:"apps"`    // the apps it covers
-	Focus   string `json:"focus"`   // what matters most now (the north star)
-	// UseCompany also gives agents the company's goals and products, for a design system that serves the company.
+	Who   string `json:"who"`             // who uses the screens made with it
+	Feel  string `json:"feel"`            // how they should feel
+	Apps  string `json:"apps"`            // the apps it covers
+	Must  string `json:"must,omitempty"`  // must-haves: accessibility level, brand rules
+	Avoid string `json:"avoid,omitempty"` // what it should avoid
+	// Older briefs had these two product lines; they're still read and shown, but no longer asked for.
+	Promise string `json:"promise,omitempty"`
+	Focus   string `json:"focus,omitempty"`
+	// Scope is who the design system serves: "system" (just this design system, the default), "group" (a division or
+	// several related products) or "company" (the whole company, so agents also get its goals and products).
+	Scope string `json:"scope,omitempty"`
+	// UseCompany is true when Scope is "company"; kept so older briefs still work.
 	UseCompany bool `json:"use_company,omitempty"`
 }
 
-// Clean trims each line and checks lengths; nil when empty.
+// Scopes a design system brief may have.
+var Scopes = []string{"system", "group", "company"}
+
+// Clean trims each line, checks lengths and the scope, and keeps Scope and UseCompany in step; nil when empty.
 func (b *ProductBrief) Clean() (*ProductBrief, error) {
 	if b == nil {
 		return nil, nil
 	}
 	out := *b
-	for _, f := range []*string{&out.Who, &out.Promise, &out.Feel, &out.Apps, &out.Focus} {
+	for _, f := range []*string{&out.Who, &out.Feel, &out.Apps, &out.Must, &out.Avoid, &out.Promise, &out.Focus} {
 		*f = strings.TrimSpace(*f)
 		if len(*f) > 400 {
-			return nil, ErrBadRequest("keep each line of the product brief under 400 characters")
+			return nil, ErrBadRequest("keep each line of the design system brief under 400 characters")
 		}
 	}
-	if out.Who+out.Promise+out.Feel+out.Apps+out.Focus == "" && !out.UseCompany {
+	switch {
+	case out.Scope == "" && out.UseCompany:
+		out.Scope = "company"
+	case out.Scope == "":
+		out.Scope = "system"
+	case !slices.Contains(Scopes, out.Scope):
+		return nil, ErrBadRequest("the brief's scope must be system, group or company")
+	}
+	out.UseCompany = out.Scope == "company"
+	if out.Who+out.Feel+out.Apps+out.Must+out.Avoid+out.Promise+out.Focus == "" && out.Scope == "system" {
 		return nil, nil
 	}
 	return &out, nil

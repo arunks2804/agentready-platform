@@ -37,7 +37,7 @@
     ],
     "scale": "40,000 merchants, about 2 million payments a day, growing 8% a month",
     "updated_by": "ada",
-    "updated_at": "2026-12-05T16:58:12.489Z"
+    "updated_at": "2026-12-05T17:24:41.606Z"
   },
   "design_systems": [
     {
@@ -51,7 +51,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-04-30T16:58:12.484Z",
+          "published_at": "2026-04-30T17:24:41.597Z",
           "published_by": "dana",
           "changelog": [
             "First version, proposed by the Design System agent and refined by Dana."
@@ -252,7 +252,7 @@
         {
           "version": 2,
           "state": "published",
-          "published_at": "2026-12-12T16:58:12.484Z",
+          "published_at": "2026-12-12T17:24:41.597Z",
           "published_by": "dana",
           "changelog": [
             "Brand refresh: Nova green replaces indigo.",
@@ -786,7 +786,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-08-28T16:58:12.489Z",
+          "published_at": "2026-08-28T17:24:41.606Z",
           "published_by": "dana",
           "changelog": [
             "Imported from the ops team's existing MUI theme."
@@ -965,7 +965,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-12-24T16:58:12.484Z",
+          "published_at": "2026-12-24T17:24:41.597Z",
           "published_by": "dana",
           "changelog": [
             "Created by the Design System agent from the brief Dana agreed with it.",
@@ -1504,10 +1504,10 @@
         }
       ],
       "brief": {
-        "understanding": "You want Bloomwell for a private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant, for women 18 to 60, busy with work and family, mostly on phones, promising \"Small healthy habits every day, private to you\", on phone app (Android and iPhone). Success is: days a week people complete their routine.",
+        "understanding": "You want Bloomwell for a private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant, for women 18 to 60, busy with work and family, mostly on phones, feeling gentle, warm, encouraging, on phone app (Android and iPhone). It must have: health details kept private, never on the lock screen; large tap targets. It should avoid: red or blame for a missed day; diet-culture words.",
         "fit": {
           "status": "fits",
-          "note": "I'll work to this brief, with \"Days a week people complete their routine\" as the thing that matters most, not Nova's other goals."
+          "note": "I'll work to this brief, keeping the must-haves, not Nova's goals."
         },
         "answers": [
           {
@@ -1615,10 +1615,11 @@
       },
       "product_brief": {
         "who": "Women 18 to 60, busy with work and family, mostly on phones",
-        "promise": "Small healthy habits every day, private to you",
         "feel": "Gentle, warm, encouraging",
         "apps": "Phone app (Android and iPhone)",
-        "focus": "Days a week people complete their routine"
+        "must": "Health details kept private, never on the lock screen; large tap targets",
+        "avoid": "Red or blame for a missed day; diet-culture words",
+        "scope": "system"
       }
     }
   ],
@@ -1633,7 +1634,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-10-27T16:58:12.489Z",
+          "published_at": "2026-10-27T17:24:41.606Z",
           "changelog": [
             "First version, from the stack of Nova's 7 existing services and the cloud decision."
           ],

@@ -1,7 +1,7 @@
 // Demo implementation of the company-standards API (src/api/standards.ts). Agents are simulated: "Agent decides"
 // returns a proposal after a few seconds, labelled with the configured model that would have produced it.
 import type { Api } from "../api/client";
-import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Product, SavedTalk, TechProfile } from "../api/standards";
+import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Product, ProductBriefLine, SavedTalk, TechProfile } from "../api/standards";
 import { allAreas, DOMAIN_PACKS } from "./domains";
 import * as S from "./standards";
 import { askComponent as askLocal } from "../pages/componentAsk";
@@ -243,15 +243,15 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
     draftProductBrief: async ({ description, product_brief: pb }) => {
       must("creating a design system", "design-lead");
       await latency();
-      const keep = (k: "who" | "promise" | "feel" | "apps" | "focus", guess: string) => (pb?.[k]?.trim() ? pb[k].trim() : guess);
+      const keep = (k: ProductBriefLine, guess: string) => (pb?.[k]?.trim() ? pb[k].trim() : guess);
       const lines = {
         who: keep("who", "The people described: " + description.slice(0, 80)),
-        promise: keep("promise", "Makes the main task quick and certain"),
         feel: keep("feel", "Calm, clear, friendly"),
         apps: keep("apps", "A phone app and a web view"),
-        focus: keep("focus", "People finish the main task every day"),
+        must: keep("must", "AA contrast and readable text sizes"),
+        avoid: keep("avoid", "Clutter and jargon"),
       };
-      const assumed = (["who", "promise", "feel", "apps", "focus"] as const).filter((k) => !pb?.[k]?.trim());
+      const assumed = (["who", "feel", "apps", "must", "avoid"] as const).filter((k) => !pb?.[k]?.trim());
       return { ...lines, assumed: [...assumed] };
     },
     // Demo mode creates design systems at once, so there's never a failed agent run to retry.

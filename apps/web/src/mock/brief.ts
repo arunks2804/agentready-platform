@@ -1,5 +1,6 @@
 // Demo stand-in for the Design System agent's brief: what it understood, a designer's questions, then a suggestion per
 // area. Matches words instead of calling a model, so it's predictable; the real agent reasons over the same inputs.
+import { scopeOf } from "../standards/productBrief";
 import type { BrandTokens, BriefArea, BriefSuggestion, BriefTurn, CompanyContext, DesignBrief, DomainPack, LibraryEntry, ProductBrief } from "../api/standards";
 
 const WORDS: Record<string, string[]> = {
@@ -52,7 +53,7 @@ const COLOURS: { id: string; label: string; hex: string; says: string }[] = [
 ];
 const HEX = /#[0-9a-f]{6}\b/i;
 
-/** The brand a design system starts with, from the brief's brand and feel picks and the product brief: the colour,
+/** The brand a design system starts with, from the brief's brand and feel picks and the design system brief: the colour,
  *  and the words people used for greys, fonts and corners ("warm", "rounded font", "sharp corners"). */
 export function brandFromBrief(
   brief: { choices?: Partial<Record<BriefArea, { label?: string; custom?: string }>>; chat?: { role: string; text: string }[] } | undefined,
@@ -80,24 +81,26 @@ export function brandFromBrief(
 
 export function localBrief(turn: BriefTurn, company: CompanyContext, packs: DomainPack[], catalog: LibraryEntry[]): DesignBrief {
   const pb = turn.product_brief;
-  // The company's goals and products only when the person ticked "Also use the company's goals and products",
-  // as platform-api does for the real agent. Otherwise the product brief is the north star.
-  const useCompany = !!pb?.use_company;
-  const briefText = pb ? `${pb.who} ${pb.promise} ${pb.feel} ${pb.apps} ${pb.focus}` : "";
+  // The company's goals only when the brief says the design system serves the whole company, as platform-api does for
+  // the real agent. Otherwise the design system brief is the north star.
+  const useCompany = scopeOf(pb) === "company";
+  const briefText = pb ? [pb.who, pb.feel, pb.apps, pb.must, pb.avoid, pb.promise, pb.focus].filter(Boolean).join(" ") : "";
   const about = `${turn.name} ${turn.description} ${briefText}`;
   const own = useCompany ? packFor(`${company.north_star ?? ""} ${company.goals.map((g) => g.title).join(" ")}`) : null;
   const mine = packFor(about);
   const packName = (id: string | null) => packs.find((p) => p.id === id)?.name ?? id ?? "";
   const what = turn.description ? turn.description[0].toLowerCase() + turn.description.slice(1).replace(/\.$/, "") : "something you haven't described yet";
-  const lines = pb ? [pb.who && `for ${pb.who[0].toLowerCase()}${pb.who.slice(1)}`, pb.promise && `promising "${pb.promise}"`, pb.apps && `on ${pb.apps[0].toLowerCase()}${pb.apps.slice(1)}`].filter(Boolean).join(", ") : "";
+  const low = (t: string) => t[0].toLowerCase() + t.slice(1);
+  const lines = pb ? [pb.who && `for ${low(pb.who)}`, pb.feel && `feeling ${low(pb.feel)}`, pb.apps && `on ${low(pb.apps)}`].filter(Boolean).join(", ") : "";
+  const rules = pb ? [pb.must && ` It must have: ${low(pb.must).replace(/\.$/, "")}.`, pb.avoid && ` It should avoid: ${low(pb.avoid).replace(/\.$/, "")}.`].filter(Boolean).join("") : "";
   const understanding = useCompany
     ? `${company.north_star ? `${company.name}'s north star is "${company.north_star}"` : `${company.name} has no north star yet`}, and the goals that matter most are to ${company.goals.slice(0, 2).map((g) => g.title.toLowerCase()).join(" and ")}. You want ${turn.name} for ${what}.${mine ? ` That reads like ${packName(mine).toLowerCase()}.` : ""}`
-    : `You want ${turn.name} for ${what}${lines ? `, ${lines}` : ""}.${pb?.focus ? ` Success is: ${pb.focus[0].toLowerCase()}${pb.focus.slice(1)}.` : ""}${mine ? ` That's closest to ${packName(mine).toLowerCase()}.` : ""}`;
+    : `You want ${turn.name} for ${what}${lines ? `, ${lines}` : ""}.${rules}${pb?.focus ? ` Success is: ${low(pb.focus)}.` : ""}${scopeOf(pb) === "group" ? " It serves a group of related products." : ""}${mine ? ` That's closest to ${packName(mine).toLowerCase()}.` : ""}`;
 
   const fit: DesignBrief["fit"] = !turn.description.trim()
     ? { status: "unclear", note: "Tell me what it's for, in a sentence, so I can work to it.", options: [] }
     : !useCompany
-      ? { status: "fits", note: pb?.focus ? `I'll work to this brief, with "${pb.focus}" as the thing that matters most, not ${company.name}'s other goals.` : `I'll work to what you described, not ${company.name}'s other goals.`, options: [] }
+      ? { status: "fits", note: pb && (pb.who || pb.feel || pb.must) ? `I'll work to this brief${pb.must ? `, keeping the must-haves` : ""}, not ${company.name}'s goals.` : `I'll work to what you described, not ${company.name}'s goals.`, options: [] }
       : mine && own && mine !== own
         ? {
             status: "conflict",
@@ -120,7 +123,7 @@ export function localBrief(turn: BriefTurn, company: CompanyContext, packs: Doma
   const pack = mine ?? own; // no guess: no domain when nothing matches
   const words = packs.find((p) => p.id === pack)?.words?.[0];
   const pasted = turn.chat.filter((m) => m.role === "user").map((m) => m.text).join(" ").match(HEX)?.[0];
-  const goal = pb?.focus ? `"${pb.focus}"` : useCompany ? (company.goals[0]?.title.toLowerCase() ?? "your goals") : "what you described";
+  const goal = pb?.focus ? `"${pb.focus}"` : pb?.who ? `making it easy for ${low(pb.who)}` : useCompany ? (company.goals[0]?.title.toLowerCase() ?? "your goals") : "what you described";
   const live = catalog.filter((c) => c.kind === "primary").slice(0, 3);
   // A suggestion with the details of each choice, so picking another one shows that choice's details, not ours.
   type Choice = { id: string; label: string; bullets?: string[] };
@@ -133,15 +136,15 @@ export function localBrief(turn: BriefTurn, company: CompanyContext, packs: Doma
     return base;
   };
   const tone = /friendly|warm|encourag|gentle/.test(feelWords) ? "warm" : /serious|efficient/.test(feelWords) ? "efficient" : "calm";
-  const colour = pasted ? undefined : pack === "payments" ? "green" : tone === "warm" ? (/gentle|personal|private/.test(`${feelWords} ${pb?.promise ?? ""}`.toLowerCase()) ? "plum" : "coral") : tone === "efficient" ? "blue" : "teal";
-  const colourBullets = (c: (typeof COLOURS)[number]) => [`${c.label} ${c.hex}: ${c.says}`, /Older|Low vision/.test(access) ? "AAA contrast for text" : "AA contrast for text", tone === "warm" ? "Humanist font, round corners" : "Humanist font, soft corners"];
+  const colour = pasted ? undefined : pack === "payments" ? "green" : tone === "warm" ? (/gentle|personal|private/.test(`${feelWords} ${pb?.who ?? ""} ${pb?.must ?? ""} ${pb?.promise ?? ""}`.toLowerCase()) ? "plum" : "coral") : tone === "efficient" ? "blue" : "teal";
+  const colourBullets = (c: (typeof COLOURS)[number]) => [`${c.label} ${c.hex}: ${c.says}`, /Older|Low vision/.test(access) || /\bAAA\b/.test(pb?.must ?? "") ? "AAA contrast for text" : "AA contrast for text", tone === "warm" ? "Humanist font, round corners" : "Humanist font, soft corners"];
   const shortForms = forms.includes("Short") && !forms.includes("Long");
   const stepForms = forms.includes("Long");
   const suggestions: BriefSuggestion[] = [
     pick("direction", {
       title: tone === "warm" ? "Friendly and warm" : tone === "efficient" ? "Serious and efficient" : "Calm and reassuring",
       bullets: [phone ? "Phone first: one column, big tap targets" : "Desktop first, still works on a phone", access.includes("Older") ? "Larger text and generous spacing" : access.includes("hurry") ? "One main action per screen, nothing to hunt for" : "Comfortable spacing"],
-      why: `You said ${feel.toLowerCase()}, and what matters most is ${goal}; the look should make that easy, not loud.`,
+      why: `You said ${feel.toLowerCase()}, and what matters most is ${goal}; the look should do that quietly, not loudly.`,
       choices: [{ id: "calm", label: "Calm and reassuring" }, { id: "warm", label: "Friendly and warm" }, { id: "efficient", label: "Serious and efficient" }],
       recommended: tone,
     }),

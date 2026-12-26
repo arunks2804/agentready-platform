@@ -12,7 +12,7 @@ import { useSession } from "../session";
 import { useToast } from "../toast";
 import { plainError } from "./DesignSystemPages";
 
-// Against the company's north star only when the company's goals are in use; otherwise against the product brief.
+// Against the company's north star only when the company's goals are in use; otherwise against the design system brief.
 const FIT_LABEL = { fits: "Fits the north star", unclear: "Not sure yet", conflict: "Doesn't match the north star" } as const;
 const FIT_LABEL_BRIEF = { fits: "Clear brief", unclear: "Not sure yet", conflict: "Doesn't match the brief" } as const;
 const FIT_TONE = { fits: "t-sage", unclear: "t-honey", conflict: "t-rose" } as const;
@@ -210,7 +210,7 @@ function Brief({ draft }: { draft: Draft }) {
       </header>
       {st.product && Object.values(st.product).some((v) => typeof v === "string" && v.trim()) && (
         <details className="card card-pad small" style={{ marginBottom: 14 }}>
-          <summary>What you're building (the agent works to this)</summary>
+          <summary>Design system brief (the agent works to this)</summary>
           <div style={{ marginTop: 10 }}><ProductBriefView b={st.product} /></div>
         </details>
       )}

@@ -9,19 +9,32 @@ import { titleFromPrd } from "../prdTemplate";
 import { changes, draftChangelog } from "../standards/changelog";
 import { fakeApi, renderWith } from "./render";
 
-describe("Product brief", () => {
+describe("Design system brief", () => {
   it("encourages without blocking, and says when it's enough", () => {
-    expect(briefStatus(emptyBrief())).toMatch(/Good start/);
-    expect(briefStatus({ ...emptyBrief(), who: "Carers", promise: "No missed doses", feel: "Calm" })).toMatch(/Enough to begin/);
+    expect(briefStatus(emptyBrief())).toMatch(/Optional/);
+    expect(briefStatus({ ...emptyBrief(), who: "Carers", feel: "Calm", apps: "Phone app" })).toMatch(/Enough to begin/);
   });
 
   it("lets the agent fill the lines and marks its guesses", async () => {
-    const draftProductBrief = vi.fn().mockResolvedValue({ who: "Family caregivers", promise: "Never miss a dose", feel: "Calm", apps: "Phone app", focus: "Doses on time", assumed: ["apps"] });
+    const draftProductBrief = vi.fn().mockResolvedValue({ who: "Family caregivers", feel: "Calm", apps: "Phone app", must: "Large text", avoid: "Alarming red", assumed: ["apps"] });
     const onChange = vi.fn();
     renderWith(<ProductBriefFields name="CareCircle" description="Medicine reminders" value={emptyBrief()} onChange={onChange} />, { api: fakeApi({ draftProductBrief }), roles: ["design-lead"] });
     await userEvent.click(screen.getByRole("button", { name: /Help me fill these/ }));
     expect(draftProductBrief).toHaveBeenCalledWith({ name: "CareCircle", description: "Medicine reminders", product_brief: emptyBrief() });
-    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ who: "Family caregivers", focus: "Doses on time" }));
+    expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ who: "Family caregivers", avoid: "Alarming red" }));
+  });
+
+  it("is optional: who it serves defaults to just this design system, and the lines can be hidden again", async () => {
+    const onChange = vi.fn();
+    renderWith(<ProductBriefFields name="X" description="" value={emptyBrief()} onChange={onChange} />, { api: fakeApi({}), roles: ["design-lead"] });
+    expect(screen.getByRole("radio", { name: "Just this design system" })).toHaveAttribute("aria-checked", "true");
+    await userEvent.click(screen.getByRole("radio", { name: "The whole company" }));
+    expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "company", use_company: true }));
+    await userEvent.click(screen.getByRole("button", { name: /Fill them myself/ }));
+    expect(screen.getByPlaceholderText(/Large text and AA contrast/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: /Hide/ }));
+    expect(screen.queryByPlaceholderText(/Large text and AA contrast/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Fill them myself/ })).toBeInTheDocument();
   });
 });
 

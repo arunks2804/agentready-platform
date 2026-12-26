@@ -478,7 +478,7 @@ paths:
                   - $ref: "#/components/schemas/ProductBrief"
                   - type: object
                     properties:
-                      assumed: { type: array, items: { type: string, enum: [who, promise, feel, apps, focus] } }
+                      assumed: { type: array, items: { type: string, enum: [who, feel, apps, must, avoid] } }
         "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
@@ -788,14 +788,17 @@ components:
         approved_by: { type: string, readOnly: true }
     ProductBrief:
       type: object
-      description: What's being built, in five short lines; agents work to it instead of the company's other goals.
+      description: "The design system brief (kept as product_brief in the API): who the screens are for, how they feel, the apps, must-haves and what to avoid. Every line is optional."
       properties:
-        who: { type: string, maxLength: 400, description: "Who it's for" }
-        promise: { type: string, maxLength: 400, description: The one thing it promises them }
-        feel: { type: string, maxLength: 400, description: How it should feel }
+        who: { type: string, maxLength: 400, description: Who uses the screens made with it }
+        feel: { type: string, maxLength: 400, description: How they should feel }
         apps: { type: string, maxLength: 400, description: The apps it covers }
-        focus: { type: string, maxLength: 400, description: "What matters most now: the north star" }
-        use_company: { type: boolean, description: "Also give agents the company's goals and products" }
+        must: { type: string, maxLength: 400, description: "Must-haves: accessibility level, brand rules" }
+        avoid: { type: string, maxLength: 400, description: What it should avoid }
+        promise: { type: string, maxLength: 400, description: "Older briefs only: the one thing the product promises" }
+        focus: { type: string, maxLength: 400, description: "Older briefs only: what matters most now" }
+        scope: { type: string, enum: [system, group, company], description: "Who it serves: just this design system (default), a division or group of products, or the whole company" }
+        use_company: { type: boolean, description: "True when scope is company: agents also get the company's goals and products" }
     SavedTalk:
       type: object
       required: [name]

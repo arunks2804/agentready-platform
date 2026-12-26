@@ -867,19 +867,28 @@ export interface components {
             readonly at?: string;
             readonly approved_by?: string;
         };
-        /** @description What's being built, in five short lines; agents work to it instead of the company's other goals. */
+        /** @description The design system brief (kept as product_brief in the API): who the screens are for, how they feel, the apps, must-haves and what to avoid. Every line is optional. */
         ProductBrief: {
-            /** @description Who it's for */
+            /** @description Who uses the screens made with it */
             who?: string;
-            /** @description The one thing it promises them */
-            promise?: string;
-            /** @description How it should feel */
+            /** @description How they should feel */
             feel?: string;
             /** @description The apps it covers */
             apps?: string;
-            /** @description What matters most now: the north star */
+            /** @description Must-haves: accessibility level, brand rules */
+            must?: string;
+            /** @description What it should avoid */
+            avoid?: string;
+            /** @description Older briefs only: the one thing the product promises */
+            promise?: string;
+            /** @description Older briefs only: what matters most now */
             focus?: string;
-            /** @description Also give agents the company's goals and products */
+            /**
+             * @description Who it serves: just this design system (default), a division or group of products, or the whole company
+             * @enum {string}
+             */
+            scope?: "system" | "group" | "company";
+            /** @description True when scope is company: agents also get the company's goals and products */
             use_company?: boolean;
         };
         SavedTalk: {
@@ -2186,7 +2195,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProductBrief"] & {
-                        assumed?: ("who" | "promise" | "feel" | "apps" | "focus")[];
+                        assumed?: ("who" | "feel" | "apps" | "must" | "avoid")[];
                     };
                 };
             };

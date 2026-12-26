@@ -4,10 +4,11 @@ import { DOMAIN_PACKS } from "../mock/domains";
 import * as S from "../mock/standards";
 
 const company = S.company();
+const by0 = (b: { suggestions: { area: string }[] }) => b.suggestions.find((s) => s.area === "brand");
 const turn = (description: string, extra = {}) => ({ name: "X", description, answers: [], choices: {}, chat: [], ...extra });
 
 describe("demo design brief", () => {
-  const withCompany = { product_brief: { who: "", promise: "", feel: "", apps: "", focus: "", use_company: true } };
+  const withCompany = { product_brief: { who: "", feel: "", apps: "", must: "", avoid: "", scope: "company" as const, use_company: true } };
 
   it("asks a designer's questions first and checks the north star when asked to use the company's goals", () => {
     const b = localBrief(turn("Dating for cat owners at the clinic, with appointments for health checks", withCompany), company, DOMAIN_PACKS, S.catalog());
@@ -41,15 +42,17 @@ describe("demo design brief", () => {
     for (const s of b.suggestions) expect(s.choices.map((c) => c.id)).toContain(s.recommended);
   });
 
-  it("works to the product brief, not the company, unless the box is ticked", () => {
-    const pb = { who: "Women 18 to 60, mostly on phones", promise: "Small healthy habits every day, private to you", feel: "Gentle, warm, encouraging", apps: "Phone app (Android and iPhone)", focus: "Days a week people complete their routine" };
+  it("works to the design system brief, not the company, unless it serves the whole company", () => {
+    const pb = { who: "Women 18 to 60, mostly on phones", feel: "Gentle, warm, encouraging", apps: "Phone app (Android and iPhone)", must: "Health details kept private; AAA contrast", avoid: "Red for a missed day" };
     const answers = [
       { question: "How should it feel?", answer: "Friendly and warm" },
       { question: "What are the forms like?", answer: "Short and simple; Sensitive personal data" },
     ];
     const b = localBrief(turn("A private wellness companion: routine, meals, cycle and mood", { product_brief: pb, answers }), company, DOMAIN_PACKS, S.catalog());
     expect(b.understanding).not.toContain(company.north_star!);
-    expect(b.understanding).toContain("days a week people complete their routine");
+    expect(b.understanding).toContain("It must have: health details kept private");
+    expect(b.understanding).toContain("It should avoid: red for a missed day");
+    expect(JSON.stringify(by0(b))).toContain("AAA contrast for text");
     expect(b.understanding).toContain("Android and iPhone");
     expect(b.fit.note).not.toMatch(/north star directly/);
     const by = Object.fromEntries(b.suggestions.map((s) => [s.area, s]));

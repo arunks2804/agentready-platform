@@ -363,17 +363,25 @@ export interface BriefTurn {
   chat: ChatMessage[];
   product_brief?: ProductBrief;
 }
-/** What's being built, in five short lines: the north star agents work to instead of the company's other goals. */
+/** Who a design system serves: just itself (the default), a division or group of products, or the whole company. */
+export type BriefScope = "system" | "group" | "company";
+/**
+ * The design system brief (kept as `product_brief` in the API): who the screens are for, how they should feel, the apps,
+ * must-haves and what to avoid. Every line is optional.
+ */
 export interface ProductBrief {
-  who: string; // who it's for
-  promise: string; // the one thing it promises them
-  feel: string; // how it should feel
+  who: string; // who uses the screens made with it
+  feel: string; // how they should feel
   apps: string; // the apps it covers
-  focus: string; // what matters most now (the north star)
-  use_company?: boolean; // also give agents the company's goals and products
+  must: string; // must-haves: accessibility level, brand rules
+  avoid: string; // what it should avoid
+  promise?: string; // older briefs only
+  focus?: string; // older briefs only
+  scope?: BriefScope; // missing: just this design system
+  use_company?: boolean; // true when scope is "company"
 }
-export type ProductBriefLine = "who" | "promise" | "feel" | "apps" | "focus";
-export interface ProductBriefDraft extends Omit<ProductBrief, "use_company"> {
+export type ProductBriefLine = "who" | "feel" | "apps" | "must" | "avoid";
+export interface ProductBriefDraft extends Pick<ProductBrief, ProductBriefLine> {
   assumed: ProductBriefLine[]; // lines the agent had to guess
 }
 /** Saved with the design system when it's created from a brief. */

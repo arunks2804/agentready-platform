@@ -351,14 +351,14 @@ _BriefLine = Annotated[str, Field(min_length=2, max_length=300)]
 
 
 class ProductBriefDraft(BaseModel):
-    """The five lines of a product brief, drafted from a name and a sentence for the design lead to correct."""
+    """The lines of a design system brief, drafted from a name and a sentence for the design lead to correct."""
 
     who: _BriefLine
-    promise: _BriefLine
     feel: _BriefLine
     apps: _BriefLine
-    focus: _BriefLine
-    assumed: list[Literal["who", "promise", "feel", "apps", "focus"]] = Field(default_factory=list, max_length=5)
+    must: _BriefLine
+    avoid: _BriefLine
+    assumed: list[Literal["who", "feel", "apps", "must", "avoid"]] = Field(default_factory=list, max_length=5)
 
 
 Family = Literal[

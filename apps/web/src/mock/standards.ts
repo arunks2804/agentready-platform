@@ -197,7 +197,7 @@ const chartsDecision: DecisionRecord = {
 };
 
 type BaseVersion = Omit<DesignSystemVersion, "domains" | "styles">;
-// Bloomwell: a sample wellness phone app, made with the Design System agent from a product brief (not Nova's goals).
+// Bloomwell: a sample wellness phone app, made with the Design System agent from a design system brief (not Nova's goals).
 // Each with the reason the agent gave for adding it.
 const BLOOM_COMPONENTS: [string, string][] = [
   ["app_bar", "Phone app, so a top bar with the screen title and back"],
@@ -264,8 +264,8 @@ const bloomwellV1: BaseVersion = {
   rules: rules(["Health details stay private: never in notifications or previews on the lock screen.", "Encourage, never blame: no red for a missed day.", "Calories can be hidden, and are never shown to teens."]),
 };
 const bloomwellBrief: DesignSystem["brief"] = {
-  understanding: "You want Bloomwell for a private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant, for women 18 to 60, busy with work and family, mostly on phones, promising \"Small healthy habits every day, private to you\", on phone app (Android and iPhone). Success is: days a week people complete their routine.",
-  fit: { status: "fits", note: "I'll work to this brief, with \"Days a week people complete their routine\" as the thing that matters most, not Nova's other goals." },
+  understanding: "You want Bloomwell for a private wellness companion for women: daily routine, meals, movement, cycle, mood and reminders, with a gentle assistant, for women 18 to 60, busy with work and family, mostly on phones, feeling gentle, warm, encouraging, on phone app (Android and iPhone). It must have: health details kept private, never on the lock screen; large tap targets. It should avoid: red or blame for a missed day; diet-culture words.",
+  fit: { status: "fits", note: "I'll work to this brief, keeping the must-haves, not Nova's goals." },
   answers: [
     { question: "Who mostly uses it?", answer: "Customers or the public" },
     { question: "Where do they use it?", answer: "Mostly on a phone" },
@@ -348,7 +348,7 @@ const baseDesignSystems = (): (Omit<DesignSystem, "versions"> & { versions: Base
     decisions: [],
     used_by: [{ product: "bloomwell-app", name: "Bloomwell app", version: 1 }],
     brief: bloomwellBrief,
-    product_brief: { who: "Women 18 to 60, busy with work and family, mostly on phones", promise: "Small healthy habits every day, private to you", feel: "Gentle, warm, encouraging", apps: "Phone app (Android and iPhone)", focus: "Days a week people complete their routine" },
+    product_brief: { who: "Women 18 to 60, busy with work and family, mostly on phones", feel: "Gentle, warm, encouraging", apps: "Phone app (Android and iPhone)", must: "Health details kept private, never on the lock screen; large tap targets", avoid: "Red or blame for a missed day; diet-culture words", scope: "system" },
   },
 ];
 
