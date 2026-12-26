@@ -1,11 +1,11 @@
 // Demo stand-in for the Design System agent's brief: what it understood, a designer's questions, then a suggestion per
 // area. Matches words instead of calling a model, so it's predictable; the real agent reasons over the same inputs.
-import type { BriefArea, BriefSuggestion, BriefTurn, CompanyContext, DesignBrief, DomainPack, LibraryEntry } from "../api/standards";
+import type { BrandTokens, BriefArea, BriefSuggestion, BriefTurn, CompanyContext, DesignBrief, DomainPack, LibraryEntry, ProductBrief } from "../api/standards";
 
 const WORDS: Record<string, string[]> = {
   payments: ["pay", "merchant", "checkout", "receipt", "invoice", "payout", "card", "bank", "money", "fintech"],
   retail: ["shop", "store", "cart", "order", "loyalty", "stamp", "catalog", "ecommerce", "e-commerce"],
-  healthcare: ["health", "patient", "doctor", "clinic", "appointment", "medic", "care", "hospital", "therapy"],
+  healthcare: ["health", "patient", "doctor", "clinic", "appointment", "medic", "care", "hospital", "therapy", "wellness", "wellbeing", "fitness", "yoga", "workout", "meal", "sleep", "mood", "period", "cycle", "habit", "meditat"],
   energy: ["energy", "meter", "tariff", "solar", "emission", "electric", "carbon", "grid"],
   logistics: ["parcel", "delivery", "shipping", "warehouse", "tracking"],
   fleet: ["utv", "vehicle", "fleet", "trajectory", "geofence", "driver", "mobility", "telematics"],
@@ -42,97 +42,167 @@ const answerOf = (turn: BriefTurn, id: string) => {
   return turn.answers.find((a) => a.question === q?.text)?.answer ?? "";
 };
 
+// Brand colours the demo agent can suggest, and the feel or domain each fits.
+const COLOURS: { id: string; label: string; hex: string; says: string }[] = [
+  { id: "teal", label: "Soft teal", hex: "#0f766e", says: "calm, reads as care" },
+  { id: "coral", label: "Warm coral", hex: "#c2410c", says: "warm and encouraging" },
+  { id: "plum", label: "Soft plum", hex: "#8a4f7d", says: "gentle and personal" },
+  { id: "green", label: "Deep green", hex: "#1f7a5c", says: "steady, reads as money done right" },
+  { id: "blue", label: "Trust blue", hex: "#2563eb", says: "clear and dependable" },
+];
+const HEX = /#[0-9a-f]{6}\b/i;
+
+/** The brand a design system starts with, from the brief's brand and feel picks and the product brief: the colour,
+ *  and the words people used for greys, fonts and corners ("warm", "rounded font", "sharp corners"). */
+export function brandFromBrief(
+  brief: { choices?: Partial<Record<BriefArea, { label?: string; custom?: string }>>; chat?: { role: string; text: string }[] } | undefined,
+  pb: ProductBrief | undefined,
+  base: BrandTokens,
+): Partial<BrandTokens> {
+  const b = brief?.choices?.brand;
+  const said = (brief?.chat ?? []).filter((m) => m.role === "user").map((m) => m.text).join(" ");
+  const words = `${b?.custom ?? ""} ${b?.label ?? ""} ${brief?.choices?.direction?.custom ?? brief?.choices?.direction?.label ?? ""} ${pb?.feel ?? ""} ${said}`.toLowerCase();
+  const colour = (b?.custom ?? b?.label ?? "").match(HEX)?.[0] ?? COLOURS.find((c) => (b?.label ?? "").toLowerCase() === c.label.toLowerCase())?.hex ?? said.match(HEX)?.[0];
+  const out: Partial<BrandTokens> = {};
+  if (colour) out.primary = colour;
+  if (/\bwarm|cream|off-white|beige/.test(words)) out.neutral = "stone";
+  else if (/\bcool|crisp/.test(words)) out.neutral = "slate";
+  const font = /rounded (friendly )?font|rounded type|friendly font/.test(words) ? "rounded" : /serif/.test(words) && !/sans/.test(words) ? "serif" : /geometric/.test(words) ? "geometric" : /humanist|warm|friendly|gentle/.test(words) ? "humanist" : null;
+  if (font) [out.font_heading, out.font_body] = [font, font];
+  if (/round(ed)? corners|rounded|pill/.test(words)) out.radius = "round";
+  else if (/soft corners/.test(words)) out.radius = "soft";
+  else if (/sharp|square/.test(words)) out.radius = "square";
+  else if (/friendly|warm|gentle|playful/.test(words)) out.radius = "round"; // what the warm brand suggestion says
+  if (/spacious|airy|roomy/.test(words)) out.density = "spacious";
+  else if (/dense|compact/.test(words)) out.density = "compact";
+  return Object.fromEntries(Object.entries(out).filter(([k, v]) => v !== base[k as keyof BrandTokens]));
+}
+
 export function localBrief(turn: BriefTurn, company: CompanyContext, packs: DomainPack[], catalog: LibraryEntry[]): DesignBrief {
-  const about = `${turn.name} ${turn.description}`;
-  const own = packFor(`${company.north_star ?? ""} ${company.goals.map((g) => g.title).join(" ")}`);
+  const pb = turn.product_brief;
+  // The company's goals and products only when the person ticked "Also use the company's goals and products",
+  // as platform-api does for the real agent. Otherwise the product brief is the north star.
+  const useCompany = !!pb?.use_company;
+  const briefText = pb ? `${pb.who} ${pb.promise} ${pb.feel} ${pb.apps} ${pb.focus}` : "";
+  const about = `${turn.name} ${turn.description} ${briefText}`;
+  const own = useCompany ? packFor(`${company.north_star ?? ""} ${company.goals.map((g) => g.title).join(" ")}`) : null;
   const mine = packFor(about);
   const packName = (id: string | null) => packs.find((p) => p.id === id)?.name ?? id ?? "";
-  const top = company.goals.slice(0, 2).map((g) => g.title.toLowerCase()).join(" and ");
-  const star = company.north_star ? `${company.name}'s north star is "${company.north_star}"` : `${company.name} has no north star yet`;
-  const understanding = `${star}, and the goals that matter most are to ${top}. You want ${turn.name} for ${turn.description ? turn.description[0].toLowerCase() + turn.description.slice(1).replace(/\.$/, "") : "something you haven't described yet"}.${mine ? ` That reads like ${packName(mine).toLowerCase()}.` : ""}`;
+  const what = turn.description ? turn.description[0].toLowerCase() + turn.description.slice(1).replace(/\.$/, "") : "something you haven't described yet";
+  const lines = pb ? [pb.who && `for ${pb.who[0].toLowerCase()}${pb.who.slice(1)}`, pb.promise && `promising "${pb.promise}"`, pb.apps && `on ${pb.apps[0].toLowerCase()}${pb.apps.slice(1)}`].filter(Boolean).join(", ") : "";
+  const understanding = useCompany
+    ? `${company.north_star ? `${company.name}'s north star is "${company.north_star}"` : `${company.name} has no north star yet`}, and the goals that matter most are to ${company.goals.slice(0, 2).map((g) => g.title.toLowerCase()).join(" and ")}. You want ${turn.name} for ${what}.${mine ? ` That reads like ${packName(mine).toLowerCase()}.` : ""}`
+    : `You want ${turn.name} for ${what}${lines ? `, ${lines}` : ""}.${pb?.focus ? ` Success is: ${pb.focus[0].toLowerCase()}${pb.focus.slice(1)}.` : ""}${mine ? ` That's closest to ${packName(mine).toLowerCase()}.` : ""}`;
 
   const fit: DesignBrief["fit"] = !turn.description.trim()
-    ? { status: "unclear", note: "Tell me what it's for, in a sentence, so I can check it against the north star.", options: [] }
-    : mine && own && mine !== own
-      ? {
-          status: "conflict",
-          note: `${company.name} is about ${packName(own).toLowerCase()}, but this is ${packName(mine).toLowerCase()}. That's fine, but it changes what I suggest.`,
-          options: ["It's a new direction: update the north star", "It's a side product; keep the north star", "I typed the wrong thing"],
-        }
-      : { status: "fits", note: `It serves the north star directly, so I'll lean on ${company.name}'s existing goals.`, options: [] };
+    ? { status: "unclear", note: "Tell me what it's for, in a sentence, so I can work to it.", options: [] }
+    : !useCompany
+      ? { status: "fits", note: pb?.focus ? `I'll work to this brief, with "${pb.focus}" as the thing that matters most, not ${company.name}'s other goals.` : `I'll work to what you described, not ${company.name}'s other goals.`, options: [] }
+      : mine && own && mine !== own
+        ? {
+            status: "conflict",
+            note: `${company.name} is about ${packName(own).toLowerCase()}, but this is ${packName(mine).toLowerCase()}. That's fine, but it changes what I suggest.`,
+            options: ["It's a new direction: update the north star", "It's a side product; keep the north star", "I typed the wrong thing"],
+          }
+        : { status: "fits", note: `It serves the north star directly, so I'll lean on ${company.name}'s existing goals.`, options: [] };
 
   const talked = turn.answers.some((a) => a.answer.trim()) || turn.chat.some((m) => m.role === "user");
   if (!talked) return { understanding, fit, questions: DESIGNER_QUESTIONS, suggestions: [], model: "demo" };
 
-  const feel = answerOf(turn, "feel") || "Calm and reassuring";
-  const phone = answerOf(turn, "devices").includes("phone");
+  const feelAnswer = answerOf(turn, "feel");
+  const feel = feelAnswer || (pb?.feel ? pb.feel : "Calm and reassuring");
+  const feelWords = `${feelAnswer} ${pb?.feel ?? ""}`.toLowerCase();
+  const phone = answerOf(turn, "devices").includes("phone") || /phone|android|iphone|ios|mobile/i.test(pb?.apps ?? "");
   const data = answerOf(turn, "content").includes("data");
   const access = answerOf(turn, "access");
   const forms = answerOf(turn, "forms");
-  const pack = mine ?? own ?? "payments";
+  const team = answerOf(turn, "team");
+  const pack = mine ?? own; // no guess: no domain when nothing matches
+  const words = packs.find((p) => p.id === pack)?.words?.[0];
+  const pasted = turn.chat.filter((m) => m.role === "user").map((m) => m.text).join(" ").match(HEX)?.[0];
+  const goal = pb?.focus ? `"${pb.focus}"` : useCompany ? (company.goals[0]?.title.toLowerCase() ?? "your goals") : "what you described";
   const live = catalog.filter((c) => c.kind === "primary").slice(0, 3);
-  const pick = (area: BriefArea, s: Omit<BriefSuggestion, "area">): BriefSuggestion => {
+  // A suggestion with the details of each choice, so picking another one shows that choice's details, not ours.
+  type Choice = { id: string; label: string; bullets?: string[] };
+  const pick = (area: BriefArea, s: Omit<BriefSuggestion, "area" | "choices"> & { choices: Choice[] }): BriefSuggestion => {
     const p = turn.choices[area];
-    const chosen = p?.label && s.choices.find((c) => c.label === p.label);
-    return { area, ...s, recommended: chosen ? chosen.id : s.recommended, title: p?.custom ? p.custom : chosen ? chosen.label : s.title };
+    const chosen = p?.label ? s.choices.find((c) => c.label === p.label) : undefined;
+    const base = { area, ...s, choices: s.choices.map(({ id, label }) => ({ id, label })) };
+    if (p?.custom) return { ...base, title: p.custom, bullets: ["Your words: I follow them when I create the design system"] };
+    if (chosen && chosen.id !== s.recommended) return { ...base, recommended: chosen.id, title: chosen.label, bullets: chosen.bullets ?? s.bullets };
+    return base;
   };
-  const tone = feel.split(" ")[0].toLowerCase();
+  const tone = /friendly|warm|encourag|gentle/.test(feelWords) ? "warm" : /serious|efficient/.test(feelWords) ? "efficient" : "calm";
+  const colour = pasted ? undefined : pack === "payments" ? "green" : tone === "warm" ? (/gentle|personal|private/.test(`${feelWords} ${pb?.promise ?? ""}`.toLowerCase()) ? "plum" : "coral") : tone === "efficient" ? "blue" : "teal";
+  const colourBullets = (c: (typeof COLOURS)[number]) => [`${c.label} ${c.hex}: ${c.says}`, /Older|Low vision/.test(access) ? "AAA contrast for text" : "AA contrast for text", tone === "warm" ? "Humanist font, round corners" : "Humanist font, soft corners"];
+  const shortForms = forms.includes("Short") && !forms.includes("Long");
+  const stepForms = forms.includes("Long");
   const suggestions: BriefSuggestion[] = [
     pick("direction", {
-      title: feel,
-      bullets: [phone ? "Phone first: one column, big tap targets" : "Desktop first, still works on a phone", access.includes("Older") ? "Larger text and generous spacing" : "Comfortable spacing"],
-      why: `You said ${feel.toLowerCase()}; with ${company.goals[0]?.title.toLowerCase() ?? "your goals"} first, a quiet look builds trust.`,
+      title: tone === "warm" ? "Friendly and warm" : tone === "efficient" ? "Serious and efficient" : "Calm and reassuring",
+      bullets: [phone ? "Phone first: one column, big tap targets" : "Desktop first, still works on a phone", access.includes("Older") ? "Larger text and generous spacing" : access.includes("hurry") ? "One main action per screen, nothing to hunt for" : "Comfortable spacing"],
+      why: `You said ${feel.toLowerCase()}, and what matters most is ${goal}; the look should make that easy, not loud.`,
       choices: [{ id: "calm", label: "Calm and reassuring" }, { id: "warm", label: "Friendly and warm" }, { id: "efficient", label: "Serious and efficient" }],
-      recommended: tone === "friendly" ? "warm" : tone === "serious" ? "efficient" : "calm",
+      recommended: tone,
     }),
     pick("libraries", {
-      title: "shadcn/ui, with TanStack Table",
+      title: data ? "shadcn/ui, with TanStack Table" : "shadcn/ui",
       bullets: ["Open source, no licence cost", "Prototypes render it, so you see real screens", data ? "TanStack Table for the data-heavy screens" : "No table library until you need one"],
-      why: "It fits a small React team and costs nothing, which serves the cost and speed goals.",
+      why: team.includes("Material") ? "You already use Material UI; shadcn/ui is lighter, but keep MUI if the team knows it well." : `It fits React with Tailwind${team.includes("paid") ? " and has no licence cost, as you asked" : ""}.`,
       choices: live.map((c) => ({ id: c.id, label: c.name })),
-      recommended: live[0]?.id ?? "shadcn",
+      recommended: team.includes("Material") ? (live.find((c) => /material/i.test(c.name))?.id ?? live[0]?.id ?? "shadcn") : (live[0]?.id ?? "shadcn"),
     }),
-    pick("brand", {
-      title: pack === "healthcare" ? "Soft teal, rounded" : "Deep green, soft corners",
-      bullets: [pack === "healthcare" ? "Teal #0f766e: calm, reads as care" : "Green #1f7a5c: steady, reads as money done right", access ? "AAA contrast for text" : "AA contrast for text", "Humanist font for warmth"],
-      why: "Status colours (red, amber) stay for status only, so the brand colour never looks like an alarm.",
-      choices: [{ id: "teal", label: "Soft teal" }, { id: "green", label: "Deep green" }, { id: "blue", label: "Trust blue" }],
-      recommended: pack === "healthcare" ? "teal" : "green",
-    }),
+    pick("brand", pasted
+      ? { title: `Your colour ${pasted}`, bullets: [`Brand colour ${pasted}, from the chat`, "I check its contrast and fix shades automatically"], why: "Your own colours win over anything I suggest.", choices: [{ id: "pasted", label: `Your colour ${pasted}` }, ...COLOURS.map((c) => ({ id: c.id, label: c.label, bullets: colourBullets(c) }))], recommended: "pasted" }
+      : (() => {
+          const c = COLOURS.find((x) => x.id === colour)!;
+          return { title: `${c.label}, ${tone === "warm" ? "rounded" : "soft corners"}`, bullets: colourBullets(c), why: `${c.label} feels ${c.says.split(",")[0]}. Status colours (red, amber) stay for status only, so the brand colour never looks like an alarm.`, choices: COLOURS.map((x) => ({ id: x.id, label: x.label, bullets: colourBullets(x) })), recommended: c.id };
+        })()),
     pick("forms", {
-      title: forms.includes("Long") || forms.includes("Sensitive") ? "Step by step, saved as you go" : "Short, one page",
-      bullets: ["Labels above fields", "Errors under the field, in plain words", forms.includes("Sensitive") ? "Explain why each personal detail is needed" : "Only ask what you need"],
-      why: "Calm, clear forms lose fewer people, and errors that explain themselves cut support.",
-      choices: [{ id: "steps", label: "Step by step" }, { id: "single", label: "One page" }],
-      recommended: forms.includes("Long") || forms.includes("Sensitive") ? "steps" : "single",
+      title: stepForms ? "Step by step, saved as you go" : "Short, one page",
+      bullets: ["Labels above fields", "Errors under the field, in plain words", forms.includes("Sensitive") ? "Explain why each personal detail is needed, and keep it private" : "Only ask what you need"],
+      why: shortForms ? "You said forms are short, so one page is fastest." : stepForms ? "Long forms lose fewer people in steps, with progress saved." : "Calm, clear forms lose fewer people.",
+      choices: [
+        { id: "steps", label: "Step by step", bullets: ["One topic per step, progress shown", "Saved as you go", "Errors under the field, in plain words"] },
+        { id: "single", label: "One page", bullets: ["Everything on one short page", "Labels above fields", "Errors under the field, in plain words"] },
+      ],
+      recommended: stepForms ? "steps" : "single",
     }),
     pick("tables", {
       title: data ? "Compact with stripes" : "Roomy, few columns",
       bullets: [data ? "Compact rows, striped, numbers right-aligned" : "Comfortable rows, 3–5 columns", phone ? "On a phone, rows become cards" : "Sticky header on long lists"],
       why: data ? "You said screens are data-heavy; compact rows show more without scrolling." : "Simple screens don't need dense tables.",
-      choices: [{ id: "compact", label: "Compact with stripes" }, { id: "roomy", label: "Roomy" }],
+      choices: [
+        { id: "compact", label: "Compact with stripes", bullets: ["Compact rows, striped, numbers right-aligned", "Sticky header on long lists"] },
+        { id: "roomy", label: "Roomy", bullets: ["Comfortable rows, 3–5 columns", "On a phone, rows become cards"] },
+      ],
       recommended: data ? "compact" : "roomy",
     }),
     pick("domain", {
-      title: packName(pack),
-      bullets: [packs.find((p) => p.id === pack)?.summary ?? "Business items for your domain", "Sample items in the preview match your business"],
-      why: mine ? `What you described is ${packName(mine).toLowerCase()}.` : `${company.name}'s products are ${packName(own).toLowerCase()}.`,
-      choices: [...packs.filter((p) => p.id === pack), ...packs.filter((p) => p.id !== pack).slice(0, 2), { id: "none", name: "None" } as DomainPack].map((p) => ({ id: p.id, label: p.name })),
-      recommended: pack,
+      title: pack ? packName(pack) : "None",
+      bullets: pack ? [packs.find((p) => p.id === pack)?.summary ?? "Business items for your domain", "Sample items in the preview match your business"] : ["No domain pack fits closely, so none is added", "You can add one later on the Domain tab"],
+      why: pack ? (mine ? `What you described is closest to ${packName(mine).toLowerCase()}.` : `${company.name}'s products are ${packName(own).toLowerCase()}.`) : "Nothing you described matches a domain pack closely.",
+      choices: [...packs.filter((p) => p.id === pack), ...packs.filter((p) => p.id !== pack).slice(0, 2), { id: "none", name: "None", summary: "" } as DomainPack].map((p) => ({ id: p.id, label: p.name, bullets: p.id === "none" ? ["No domain pack", "Add one later on the Domain tab"] : [p.summary, "Sample items in the preview match it"] })),
+      recommended: pack ?? "none",
     }),
     pick("words", {
-      title: `${feel.split(" and ")[0]}, plain words`,
-      bullets: ["Short sentences, no jargon", pack === "healthcare" ? 'Say "appointment", avoid "encounter"' : 'Say "payout", avoid "disbursement"'],
+      title: tone === "efficient" ? "Clear and direct" : "Plain and warm",
+      bullets: ["Short sentences, no jargon", words ? `Say "${words.say}", avoid "${words.avoid}"` : 'Say "you", avoid "the user"', tone === "warm" ? "Encourage, never blame: \"Missed a day? Pick up today\"" : "Say what happened and what to do next"],
       why: "Plain words work for every reader and translate well.",
-      choices: [{ id: "plain", label: "Plain and warm" }, { id: "formal", label: "Formal" }],
-      recommended: "plain",
+      choices: [
+        { id: "plain", label: "Plain and warm", bullets: ["Short sentences, no jargon", "Encourage, never blame"] },
+        { id: "formal", label: "Formal", bullets: ["Complete sentences, polite and precise", "No slang or emoji"] },
+      ],
+      recommended: tone === "efficient" ? "formal" : "plain",
     }),
   ];
   const last = [...turn.chat].reverse().find((m) => m.role === "user");
   const reply = !last
     ? ""
-    : last.text.trim().endsWith("?")
-      ? "Demo mode can't reason about free questions. With real agents I answer from your north star, goals and answers, and change the suggestions if you ask."
-      : `Noted: "${last.text.slice(0, 120)}". I'll follow it when I create the design system. (Demo mode: the real agent also rewrites the suggestions to match.)`;
+    : pasted && last.text.includes(pasted)
+      ? `Got it: ${pasted} is the brand colour. I've put it in the brand suggestion.`
+      : last.text.trim().endsWith("?")
+        ? "Demo mode can't reason about free questions. With real agents I answer from your brief and answers, and change the suggestions if you ask."
+        : `Noted: "${last.text.slice(0, 120)}". I'll follow it when I create the design system. (Demo mode: the real agent also rewrites the suggestions to match.)`;
   return { understanding, fit, questions: [], suggestions, reply, model: "demo" };
 }

@@ -5,7 +5,7 @@ import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Pr
 import { allAreas, DOMAIN_PACKS } from "./domains";
 import * as S from "./standards";
 import { askComponent as askLocal } from "../pages/componentAsk";
-import { localBrief } from "./brief";
+import { brandFromBrief, localBrief } from "./brief";
 import { demoProviders, localGaps, localSpec } from "./componentAgent";
 import { createConnections } from "./connections";
 import { BY_ID } from "../prototype/componentCatalog";
@@ -103,8 +103,8 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       const id = body.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "design-system";
       if (systems.some((d) => d.id === id)) throw fail(409, "Conflict: a design system with that name already exists.");
       const base = S.designSystems()[0].versions[0];
-      const fromBrief = body.brief?.choices.brand?.custom?.match(HEX)?.[0] ?? { teal: "#0f766e", green: "#1f7a5c", blue: "#2563eb" }[(body.brief?.choices.brand?.label ?? "").split(" ").pop()?.toLowerCase() ?? ""];
-      const primary = (body.start === "import" && body.guidelines?.match(HEX)?.[0]) || fromBrief || (body.start === "agent" ? "#2563eb" : "#4f46e5");
+      const fromBrief = body.brief ? brandFromBrief(body.brief, body.product_brief, base.brand) : {};
+      const primary = (body.start === "import" && body.guidelines?.match(HEX)?.[0]) || fromBrief.primary || (body.start === "agent" ? "#2563eb" : "#4f46e5");
       const briefPack = DOMAIN_PACKS.find((p) => p.name === body.brief?.choices.domain?.label)?.id;
       if (body.start === "copy") {
         const from = systems.find((x) => x.id === body.from);
@@ -124,8 +124,17 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
         state: "draft",
         published_at: undefined,
         published_by: undefined,
-        changelog: [body.brief ? "Created by the Design System agent from the brief you agreed with it." : body.start === "agent" ? "Proposed by the Design System agent from Nova's goals." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
-        brand: { ...base.brand, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
+        changelog: [body.brief ? "Created by the Design System agent from the brief you agreed with it." : body.start === "agent" ? body.product_brief?.use_company ? "Proposed by the Design System agent from Nova's goals." : "Proposed by the Design System agent from what you described." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
+        brand: { ...base.brand, ...fromBrief, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
+        // A new design system gets its own words: general ones, plus the chosen domain's; not another system's list.
+        voice: body.start === "manual" ? clone(base.voice) : {
+          tone: (body.brief?.choices.direction?.label ?? body.product_brief?.feel ?? "Clear").split(/,| and /).map((t) => t.trim()).filter(Boolean).map((t) => t[0].toUpperCase() + t.slice(1)).slice(0, 3),
+          use: [
+            { say: "Turn on", avoid: "Enable, Activate" },
+            { say: "Couldn't save your changes", avoid: "Error 500, Failed to process", why: "Say what happened in plain words." },
+            ...(DOMAIN_PACKS.find((p) => p.id === briefPack)?.words ?? []).map((w) => ({ ...w })),
+          ],
+        },
         libraries: base.libraries.map((l) => ({ ...l, status: l.library === "none" ? "guidance" : "proposed", reason: body.start === "manual" ? "Platform default; change it if you prefer another." : l.reason })),
         components: base.components.map((c) => ({ ...c, status: "proposed" })),
         rules: base.rules.filter((r) => r.source === "platform"),

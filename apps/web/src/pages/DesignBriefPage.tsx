@@ -12,7 +12,9 @@ import { useSession } from "../session";
 import { useToast } from "../toast";
 import { plainError } from "./DesignSystemPages";
 
+// Against the company's north star only when the company's goals are in use; otherwise against the product brief.
 const FIT_LABEL = { fits: "Fits the north star", unclear: "Not sure yet", conflict: "Doesn't match the north star" } as const;
+const FIT_LABEL_BRIEF = { fits: "Clear brief", unclear: "Not sure yet", conflict: "Doesn't match the brief" } as const;
 const FIT_TONE = { fits: "t-sage", unclear: "t-honey", conflict: "t-rose" } as const;
 const FIT_QUESTION = "How does this fit the north star?";
 
@@ -222,13 +224,13 @@ function Brief({ draft }: { draft: Draft }) {
 
       <div className="brief-split">
         <div className="stack-lg" style={{ minWidth: 0 }}>
-          {!b && turn.isPending && <Thinking elapsed={elapsed} what="Reading your north star, goals and products" />}
+          {!b && turn.isPending && <Thinking elapsed={elapsed} what={st.product?.use_company ? "Reading your north star, goals and products" : "Reading what you are building"} />}
           {b && (
             <section className="card card-pad stack" aria-labelledby="b-understood">
               <h2 id="b-understood" className="brief-h"><Sparkles size={16} aria-hidden /> What I understood</h2>
               <p style={{ margin: 0, lineHeight: 1.55 }}>{b.understanding}</p>
               <div className={`brief-fit ${b.fit.status}`}>
-                <span className={`pill ${FIT_TONE[b.fit.status]}`}><Compass aria-hidden /> {FIT_LABEL[b.fit.status]}</span>
+                <span className={`pill ${FIT_TONE[b.fit.status]}`}><Compass aria-hidden /> {(st.product?.use_company ? FIT_LABEL : FIT_LABEL_BRIEF)[b.fit.status]}</span>
                 <p className="small" style={{ margin: 0 }}>{b.fit.note}</p>
                 {!!b.fit.options?.length && (
                   <div className="row-wrap" style={{ gap: 6 }}>
