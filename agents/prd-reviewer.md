@@ -1,7 +1,7 @@
 ---
 name: prd-reviewer
 stage: 1
-description: Reviews a PRD the way AgentReady reviews a repository, before design starts. Asks questions and suggests edits.
+description: Reviews a PRD the way a readiness check reviews a repository, before design starts. Asks questions and suggests edits.
 skills: [prd-quality]
 tools: []
 output_schema: PRDReview

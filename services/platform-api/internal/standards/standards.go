@@ -6,6 +6,7 @@ package standards
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -21,6 +22,7 @@ const (
 	KindDesignSystem = "design_system"
 	KindTechProfile  = "tech_profile"
 	KindProduct      = "product"
+	KindTalk         = "talk" // a person's unfinished talks with the Design System agent
 )
 
 // DomainAreas are the component groups a domain pack can add to.
@@ -209,7 +211,20 @@ type DesignSystem struct {
 	// Brief is what the design lead agreed with the agent before it was created: its understanding, the answers,
 	// and the choice per area with the agent's reasons. Shown on the design system so people see why.
 	Brief json.RawMessage `json:"brief,omitempty"`
+	// Job is the agent creating this design system in the background, until it finishes. Nil when there's none.
+	Job *Job `json:"job,omitempty"`
 }
+
+// Job is an agent working on a design system on the server, so closing the browser doesn't stop it.
+type Job struct {
+	State     string          `json:"state"` // creating or failed
+	Error     string          `json:"error,omitempty"`
+	StartedAt string          `json:"started_at"`
+	Input     json.RawMessage `json:"input,omitempty"` // what Retry runs again; never sent to browsers
+}
+
+// ErrCreating means the agent is still creating the design system, so it can't be changed yet.
+var ErrCreating = errors.New("the agent is still creating this design system; wait for it to finish")
 
 type TPVersion struct {
 	Version     int             `json:"version"`

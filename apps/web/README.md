@@ -1,6 +1,6 @@
 # web
 
-The AgentReady web app (React, TypeScript, Vite). Screens follow `docs/design/UX.md`.
+The Shipyard web app (React, TypeScript, Vite). Screens follow `docs/design/UX.md`.
 
 Needs Node 20.19+ (`brew install node@24`).
 

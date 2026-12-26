@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, Pin, Product, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, SavedTalk, Product, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -57,6 +57,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
       }
       throw new ApiError(res.status, title, detail);
     }
+    if (res.status === 204) return undefined as T;
     return (await res.json()) as T;
   }
   /** A map tile the platform fetched from a provider, as a data: URL for the sandboxed preview; null if it can't. */
@@ -106,6 +107,11 @@ export function createApi(getToken: TokenSource, base = "/api") {
     getDesignSystem: (id: string) => call<DesignSystem>("GET", `/v1/design-systems/${encodeURIComponent(id)}`),
     createDesignSystem: (body: NewDesignSystem) => call<DesignSystem>("POST", "/v1/design-systems", body),
     designBrief: (body: BriefTurn) => call<DesignBrief>("POST", "/v1/design-systems/brief", body),
+    retryDesignSystem: (id: string) => call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/retry`),
+    listTalks: () => call<SavedTalk[]>("GET", "/v1/design-system-talks"),
+    getTalk: (key: string) => call<SavedTalk>("GET", `/v1/design-system-talks/${encodeURIComponent(key)}`),
+    saveTalk: (key: string, body: Pick<SavedTalk, "name" | "description" | "state">) => call<SavedTalk>("PUT", `/v1/design-system-talks/${encodeURIComponent(key)}`, body),
+    deleteTalk: (key: string) => call<void>("DELETE", `/v1/design-system-talks/${encodeURIComponent(key)}`),
     saveDesignSystemDraft: (id: string, body: DesignSystemDraft) => call<DesignSystem>("PATCH", `/v1/design-systems/${encodeURIComponent(id)}/draft`, body),
     discardDesignSystemDraft: (id: string) => call<DesignSystem>("DELETE", `/v1/design-systems/${encodeURIComponent(id)}/draft`),
     publishDesignSystem: (id: string, changelog: string[]) => call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/publish`, { changelog }),
@@ -127,6 +133,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
     saveTechProfileDraft: (id: string, choices: TechChoice[]) => call<TechProfile>("PATCH", `/v1/tech-profiles/${encodeURIComponent(id)}/draft`, { choices }),
     publishTechProfile: (id: string, changelog: string[]) => call<TechProfile>("POST", `/v1/tech-profiles/${encodeURIComponent(id)}/publish`, { changelog }),
     listProducts: () => call<Product[]>("GET", "/v1/products"),
+    createProduct: (body: NewProduct) => call<Product>("POST", "/v1/products", body),
     getProduct: (id: string) => call<Product>("GET", `/v1/products/${encodeURIComponent(id)}`),
     setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[] }) =>
       call<Product>("PATCH", `/v1/products/${encodeURIComponent(id)}`, body),

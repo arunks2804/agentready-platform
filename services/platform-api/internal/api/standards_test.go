@@ -179,8 +179,11 @@ func TestCreateDesignSystemByAgent(t *testing.T) {
 	for _, k := range []string{"company", "products", "catalog", "domains"} {
 		require.NotEmpty(t, in[k], k)
 	}
+	require.Equal(t, "creating", decodeDS(t, rec.Body.Bytes()).Job.State, "it answers at once; the agent works in the background")
 
+	rec = do(h, "GET", "/v1/design-systems/loyalty", "dl", nil)
 	d := decodeDS(t, rec.Body.Bytes())
+	require.Nil(t, d.Job, "the agent finished")
 	v := d.Versions[0]
 	require.Equal(t, "agent", d.Source)
 	require.Equal(t, "#0f766e", v.Brand["primary"])
@@ -208,13 +211,44 @@ func TestCreateDesignSystemByAgent(t *testing.T) {
 	require.True(t, found)
 }
 
-func TestImportNeedsGuidelinesAndAgentFailureIs502(t *testing.T) {
+func TestImportNeedsGuidelinesAndAgentFailureCanBeRetried(t *testing.T) {
 	_, or, h := setup()
 	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "X", "start": "import"}).Code)
 	or.taskErr = context.DeadlineExceeded
 	rec := do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "X", "start": "import", "guidelines": "Primary #ff0000"})
-	require.Equal(t, http.StatusBadGateway, rec.Code)
-	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/design-systems/x", "dl", nil).Code, "nothing saved")
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = do(h, "GET", "/v1/design-systems/x", "dl", nil)
+	d := decodeDS(t, rec.Body.Bytes())
+	require.Equal(t, "failed", d.Job.State, "the design system is kept, with why it failed")
+	require.Contains(t, d.Job.Error, "too long")
+	require.NotContains(t, rec.Body.String(), "Primary #ff0000", "the saved input never goes to browsers")
+
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/design-systems/x/retry", "pm", nil).Code)
+	or.taskErr, or.taskOut = nil, json.RawMessage(proposal)
+	rec = do(h, "POST", "/v1/design-systems/x/retry", "dl", nil)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	d = decodeDS(t, do(h, "GET", "/v1/design-systems/x", "dl", nil).Body.Bytes())
+	require.Nil(t, d.Job)
+	require.Equal(t, "#0f766e", d.Versions[0].Brand["primary"])
+	require.Contains(t, string(or.tasks[len(or.tasks)-1].Input), "Primary #ff0000", "Retry sends the same guidelines")
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/design-systems/x/retry", "dl", nil).Code, "nothing left to retry")
+}
+
+func TestNoEditsWhileTheAgentIsCreating(t *testing.T) {
+	_, or, s := setupServer()
+	var pending func()
+	s.RunJob = func(id, started string, in createJob) { pending = func() { s.runCreate(id, started, in) } }
+	h := s.Routes()
+	or.taskOut = json.RawMessage(proposal)
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "Care", "start": "agent", "description": "Health"}).Code)
+	draft := map[string]any{"styles": map[string]any{"table": map[string]string{"density": "compact"}}}
+	rec := do(h, "PATCH", "/v1/design-systems/care/draft", "dl", draft)
+	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Contains(t, rec.Body.String(), "still creating")
+	require.Equal(t, http.StatusConflict, do(h, "POST", "/v1/design-systems/care/publish", "dl", map[string]any{"changelog": []string{"x"}}).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/design-systems/care/retry", "dl", nil).Code, "it hasn't failed")
+	pending()
+	require.Equal(t, http.StatusOK, do(h, "PATCH", "/v1/design-systems/care/draft", "dl", draft).Code)
 }
 
 func TestAskComponent(t *testing.T) {
@@ -294,7 +328,7 @@ func TestCreateFromBriefKeepsIt(t *testing.T) {
 	var in map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(or.tasks[0].Input, &in))
 	require.Contains(t, string(in["brief"]), "Healthcare")
-	d := decodeDS(t, rec.Body.Bytes())
+	d := decodeDS(t, do(h, "GET", "/v1/design-systems/care", "dl", nil).Body.Bytes())
 	require.Contains(t, string(d.Brief), "A health app.")
 	require.Contains(t, d.Versions[0].Changelog[0], "brief")
 	rec = do(h, "GET", "/v1/design-systems/care", "dl", nil)
@@ -425,4 +459,60 @@ func TestCreateDesignSystemFromACopy(t *testing.T) {
 	require.Equal(t, "draft", d.Versions[0].State)
 	require.Contains(t, d.Versions[0].Changelog[0], "Nova Merchant v2")
 	require.NotEmpty(t, d.Versions[0].Components)
+}
+
+func TestCreateProduct(t *testing.T) {
+	_, _, h := setup()
+	body := map[string]any{"name": "CareCircle", "description": "A health app for people who manage medicines for a family member.", "kind": "new"}
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/products", "dl", body).Code, "a design lead can't add products")
+	rec := do(h, "POST", "/v1/products", "pm", body)
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var p standards.Product
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &p))
+	require.Equal(t, "carecircle", p.ID)
+	require.Empty(t, p.Repos)
+	require.Nil(t, p.DesignSystem)
+	require.NotNil(t, p.Addons)
+	require.Equal(t, http.StatusOK, do(h, "GET", "/v1/products/carecircle", "viewer", nil).Code)
+	require.Equal(t, http.StatusConflict, do(h, "POST", "/v1/products", "pm", body).Code, "same name twice")
+
+	for _, bad := range []map[string]any{
+		{"name": "", "description": "Something useful for people.", "kind": "new"},
+		{"name": "X", "description": "short", "kind": "new"},
+		{"name": "X", "description": "Something useful for people.", "kind": "maybe"},
+		{"name": "X", "description": "Something useful for people.", "kind": "existing"},
+		{"name": "X", "description": "Something useful for people.", "kind": "new", "repos": []string{"a"}},
+		{"name": "X", "description": "Something useful for people.", "kind": "existing", "repos": []string{"../etc"}},
+	} {
+		require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/products", "pm", bad).Code, bad)
+	}
+	rec = do(h, "POST", "/v1/products", "pm", map[string]any{"name": "Care Portal", "description": "The clinic staff portal for CareCircle.", "kind": "existing", "repos": []string{"care-portal-web", "acme/care-api"}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+}
+
+func TestSavedTalks(t *testing.T) {
+	_, or, h := setup()
+	state := map[string]any{"answered": []map[string]string{{"question": "Who?", "answer": "Older adults"}}}
+	body := map[string]any{"name": "CareCircle", "description": "Calm screens", "state": state}
+	require.Equal(t, http.StatusForbidden, do(h, "PUT", "/v1/design-system-talks/carecircle", "pm", body).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "PUT", "/v1/design-system-talks/other", "dl", body).Code, "key must match the name")
+	require.Equal(t, http.StatusBadRequest, do(h, "PUT", "/v1/design-system-talks/carecircle", "dl", map[string]any{"name": "CareCircle"}).Code)
+	require.Equal(t, http.StatusOK, do(h, "PUT", "/v1/design-system-talks/carecircle", "dl", body).Code)
+	state["answered"] = []map[string]string{{"question": "Who?", "answer": "Caregivers too"}}
+	require.Equal(t, http.StatusOK, do(h, "PUT", "/v1/design-system-talks/carecircle", "dl", body).Code, "saving again replaces it")
+
+	rec := do(h, "GET", "/v1/design-system-talks", "dl", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var list []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &list))
+	require.Len(t, list, 1)
+	require.Nil(t, list[0]["state"], "the list leaves out the conversation")
+	rec = do(h, "GET", "/v1/design-system-talks/carecircle", "dl", nil)
+	require.Contains(t, rec.Body.String(), "Caregivers too")
+
+	// Creating the design system ends the talk.
+	or.taskOut = json.RawMessage(proposal)
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "CareCircle", "start": "agent", "description": "Calm"}).Code)
+	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/design-system-talks/carecircle", "dl", nil).Code)
+	require.Equal(t, http.StatusNoContent, do(h, "DELETE", "/v1/design-system-talks/nothing", "dl", nil).Code)
 }

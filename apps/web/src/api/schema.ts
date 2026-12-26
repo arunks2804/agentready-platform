@@ -325,7 +325,13 @@ export interface paths {
         /** Design systems, with the products that use them */
         get: operations["listDesignSystems"];
         put?: never;
-        /** Create a design system from the defaults, or have the Design System agent propose or import one (design-lead; waits for the agent) */
+        /**
+         * Create a design system from the defaults or a copy, or have the Design System agent propose or import one (design-lead)
+         * @description For an agent or import start, the design system is saved at once from the platform defaults with
+         *     `job: {state: creating}`; the agent works in the background (closing the browser doesn't stop it) and its draft
+         *     replaces the defaults when it finishes. If it fails, `job.state` is `failed` with a reason; see retryDesignSystem.
+         *     Nobody can edit, decide or publish while it's creating.
+         */
         post: operations["createDesignSystem"];
         delete?: never;
         options?: never;
@@ -366,6 +372,26 @@ export interface paths {
         head?: never;
         /** Change the draft (creates it from the current version); styles are checked against the component options, components need a known stage (later, planned, proposed, approved, built), and maps (up to 12 sources: builtin, provider or upload; uploads are PNG, JPEG, WebP, SVG or GeoJSON of about 600 KB at most) are checked */
         patch: operations["saveDesignSystemDraft"];
+        trace?: never;
+    };
+    "/v1/design-systems/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run the Design System agent again for a design system whose creation failed (design-lead)
+         * @description The agent runs in the background with the same inputs; the design system's job shows its progress.
+         */
+        post: operations["retryDesignSystem"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/design-systems/{id}/publish": {
@@ -448,6 +474,42 @@ export interface paths {
         /** Ask the Design System agent which components the products need that this design system doesn't have; nothing is saved */
         post: operations["checkComponentGaps"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/design-system-talks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** My unfinished talks with the Design System agent, newest first, without the conversation (design-lead) */
+        get: operations["listTalks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/design-system-talks/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One of my saved talks, with the conversation */
+        get: operations["getTalk"];
+        /** Save a talk as it goes, so closing the browser doesn't lose it; the key is the design system name's slug */
+        put: operations["saveTalk"];
+        post?: never;
+        /** Forget a saved talk (creating the design system also does) */
+        delete: operations["deleteTalk"];
         options?: never;
         head?: never;
         patch?: never;
@@ -548,7 +610,8 @@ export interface paths {
         /** Products and the standards they pin */
         get: operations["listProducts"];
         put?: never;
-        post?: never;
+        /** Add a product (pm or platform-admin); pin its design system and tech profile afterwards */
+        post: operations["createProduct"];
         delete?: never;
         options?: never;
         head?: never;
@@ -783,6 +846,17 @@ export interface components {
             /** Format: date-time */
             readonly at?: string;
             readonly approved_by?: string;
+        };
+        SavedTalk: {
+            readonly key?: string;
+            name: string;
+            description?: string;
+            /** @description The web app's conversation state, kept as given (up to 200 KB) */
+            state?: {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            readonly updated_at?: string;
         };
         NewDesignSystem: {
             name: string;
@@ -1737,6 +1811,31 @@ export interface operations {
             404: components["responses"]["Problem"];
         };
     };
+    retryDesignSystem: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Doc"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+        };
+    };
     publishDesignSystem: {
         parameters: {
             query?: never;
@@ -1915,6 +2014,99 @@ export interface operations {
             502: components["responses"]["Problem"];
         };
     };
+    listTalks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTalk"][];
+                };
+            };
+            403: components["responses"]["Problem"];
+        };
+    };
+    getTalk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTalk"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    saveTalk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SavedTalk"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SavedTalk"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+        };
+    };
+    deleteTalk: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            403: components["responses"]["Problem"];
+        };
+    };
     designBrief: {
         parameters: {
             query?: never;
@@ -2068,6 +2260,40 @@ export interface operations {
                 };
             };
             401: components["responses"]["Problem"];
+        };
+    };
+    createProduct: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    description: string;
+                    /** @enum {string} */
+                    kind: "new" | "existing";
+                    /** @description Required for existing products; empty for new ones */
+                    repos?: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description Created */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Doc"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     getProduct: {

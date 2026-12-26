@@ -1,4 +1,4 @@
-# AgentReady Platform
+# Shipyard
 
 Give it a PRD, and a team of specialised AI agents turns it into tested, reviewed, deployed software, after first making sure the services it touches are ready for agents to work on.
 

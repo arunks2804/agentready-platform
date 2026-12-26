@@ -121,7 +121,7 @@ type Result struct {
 func Test(ctx context.Context, client *http.Client, c Connection, key string) (Result, error) {
 	now := time.Now().UTC()
 	req := c.test(key).WithContext(ctx)
-	req.Header.Set("User-Agent", "AgentReady-platform/0.1 (key check)")
+	req.Header.Set("User-Agent", "Shipyard/0.1 (key check)")
 	res, err := client.Do(req)
 	if err != nil {
 		return Result{Note: "Couldn't reach " + c.Name + " to check the key; saved without a check.", At: now}, nil

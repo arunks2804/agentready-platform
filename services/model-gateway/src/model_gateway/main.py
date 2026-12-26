@@ -33,6 +33,8 @@ class ChatRequest(BaseModel):
     max_tokens: int = Field(2048, ge=1, le=32768)
     json_output: bool = False
     run_id: str | None = None
+    # The caller's whole budget for this request; the gateway won't start a model call it can't finish in time.
+    timeout_s: float | None = Field(None, ge=10, le=900)
 
 
 class Usage(BaseModel):
@@ -68,7 +70,7 @@ def create_app(
     registry = registry or Registry.from_url(os.environ.get("DATABASE_URL", "sqlite:///./model_gateway.db"))
     backend = backend or LiteLLMBackend()
     cooldowns = cooldowns or Cooldowns()
-    app = FastAPI(title="AgentReady model gateway", version="0.1.0")
+    app = FastAPI(title="Shipyard model gateway", version="0.1.0")
 
     @app.get("/healthz")
     def health():
@@ -106,6 +108,12 @@ def create_app(
             raise HTTPException(503, "no provider has a key")
 
         stats = {(s.model, s.version): s for s in registry.stats(req.agent)}
+        # A rough token count (about 3 characters a token): enough to skip models whose free tier can't take it.
+        prompt_est = sum(len(m.content) for m in req.messages) // 3 + 50
+        too_big = [m.name for m in pool if not m.fits(prompt_est, req.max_tokens)]
+        if len(pool) > 1:
+            pool = [m for m in pool if m.name not in too_big] or pool
+        deadline = time.monotonic() + req.timeout_s - 5 if req.timeout_s else None
 
         def candidates():
             out = []
@@ -134,6 +142,12 @@ def create_app(
             tried.add(c.model.name)
             provider = catalog.provider_of(c.model)
             started = time.monotonic()
+            timeout = c.model.call_timeout(req.max_tokens)
+            if deadline is not None:
+                timeout = min(timeout, deadline - started)
+                if timeout < 20:
+                    last_error, rate_limited_only = f"{last_error}; no time left to try another model", False
+                    break
             try:
                 out = await backend.complete(
                     c.model,
@@ -142,6 +156,7 @@ def create_app(
                     req.temperature,
                     req.max_tokens,
                     req.json_output,
+                    timeout_s=timeout,
                 )
             except (RateLimited, ProviderError) as e:
                 latency = int((time.monotonic() - started) * 1000)
@@ -159,7 +174,7 @@ def create_app(
                     latency_ms=latency,
                     error=last_error,
                 )
-                log.warning("provider call failed", extra={"model": c.model.name, "error": last_error})
+                log.warning("provider call failed: %s: %s", c.model.name, last_error[:200])
                 continue
             latency = int((time.monotonic() - started) * 1000)
             cost = estimate_cost(c.model, out.prompt_tokens, out.completion_tokens)

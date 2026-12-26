@@ -116,3 +116,30 @@ def test_feedback(client):
 def test_invalid_request_is_422(client):
     assert client.post("/v1/chat", json={**CHAT, "messages": []}).status_code == 422
     assert client.post("/v1/chat", json={**CHAT, "temperature": 5}).status_code == 422
+
+
+def test_too_large_skips_only_that_model(client, backend):
+    backend.behaviour = {"gpt-oss-120b": "large", "gpt-oss-20b": "large", "nemotron-super-120b": "error"}
+    body = client.post("/v1/chat", json={**CHAT, "model": None}).json()
+    assert body["model"] == "nemotron-lightning-30b"
+    # Groq isn't cooling down: a small request can still use it.
+    backend.behaviour = {"nemotron-super-120b": "rate", "nemotron-lightning-30b": "rate"}
+    assert client.post("/v1/chat", json=CHAT).json()["provider"] == "groq"
+
+
+def test_requests_too_big_for_the_free_tier_skip_those_models(client, backend):
+    big = {**CHAT, "max_tokens": 12000}
+    client.post("/v1/chat", json=big)
+    assert backend.calls and all(m.startswith("nemotron") for m, _ in backend.calls)
+
+
+def test_slow_models_get_time_for_long_answers(client, backend):
+    backend.behaviour = {"nemotron-lightning-30b": "error", "gpt-oss-120b": "error", "gpt-oss-20b": "error"}
+    client.post("/v1/chat", json={**CHAT, "max_tokens": 6000})
+    by_model = dict(zip([m for m, _ in backend.calls], backend.timeouts, strict=True))
+    assert by_model["nemotron-super-120b"] > 200, "6000 tokens at 25 a second needs more than 2 minutes"
+
+
+def test_the_callers_budget_caps_each_call(client, backend):
+    client.post("/v1/chat", json={**CHAT, "max_tokens": 6000, "timeout_s": 60})
+    assert backend.timeouts and backend.timeouts[0] <= 55

@@ -138,6 +138,12 @@ func (f *fakeOrch) Ask(_ context.Context, in orchestrator.AskInput) (orchestrato
 }
 
 func setup() (*fakeStore, *fakeOrch, http.Handler) {
+	st, or, s := setupServer()
+	return st, or, s.Routes()
+}
+
+// setupServer is setup with the Server itself; background agent jobs run before the request returns.
+func setupServer() (*fakeStore, *fakeOrch, *Server) {
 	st := &fakeStore{
 		runs:     map[string]db.RunDetail{runID: {Run: db.Run{ID: runID, Status: "waiting", CurrentStage: 1}}},
 		approval: db.Approval{ID: approvalID, RunID: runID, Stage: 1, Kind: "approval", Role: "pm", Status: "waiting", Version: 2},
@@ -152,7 +158,8 @@ func setup() (*fakeStore, *fakeOrch, http.Handler) {
 		"dl":     {Name: "dana", Roles: []string{"design-lead"}},
 	}
 	s := &Server{Store: st, Orchestrator: or, Docs: seededDocs(), Verifier: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
-	return st, or, s.Routes()
+	s.RunJob = s.runCreate
+	return st, or, s
 }
 
 func do(h http.Handler, method, path, token string, body any) *httptest.ResponseRecorder {

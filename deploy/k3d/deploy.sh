@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Installs or upgrades the platform. --local builds images on this machine and imports them into k3d.
 set -euo pipefail
-# Always act on the AgentReady cluster, whatever the current kubectl context is.
+# Always act on the Shipyard cluster (k3d name: agentready), whatever the current kubectl context is.
 CTX=${KUBE_CONTEXT:-k3d-agentready}
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 cd "$root"

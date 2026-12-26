@@ -27,7 +27,7 @@ MAX_REDIRECTS = 3
 CACHE_TTL = dt.timedelta(days=7)
 TIMEOUT = 10.0
 # DuckDuckGo answers a User-Agent that contains a URL with a 202 challenge page, so keep it short.
-UA = "AgentReady-Research/0.1"
+UA = "Shipyard-Research/0.1"
 DDG = "https://html.duckduckgo.com/html/"
 
 meta = MetaData()

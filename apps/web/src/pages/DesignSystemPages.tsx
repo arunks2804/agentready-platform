@@ -1,7 +1,7 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Layers, ListChecks, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
@@ -120,10 +120,12 @@ function BrandSwatch({ b }: { b: BrandTokens }) {
 // ---------- List ----------
 export function DesignSystemsPage() {
   const { api, has } = useSession();
-  const q = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
+  const q = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems, refetchInterval: (query) => (query.state.data?.some((d) => d.job?.state === "creating") ? 5000 : false) });
   const cat = useQuery({ queryKey: ["library-catalog"], queryFn: api.libraryCatalog });
   const [creating, setCreating] = useState(false);
   const canCreate = has("design-lead");
+  const talks = useQuery({ queryKey: ["talks"], queryFn: api.listTalks, enabled: canCreate });
+  const nav = useNavigate();
   return (
     <div className="page page-wide">
       <PageHead
@@ -137,6 +139,18 @@ export function DesignSystemsPage() {
       >
         Branding, component libraries and design rules your products share. Optional: a product without one still gets good designs, because agents follow its existing style or propose one.
       </PageHead>
+      {!!talks.data?.length && (
+        <section className="card" style={{ padding: "14px 18px", marginBottom: 18 }} aria-label="Unfinished talks">
+          <div className="small" style={{ marginBottom: 8 }}><MessageCircle size={14} aria-hidden /> <b>Unfinished talks with the agent.</b> Pick up where you left off.</div>
+          <div className="row-wrap" style={{ gap: 8 }}>
+            {talks.data.map((t) => (
+              <button key={t.key} type="button" className="btn btn-sm" onClick={() => nav("/design-systems/new", { state: { name: t.name, description: t.description } })}>
+                {t.name} <span className="tiny muted">· {ago(t.updated_at)}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {q.isError ? (
         <ErrorBox error={q.error} />
       ) : !q.data ? (
@@ -163,7 +177,11 @@ export function DesignSystemsPage() {
                   ))}
                 </div>
                 <div className="ds-card-foot tiny muted">
-                  {d.current ? <span>v{d.current} published {ago(live.published_at!)}</span> : <span className="pill t-lav"><Sparkles aria-hidden /> Not published yet</span>}
+                  {d.job?.state === "creating" ? (
+                    <span className="pill t-lav"><Loader2 className="spin" aria-hidden /> Agent creating…</span>
+                  ) : d.job?.state === "failed" ? (
+                    <span className="pill t-rose"><CircleAlert aria-hidden /> Agent couldn't finish</span>
+                  ) : d.current ? <span>v{d.current} published {ago(live.published_at!)}</span> : <span className="pill t-lav"><Sparkles aria-hidden /> Not published yet</span>}
                   {draft && d.current > 0 && <span className="pill t-honey">Draft v{draft.version}</span>}
                   <span className="grow" />
                   <span>{d.used_by.length ? `Used by ${plural(d.used_by.length, "product")}` : "Not used yet"}</span>
@@ -293,12 +311,46 @@ export type Work = Pick<DesignSystemVersion, "brand" | "voice" | "libraries" | "
 const pick = (v: DesignSystemVersion): Work =>
   structuredClone({ brand: v.brand, voice: v.voice, libraries: v.libraries, rules: v.rules, components: v.components, domains: v.domains ?? [], styles: withDefaults(v.styles), maps: mapsForPreview(v.maps) });
 
+/** The agent creating a design system on the server: progress while it works, why it failed and Retry if it didn't. */
+function JobBanner({ job, canRetry, retrying, onRetry, retryError }: { job: NonNullable<DesignSystem["job"]>; canRetry: boolean; retrying: boolean; onRetry: () => void; retryError: unknown }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (job.state !== "creating") return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [job.state]);
+  if (job.state === "creating") {
+    const secs = Math.max(0, Math.round((now - Date.parse(job.started_at)) / 1000));
+    return (
+      <div className="notice" role="status" aria-live="polite">
+        <Loader2 size={15} className="spin" aria-hidden />
+        <span className="grow"><b>The agent is creating this design system</b> from your brief ({secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)} min ${secs % 60}s`} so far, usually 1 to 5 minutes). It runs on the server: you can close this page and come back. Until it finishes you see the platform defaults, and nothing can be changed.</span>
+      </div>
+    );
+  }
+  return (
+    <div className="notice" role="alert" style={{ borderColor: "var(--rose)" }}>
+      <CircleAlert size={15} className="rose-ink" aria-hidden />
+      <span className="grow">
+        <b>The agent couldn't finish.</b> {job.error} Your brief is kept. Retry runs it again; or change the defaults below by hand and publish.
+        {retryError ? <span className="rose-ink"> {plainError(retryError)}</span> : null}
+      </span>
+      {canRetry && (
+        <button type="button" className="btn btn-sm btn-primary" onClick={onRetry} disabled={retrying}>
+          <RotateCcw size={14} aria-hidden /> {retrying ? "Starting…" : "Retry"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 export function DesignSystemPage() {
   const { id = "" } = useParams();
   const { api, has } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
-  const q = useQuery({ queryKey: ["design-system", id], queryFn: () => api.getDesignSystem(id) });
+  // While the agent creates it on the server, check every few seconds until it's done.
+  const q = useQuery({ queryKey: ["design-system", id], queryFn: () => api.getDesignSystem(id), refetchInterval: (query) => (query.state.data?.job?.state === "creating" ? 4000 : false) });
   const cat = useQuery({ queryKey: ["library-catalog"], queryFn: api.libraryCatalog });
   const packsQ = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
   const allQ = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
@@ -310,7 +362,17 @@ export function DesignSystemPage() {
   const d = q.data;
   const draft = d?.versions.find((v) => v.state === "draft");
   const shown = d ? (d.versions.find((v) => v.version === viewing) ?? draft ?? d.versions.find((v) => v.version === d.current)!) : undefined;
-  const editable = !!d && !!shown && has("design-lead") && (shown.state === "draft" || shown.version === d.current);
+  const creatingNow = d?.job?.state === "creating";
+  const editable = !!d && !!shown && !creatingNow && has("design-lead") && (shown.state === "draft" || shown.version === d.current);
+  const wasCreating = useRef(false);
+  useEffect(() => {
+    if (wasCreating.current && d && !d.job) {
+      toast("The agent finished. Every part is marked Proposed until you accept it.");
+      qc.invalidateQueries({ queryKey: ["design-systems"] });
+    }
+    wasCreating.current = creatingNow;
+  }, [d, creatingNow]); // eslint-disable-line react-hooks/exhaustive-deps -- tell people once, when it finishes
+  const retry = useMutation({ mutationFn: () => api.retryDesignSystem(id), onSuccess: (x) => (qc.setQueryData(["design-system", id], x), toast("Trying again. You can leave this page.")) });
 
   useEffect(() => {
     if (shown && !dirty) setWork(pick(shown));
@@ -373,7 +435,7 @@ export function DesignSystemPage() {
                 </option>
               ))}
             </select>
-            {has("design-lead") && draft && (
+            {has("design-lead") && draft && !creatingNow && (
               <button type="button" className="btn btn-primary" onClick={() => setTab("versions")}>
                 <Rocket size={15} aria-hidden /> Publish v{draft.version}
               </button>
@@ -384,6 +446,7 @@ export function DesignSystemPage() {
         {d.description}
       </PageHead>
 
+      {d.job && <JobBanner job={d.job} canRetry={has("design-lead")} retrying={retry.isPending} onRetry={() => retry.mutate()} retryError={retry.error} />}
       {shown.state === "published" && shown.version !== d.current && (
         <div className="notice" role="status"><Lock size={15} aria-hidden /> You're looking at v{shown.version}, an older version. Products pinned to it keep using it until their owner upgrades. It can't be edited.</div>
       )}
@@ -786,7 +849,7 @@ function RulesTab({ work, editable, onChange }: { work: Work; editable: boolean;
     <div className="two-col" style={{ alignItems: "start" }}>
       <section className="stack">
         <SecTitle icon={Lock}>Platform rules</SecTitle>
-        <p className="small muted" style={{ marginTop: -4 }}>AgentReady applies these to every design system. Agents and the design checker enforce them.</p>
+        <p className="small muted" style={{ marginTop: -4 }}>Shipyard applies these to every design system. Agents and the design checker enforce them.</p>
         <ol className="rule-list card card-pad">{platform.map((r) => <li key={r.id}>{r.text}</li>)}</ol>
         <SecTitle icon={BookOpen}>Your rules</SecTitle>
         <ul className="rule-list card card-pad own">

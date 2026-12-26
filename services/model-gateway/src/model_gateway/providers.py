@@ -30,6 +30,13 @@ class ProviderError(Exception):
     """Any other provider failure."""
 
 
+class TooLarge(ProviderError):
+    """The request is too big for this model (its context or per-request limit). Only this model is skipped."""
+
+
+_TOO_LARGE = re.compile(r"request too large|context[_ ]length|maximum context|too many tokens|prompt is too long", re.I)
+
+
 @dataclass
 class Completion:
     content: str
@@ -39,7 +46,14 @@ class Completion:
 
 class ChatBackend(Protocol):
     async def complete(
-        self, model: Model, api_key: str, messages: list[dict], temperature: float, max_tokens: int, json_output: bool
+        self,
+        model: Model,
+        api_key: str,
+        messages: list[dict],
+        temperature: float,
+        max_tokens: int,
+        json_output: bool,
+        timeout_s: float | None = None,
     ) -> Completion: ...
 
 
@@ -47,14 +61,15 @@ class LiteLLMBackend:
     def __init__(self, timeout_s: float = 120.0):
         self.timeout_s = timeout_s
 
-    async def complete(self, model, api_key, messages, temperature, max_tokens, json_output):
+    async def complete(self, model, api_key, messages, temperature, max_tokens, json_output, timeout_s=None):
+        timeout = timeout_s or self.timeout_s
         kwargs: dict = dict(
             model=model.litellm,
             messages=messages,
             temperature=temperature,
             max_tokens=max_tokens,
             api_key=api_key,
-            timeout=self.timeout_s,
+            timeout=timeout,
             num_retries=0,
             max_retries=0,  # the OpenAI client retries twice by default, tripling the wait
         )
@@ -62,13 +77,17 @@ class LiteLLMBackend:
             kwargs["response_format"] = {"type": "json_object"}
         try:
             # Hard cap per model, so a slow provider can't use up the caller's whole budget.
-            r = await asyncio.wait_for(litellm.acompletion(**kwargs), self.timeout_s + 5)
+            r = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout + 5)
         except TimeoutError:
-            raise ProviderError(f"Timeout: no answer within {self.timeout_s:.0f}s") from None
-        except litellm.RateLimitError as e:
-            raise RateLimited(_safe(e)) from None
+            raise ProviderError(f"Timeout: no answer within {timeout:.0f}s") from None
         except Exception as e:  # noqa: BLE001 — normalise every provider failure
-            raise ProviderError(_safe(e)) from None
+            msg = _safe(e)
+            # Groq reports "request too large" as a rate limit, but waiting won't help: only this model can't take it.
+            if _TOO_LARGE.search(msg):
+                raise TooLarge(msg) from None
+            if isinstance(e, litellm.RateLimitError):
+                raise RateLimited(msg) from None
+            raise ProviderError(msg) from None
         content = r.choices[0].message.content or ""
         usage = getattr(r, "usage", None)
         return Completion(

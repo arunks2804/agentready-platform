@@ -1,6 +1,6 @@
 # AGENTS.md — working in this repository
 
-Instructions for AI coding agents (and humans) working on the AgentReady Platform. Read this before changing anything.
+Instructions for AI coding agents (and humans) working on Shipyard. Read this before changing anything.
 
 ## What this is
 

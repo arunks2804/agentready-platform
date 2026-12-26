@@ -343,7 +343,7 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
     2: "Reading the PRD and the service catalog, and drafting the design.",
     3: "Breaking the design into stories, one pull request each.",
     4: "Reading catalog-info.yaml and openapi.yaml across the Nova repositories.",
-    5: "Cloning the repository and running AgentReady's checks in a sandbox.",
+    5: "Cloning the repository and running the readiness checks in a sandbox.",
     6: "Writing fixes for the gaps and opening pull requests.",
     7: "Working in a sandbox with no network or token: reading, writing and running the tests.",
     8: "Writing unit tests and measuring coverage of the changed lines.",

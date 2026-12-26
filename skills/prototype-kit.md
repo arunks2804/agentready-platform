@@ -1,6 +1,6 @@
 ---
 name: prototype-kit
-description: How to write a functional prototype with the AgentReady prototype kit (window.kit) and an in-browser SQLite database. Load with design-principles and output-design.
+description: How to write a functional prototype with the Shipyard prototype kit (window.kit) and an in-browser SQLite database. Load with design-principles and output-design.
 ---
 
 ## The prototype kit

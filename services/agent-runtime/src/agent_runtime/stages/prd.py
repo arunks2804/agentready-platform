@@ -1,4 +1,4 @@
-"""Stage 1: review the PRD like AgentReady reviews a repository, then revise it from the PM's answers."""
+"""Stage 1: review the PRD like a readiness check reviews a repository, then revise it from the PM's answers."""
 
 from __future__ import annotations
 

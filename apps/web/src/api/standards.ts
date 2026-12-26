@@ -274,6 +274,20 @@ export interface DesignSystem {
   used_by: { product: string; name: string; version: number }[];
   requests?: ProductRequest[]; // components products using it asked its design team for
   brief?: SavedBrief; // what the design lead agreed with the agent before it was created
+  job?: DesignSystemJob; // the agent creating it in the background; absent once it has finished
+}
+export interface DesignSystemJob {
+  state: "creating" | "failed";
+  error?: string;
+  started_at: string;
+}
+/** A design lead's unfinished talk with the Design System agent, saved on the server as it goes. */
+export interface SavedTalk {
+  key: string;
+  name: string;
+  description: string;
+  state?: Record<string, unknown>;
+  updated_at: string;
 }
 
 // ---------- Design brief: the conversation with the agent before a design system is created ----------
@@ -395,6 +409,12 @@ export interface Product {
 // ---------- A product's combined look ----------
 export type Family = "core" | "charts" | "maps" | "live" | "media";
 /** Brings some component families from another design system. Brand, rules and words stay the main one's. */
+export interface NewProduct {
+  name: string;
+  description: string;
+  kind: "new" | "existing";
+  repos: string[];
+}
 export interface Addon { id: string; version: number; families: Family[] }
 /** A per-product change to one component's options. Reaches prototypes once a design lead approves it. */
 export interface Adjustment { component: string; options: Record<string, string>; why: string; by?: string; at?: string; approved_by?: string }

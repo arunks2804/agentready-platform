@@ -84,7 +84,7 @@ type entry struct {
 // New builds a proxy; getenv reads the provider keys (os.Getenv in production).
 func New(getenv func(string) string) *Proxy {
 	p := &Proxy{providers: map[string]Provider{}, keys: map[string]string{}, client: &http.Client{Timeout: 10 * time.Second},
-		agent: "AgentReady-platform/0.1 (map previews)", slow: make(chan struct{}, 1), cache: map[string]*list.Element{}, order: list.New(), max: 3000}
+		agent: "Shipyard/0.1 (map previews)", slow: make(chan struct{}, 1), cache: map[string]*list.Element{}, order: list.New(), max: 3000}
 	for _, pr := range Known() {
 		if pr.env != "" {
 			if k := strings.TrimSpace(getenv(pr.env)); k != "" {

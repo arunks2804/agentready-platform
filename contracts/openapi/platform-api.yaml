@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: AgentReady platform API
+  title: Shipyard platform API
   version: 0.2.0
   description: >-
     Runs, stages, versions, readiness reports, change requests and the inbox. Every stage runs a readiness check
@@ -262,7 +262,12 @@ paths:
     post:
       tags: [standards]
       operationId: createDesignSystem
-      summary: "Create a design system from the defaults, or have the Design System agent propose or import one (design-lead; waits for the agent)"
+      summary: "Create a design system from the defaults or a copy, or have the Design System agent propose or import one (design-lead)"
+      description: |
+        For an agent or import start, the design system is saved at once from the platform defaults with
+        `job: {state: creating}`; the agent works in the background (closing the browser doesn't stop it) and its draft
+        replaces the defaults when it finishes. If it fails, `job.state` is `failed` with a reason; see retryDesignSystem.
+        Nobody can edit, decide or publish while it's creating.
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/NewDesignSystem" } } }
@@ -300,6 +305,18 @@ paths:
       tags: [standards]
       operationId: discardDesignSystemDraft
       summary: Drop unpublished changes
+      parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/{id}/retry:
+    post:
+      tags: [standards]
+      operationId: retryDesignSystem
+      summary: Run the Design System agent again for a design system whose creation failed (design-lead)
+      description: The agent runs in the background with the same inputs; the design system's job shows its progress.
       parameters: [ { name: id, in: path, required: true, schema: { type: string } } ]
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
@@ -397,6 +414,43 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
+  /v1/design-system-talks:
+    get:
+      tags: [standards]
+      operationId: listTalks
+      summary: My unfinished talks with the Design System agent, newest first, without the conversation (design-lead)
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/SavedTalk" } } } } }
+        "403": { $ref: "#/components/responses/Problem" }
+  /v1/design-system-talks/{key}:
+    get:
+      tags: [standards]
+      operationId: getTalk
+      summary: One of my saved talks, with the conversation
+      parameters: [ { name: key, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SavedTalk" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [standards]
+      operationId: saveTalk
+      summary: Save a talk as it goes, so closing the browser doesn't lose it; the key is the design system name's slug
+      parameters: [ { name: key, in: path, required: true, schema: { type: string } } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/SavedTalk" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/SavedTalk" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [standards]
+      operationId: deleteTalk
+      summary: Forget a saved talk (creating the design system also does)
+      parameters: [ { name: key, in: path, required: true, schema: { type: string } } ]
+      responses:
+        "204": { description: Deleted }
+        "403": { $ref: "#/components/responses/Problem" }
   /v1/design-systems/brief:
     post:
       tags: [standards]
@@ -464,6 +518,27 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Doc" } } } } }
         "401": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [standards]
+      operationId: createProduct
+      summary: Add a product (pm or platform-admin); pin its design system and tech profile afterwards
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, description, kind]
+              properties:
+                name: { type: string, maxLength: 80 }
+                description: { type: string, minLength: 10, maxLength: 500 }
+                kind: { type: string, enum: [new, existing] }
+                repos: { type: array, maxItems: 10, items: { type: string }, description: "Required for existing products; empty for new ones" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/products/{id}:
     get:
       tags: [standards]
@@ -680,6 +755,15 @@ components:
         by: { type: string, readOnly: true }
         at: { type: string, format: date-time, readOnly: true }
         approved_by: { type: string, readOnly: true }
+    SavedTalk:
+      type: object
+      required: [name]
+      properties:
+        key: { type: string, readOnly: true }
+        name: { type: string, maxLength: 200 }
+        description: { type: string }
+        state: { type: object, additionalProperties: true, description: "The web app's conversation state, kept as given (up to 200 KB)" }
+        updated_at: { type: string, format: date-time, readOnly: true }
     NewDesignSystem:
       type: object
       required: [name, start]

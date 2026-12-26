@@ -1,4 +1,4 @@
-# AgentReady Platform — Architecture
+# Shipyard — Architecture
 
 | | |
 |---|---|
@@ -10,8 +10,8 @@
 
 ```mermaid
 flowchart LR
-    PM[Product manager] & TL[Tech lead] & OW[Service owner] & SRE[SRE] & ADM[Platform admin] --> UI[AgentReady web app]
-    UI --> P[AgentReady Platform]
+    PM[Product manager] & TL[Tech lead] & OW[Service owner] & SRE[SRE] & ADM[Platform admin] --> UI[Shipyard web app]
+    UI --> P[Shipyard]
     P <--> GH[GitHub<br/>repos, pull requests, Actions]
     P <--> JIRA[Jira<br/>project AG]
     P --> BS[Backstage catalog<br/>catalog-info.yaml]

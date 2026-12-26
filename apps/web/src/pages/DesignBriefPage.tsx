@@ -28,6 +28,8 @@ interface State {
 }
 const empty: State = { brief: null, answered: [], picks: {}, choices: {}, chat: [] };
 const storeKey = (d: Draft) => `brief:${d.name}`;
+/** The server's key for a design system name (same rule as platform-api's Slug). */
+const slugOf = (name: string) => name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "design-system";
 
 
 export function DesignBriefPage() {
@@ -55,6 +57,32 @@ function Brief({ draft }: { draft: Draft }) {
       return empty;
     }
   });
+  const key = slugOf(draft.name);
+  // The talk is also saved on the server as it goes, so closing the browser or signing in again doesn't lose it.
+  const [loaded, setLoaded] = useState(() => !!st.brief);
+  const [saved, setSaved] = useState<"saved" | "failed" | null>(null);
+  useEffect(() => {
+    if (loaded) return;
+    let live = true;
+    api
+      .getTalk(key)
+      .then((t) => live && t.state && setSt({ ...empty, ...(t.state as Partial<State>) }))
+      .catch(() => undefined) // none saved yet
+      .finally(() => live && setLoaded(true));
+    return () => {
+      live = false;
+    };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- load the saved talk once, on arrival
+  useEffect(() => {
+    if (!loaded || !st.brief) return;
+    const t = setTimeout(() => {
+      api.saveTalk(key, { name: draft.name, description: draft.description, state: st as unknown as Record<string, unknown> }).then(
+        () => setSaved("saved"),
+        () => setSaved("failed"),
+      );
+    }, 800);
+    return () => clearTimeout(t);
+  }, [st, loaded]); // eslint-disable-line react-hooks/exhaustive-deps -- save when the talk changes
   const [err, setErr] = useState<string | null>(null);
   const [elapsed, setElapsed] = useState(0); // seconds the agent has been thinking
   const [msg, setMsg] = useState("");
@@ -94,10 +122,10 @@ function Brief({ draft }: { draft: Draft }) {
   }, [turn.isPending]);
   const started = useRef(false);
   useEffect(() => {
-    if (started.current || st.brief) return;
+    if (!loaded || started.current || st.brief) return;
     started.current = true;
     turn.mutate(st);
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps -- the first turn runs once, on arrival
+  }, [loaded]); // eslint-disable-line react-hooks/exhaustive-deps -- the first turn runs once, after any saved talk loads
 
   const create = useMutation({
     mutationFn: () => {
@@ -114,7 +142,8 @@ function Brief({ draft }: { draft: Draft }) {
     onSuccess: (d) => {
       sessionStorage.removeItem(storeKey(draft));
       qc.invalidateQueries({ queryKey: ["design-systems"] });
-      toast("Created from your brief. Every part is marked Proposed until you accept it.");
+      qc.invalidateQueries({ queryKey: ["talks"] });
+      toast(d.job ? "The agent is creating it on the server. You can leave this page; it carries on." : "Created from your brief. Every part is marked Proposed until you accept it.");
       nav(`/design-systems/${d.id}`);
     },
     onError: (e) => setErr(plainError(e)),
@@ -152,6 +181,7 @@ function Brief({ draft }: { draft: Draft }) {
   const setChoice = (area: BriefArea, p: BriefPick | undefined) => setSt((s) => ({ ...s, choices: { ...s.choices, [area]: p } }));
   const startOver = () => {
     sessionStorage.removeItem(storeKey(draft));
+    void api.deleteTalk(key).catch(() => undefined);
     setSt(empty);
     turn.mutate(empty);
   };
@@ -166,7 +196,10 @@ function Brief({ draft }: { draft: Draft }) {
           <h1 className="display">{draft.name}</h1>
           {draft.description && <p className="lead">{draft.description}</p>}
         </div>
-        <button type="button" className="btn btn-sm" onClick={startOver} disabled={busy}><RotateCcw size={14} aria-hidden /> Start over</button>
+        <div className="row" style={{ gap: 10 }}>
+          {saved && <span className={`tiny ${saved === "saved" ? "muted" : "rose-ink"}`} role="status">{saved === "saved" ? "Saved. You can close this page and come back." : "Couldn't save the talk; keep this page open."}</span>}
+          <button type="button" className="btn btn-sm" onClick={startOver} disabled={busy}><RotateCcw size={14} aria-hidden /> Start over</button>
+        </div>
       </header>
       <ol className="brief-steps" aria-label="Steps">
         {["What I understood", "Questions", "Suggestions", "Create"].map((t, i) => (
@@ -242,7 +275,7 @@ function Brief({ draft }: { draft: Draft }) {
 
           {b && b.suggestions.length > 0 && (
             <div className="save-bar" role="region" aria-label="Create">
-              <span className="grow small">{create.isPending ? <><b>Creating {draft.name}…</b> The agent is building it from your brief. This can take a few minutes.</> : <><b>Happy with it?</b> The agent builds the design system from this brief. You can still change everything after.</>}</span>
+              <span className="grow small">{create.isPending ? <><b>Saving {draft.name}…</b> The agent then builds it on the server; you can leave.</> : <><b>Happy with it?</b> The agent builds the design system from this brief on the server, so you can close the app while it works. You can still change everything after.</>}</span>
               <Link to="/design-systems" className="btn"><ArrowLeft size={14} aria-hidden /> Cancel</Link>
               <button type="button" className="btn btn-primary" disabled={busy} onClick={() => create.mutate()}>
                 {create.isPending ? <><Loader2 size={14} className="spin" aria-hidden /> Creating…</> : `Create ${draft.name}`}

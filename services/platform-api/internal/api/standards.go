@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -52,12 +54,14 @@ func (s *Server) standardsRoutes(r chi.Router) {
 	r.Patch("/design-systems/{id}/draft", s.saveDraft)
 	r.Delete("/design-systems/{id}/draft", s.discardDraft)
 	r.Post("/design-systems/{id}/publish", s.publishDesignSystem)
+	r.Post("/design-systems/{id}/retry", s.retryDesignSystem)
 	r.Post("/design-systems/{id}/decisions/{decision}", s.decideDesignSystem)
 	r.Get("/tech-profiles", s.listTechProfiles)
 	r.Get("/tech-profiles/{id}", s.getTechProfile)
 	r.Patch("/tech-profiles/{id}/draft", s.saveTechProfileDraft)
 	r.Post("/tech-profiles/{id}/publish", s.publishTechProfile)
 	r.Get("/products", s.listProducts)
+	r.Post("/products", s.createProduct)
 	r.Get("/products/{id}", s.getProduct)
 	r.Patch("/products/{id}", s.setProductStandards)
 	r.Get("/products/{id}/look", s.productLook)
@@ -71,6 +75,7 @@ func (s *Server) standardsRoutes(r chi.Router) {
 func (s *Server) agentRoutes(r chi.Router) {
 	r.Post("/design-systems", s.createDesignSystem)
 	r.Post("/design-systems/brief", s.designBrief)
+	s.talkRoutes(r)
 	r.Post("/design-systems/{id}/components/spec", s.componentSpec)
 	r.Post("/design-systems/{id}/gap-check", s.gapCheck)
 	r.Post("/design-systems/{id}/components/{component}/ask", s.askComponent)
@@ -100,6 +105,8 @@ func (s *Server) docError(w http.ResponseWriter, what string, err error) {
 	switch {
 	case errors.As(err, &bad):
 		problem(w, http.StatusBadRequest, "bad request", bad.Error())
+	case errors.Is(err, st.ErrCreating):
+		problem(w, http.StatusConflict, "conflict", st.ErrCreating.Error())
 	case errors.Is(err, db.ErrNotFound):
 		problem(w, http.StatusNotFound, "not found", what+" doesn't exist")
 	case errors.Is(err, db.ErrConflict):
@@ -178,6 +185,7 @@ func (s *Server) writeDS(w http.ResponseWriter, r *http.Request, d st.DesignSyst
 	}
 	d.UsedBy = nonNil(used[d.ID])
 	d.Decisions = nonNil(d.Decisions)
+	d.Job = jobView(d.Job)
 	reqs, err := s.requestsFor(r.Context(), d.ID)
 	if err != nil {
 		s.internal(w, "products", err)
@@ -301,6 +309,7 @@ func (s *Server) listDesignSystems(w http.ResponseWriter, r *http.Request) {
 	for i := range ds {
 		ds[i].UsedBy = nonNil(used[ds[i].ID])
 		ds[i].Decisions = nonNil(ds[i].Decisions)
+		ds[i].Job = jobView(ds[i].Job)
 	}
 	writeJSON(w, http.StatusOK, ds)
 }
@@ -327,6 +336,9 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
+		if creating(d.Job) {
+			return st.ErrCreating
+		}
 		p.Apply(d.Draft())
 		return nil
 	})
@@ -341,7 +353,12 @@ func (s *Server) discardDraft(w http.ResponseWriter, r *http.Request) {
 	if _, ok := s.can(w, r, "editing a design system", "design-lead"); !ok {
 		return
 	}
-	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error { return d.DiscardDraft() })
+	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
+		if creating(d.Job) {
+			return st.ErrCreating
+		}
+		return d.DiscardDraft()
+	})
 	if err != nil {
 		s.docError(w, "that design system", err)
 		return
@@ -361,7 +378,14 @@ func (s *Server) publishDesignSystem(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
-		return d.Publish(in.Changelog, u.Name, now())
+		if creating(d.Job) {
+			return st.ErrCreating
+		}
+		if err := d.Publish(in.Changelog, u.Name, now()); err != nil {
+			return err
+		}
+		d.Job = nil // publishing after a failed agent run keeps what the design lead made by hand
+		return nil
 	})
 	if err != nil {
 		s.docError(w, "that design system", err)
@@ -383,6 +407,9 @@ func (s *Server) decideDesignSystem(w http.ResponseWriter, r *http.Request) {
 	}
 	decision := chi.URLParam(r, "decision")
 	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
+		if creating(d.Job) {
+			return st.ErrCreating
+		}
 		for _, dec := range d.Decisions {
 			if dec["id"] == decision {
 				if err := st.Decide(dec, in.Option, u.Name); err != nil {
@@ -478,20 +505,151 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 		v.Domains = st.ChosenDomains(chosen)
 		d.Versions = []st.DSVersion{v}
 	} else {
-		v, decisions, err := s.propose(r.Context(), in.Name, in.Description, in.Start, in.Guidelines, in.Preferences, chosen, in.Brief)
-		if err != nil {
-			s.Log.Error("design system agent", "error", err)
-			problem(w, http.StatusBadGateway, "agent unavailable", "the Design System agent couldn't finish; try again, or start from the defaults")
-			return
-		}
+		// The agent works on the server: the design system exists at once (the platform defaults, which nobody can
+		// edit yet), and the agent's draft replaces them when it finishes. Closing the browser doesn't stop it.
+		job := createJob{Name: in.Name, Description: in.Description, Start: in.Start, Guidelines: in.Guidelines,
+			Preferences: in.Preferences, Chosen: chosen, Brief: in.Brief}
+		input, _ := json.Marshal(job)
+		v := st.Defaults()
+		v.Version, v.State, v.Changelog = 1, "draft", []string{"The agent is creating this from your brief."}
+		v.Brand["logo_text"] = strings.ToUpper(in.Name[:1])
+		v.Domains = st.ChosenDomains(chosen)
 		d.Source = map[string]string{"agent": "agent", "import": "imported"}[in.Start]
-		d.Versions, d.Decisions, d.Brief = []st.DSVersion{v}, decisions, in.Brief
+		d.Versions, d.Brief = []st.DSVersion{v}, in.Brief
+		d.Job = &st.Job{State: "creating", StartedAt: now(), Input: input}
 	}
 	raw, _ := json.Marshal(d)
 	if err := s.Docs.CreateDoc(r.Context(), st.KindDesignSystem, id, raw); err != nil {
 		s.docError(w, "a design system with that name", err)
 		return
 	}
+	if d.Job != nil {
+		s.startCreate(id, d.Job.StartedAt, d.Job.Input)
+	}
+	// The talk that led here is done: it lives on as the design system's brief.
+	if _, err := update(r.Context(), s.Docs, st.KindTalk, u.Name, func(t *talks) error {
+		t.Talks = slices.DeleteFunc(t.Talks, func(x talk) bool { return x.Key == id })
+		return nil
+	}); err != nil && !errors.Is(err, db.ErrNotFound) {
+		s.Log.Warn("forget saved talk", "error", err)
+	}
+	s.writeDS(w, r, d)
+}
+
+// createJob is what the Design System agent needs to create a design system; saved on the job for Retry.
+type createJob struct {
+	Name        string            `json:"name"`
+	Description string            `json:"description"`
+	Start       string            `json:"start"`
+	Guidelines  string            `json:"guidelines,omitempty"`
+	Preferences map[string]string `json:"preferences,omitempty"`
+	Chosen      []string          `json:"chosen,omitempty"`
+	Brief       json.RawMessage   `json:"brief,omitempty"`
+}
+
+// jobStale is how long a "creating" job can run before it must have stopped (the agent's time limit, plus a margin):
+// the server restarted while it ran, so it's shown as failed and can be retried.
+const jobStale = orchestrator.TaskTimeout + 2*time.Minute
+
+func creating(j *st.Job) bool { return jobView(j) != nil && jobView(j).State == "creating" }
+
+// jobView is the job as people see it: without its saved input, and failed if it was left running by a restart.
+func jobView(j *st.Job) *st.Job {
+	if j == nil {
+		return nil
+	}
+	out := *j
+	out.Input = nil
+	if t, err := time.Parse(time.RFC3339, j.StartedAt); out.State == "creating" && err == nil && time.Since(t) > jobStale {
+		out.State, out.Error = "failed", "It stopped before finishing (the server restarted). Retry, or edit the defaults by hand."
+	}
+	return &out
+}
+
+// startCreate runs the Design System agent in the background and saves its draft, or why it failed.
+func (s *Server) startCreate(id, started string, input json.RawMessage) {
+	var in createJob
+	if err := json.Unmarshal(input, &in); err != nil {
+		s.Log.Error("design system job input", "error", err)
+		return
+	}
+	if s.RunJob != nil {
+		s.RunJob(id, started, in) // tests decide when and how it runs
+		return
+	}
+	go s.runCreate(id, started, in)
+}
+
+func (s *Server) runCreate(id, started string, in createJob) {
+	ctx, cancel := context.WithTimeout(context.Background(), orchestrator.TaskTimeout+time.Minute)
+	defer cancel()
+	v, decisions, err := s.propose(ctx, in.Name, in.Description, in.Start, in.Guidelines, in.Preferences, in.Chosen, in.Brief)
+	s.finishCreate(id, started, v, decisions, err)
+}
+
+func (s *Server) finishCreate(id, started string, v st.DSVersion, decisions []st.Decision, runErr error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if runErr != nil {
+		s.Log.Error("design system agent", "design_system", id, "error", runErr)
+	}
+	_, err := update(ctx, s.Docs, st.KindDesignSystem, id, func(d *st.DesignSystem) error {
+		if d.Job == nil || d.Job.StartedAt != started {
+			return errSuperseded // retried, published or finished meanwhile: this run's result isn't wanted
+		}
+		if runErr != nil {
+			d.Job.State, d.Job.Error = "failed", agentFailure(runErr)
+			return nil
+		}
+		d.Versions, d.Decisions, d.Job = []st.DSVersion{v}, decisions, nil
+		return nil
+	})
+	if err != nil && !errors.Is(err, errSuperseded) {
+		s.Log.Error("save design system job", "design_system", id, "error", err)
+	}
+}
+
+var errSuperseded = errors.New("superseded")
+
+// agentFailure says why the agent couldn't finish, in words people can act on (never provider account details).
+func agentFailure(err error) string {
+	msg := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(msg, "rate limit") || strings.Contains(msg, "429"):
+		return "The model providers are busy (free-tier limits). Retry in a minute."
+	case strings.Contains(msg, "timeout") || strings.Contains(msg, "deadline"):
+		return "The models took too long to answer. Retry; it often works the second time."
+	case strings.Contains(msg, "too large"):
+		return "The request was too big for the available models. Retry, or shorten the guidelines."
+	case strings.Contains(msg, "no provider") || strings.Contains(msg, "503"):
+		return "No model provider is connected. Add a key in Settings → Connections, then retry."
+	default:
+		return "The Design System agent couldn't finish. Retry, or edit the defaults by hand."
+	}
+}
+
+// retryDesignSystem runs the agent again for a design system whose creation failed.
+func (s *Server) retryDesignSystem(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "retrying a design system", "design-lead"); !ok {
+		return
+	}
+	var started string
+	var input json.RawMessage
+	d, err := update(r.Context(), s.Docs, st.KindDesignSystem, chi.URLParam(r, "id"), func(d *st.DesignSystem) error {
+		view := jobView(d.Job)
+		if view == nil || view.State != "failed" || len(d.Job.Input) == 0 {
+			return st.ErrBadRequest("there's no failed agent run to retry")
+		}
+		started = now()
+		d.Job.State, d.Job.Error, d.Job.StartedAt = "creating", "", started
+		input = d.Job.Input
+		return nil
+	})
+	if err != nil {
+		s.docError(w, "that design system", err)
+		return
+	}
+	s.startCreate(d.ID, started, input)
 	s.writeDS(w, r, d)
 }
 
@@ -729,6 +887,75 @@ func (s *Server) listProducts(w http.ResponseWriter, r *http.Request) {
 		ps[i] = productJSON(ps[i])
 	}
 	writeJSON(w, http.StatusOK, ps)
+}
+
+var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99})?$`)
+
+// createProduct adds a product: a new idea with no code yet, or an existing product with its repositories.
+// Its design system and tech profile are pinned afterwards on the product page.
+func (s *Server) createProduct(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "creating a product", "pm", "platform-admin"); !ok {
+		return
+	}
+	var in struct {
+		Name        string   `json:"name"`
+		Description string   `json:"description"`
+		Kind        string   `json:"kind"`
+		Repos       []string `json:"repos"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Name, in.Description = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
+	repos := []string{}
+	for _, rp := range in.Repos {
+		if rp = strings.TrimSpace(rp); rp != "" {
+			repos = append(repos, rp)
+		}
+	}
+	switch {
+	case in.Name == "" || len(in.Name) > 80:
+		problem(w, http.StatusBadRequest, "bad request", "give the product a name (up to 80 characters)")
+		return
+	case len(in.Description) < 10 || len(in.Description) > 500:
+		problem(w, http.StatusBadRequest, "bad request", "say what the product is in a sentence (10 to 500 characters)")
+		return
+	case in.Kind != "new" && in.Kind != "existing":
+		problem(w, http.StatusBadRequest, "bad request", "kind must be new or existing")
+		return
+	case in.Kind == "existing" && len(repos) == 0:
+		problem(w, http.StatusBadRequest, "bad request", "an existing product needs at least one repository")
+		return
+	case in.Kind == "new" && len(repos) > 0:
+		problem(w, http.StatusBadRequest, "bad request", "a new product has no repositories yet")
+		return
+	case len(repos) > 10:
+		problem(w, http.StatusBadRequest, "bad request", "up to 10 repositories")
+		return
+	}
+	for _, rp := range repos {
+		if !repoName.MatchString(rp) {
+			problem(w, http.StatusBadRequest, "bad request", fmt.Sprintf("%q isn't a repository name (like payments-service or owner/payments-service)", rp))
+			return
+		}
+	}
+	id := st.Slug(in.Name)
+	if id == "" {
+		problem(w, http.StatusBadRequest, "bad request", "give the product a name with letters or numbers")
+		return
+	}
+	stack := map[string]any{"source": "company", "items": []string{}, "note": "No code yet. The Architect proposes the stack at the Design stage."}
+	if in.Kind == "existing" {
+		stack = map[string]any{"source": "repos", "items": []string{}, "note": "Read from " + strings.Join(repos, ", ") + " when a run needs it."}
+	}
+	rawStack, _ := json.Marshal(stack)
+	p := productJSON(st.Product{ID: id, Name: in.Name, Description: in.Description, Kind: in.Kind, Repos: repos, Stack: rawStack})
+	raw, _ := json.Marshal(p)
+	if err := s.Docs.CreateDoc(r.Context(), st.KindProduct, id, raw); err != nil {
+		s.docError(w, "a product with that name", err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, p)
 }
 
 func (s *Server) getProduct(w http.ResponseWriter, r *http.Request) {

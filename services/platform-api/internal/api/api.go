@@ -67,6 +67,8 @@ type Server struct {
 	Tiles        *maptiles.Proxy     // map tiles for previews; nil turns them off
 	Secrets      connections.Secrets // where keys added in the app go; nil outside the cluster
 	KeyCheck     *http.Client        // checks a key with its provider; nil uses a default client
+	// RunJob runs a background agent job; nil runs it in a goroutine (tests set it to run synchronously).
+	RunJob func(id, started string, in createJob)
 }
 
 func (s *Server) Routes() http.Handler {

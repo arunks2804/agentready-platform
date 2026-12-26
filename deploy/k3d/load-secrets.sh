@@ -9,7 +9,7 @@
 #  - Database, Keycloak admin and Grafana passwords: generated once per cluster.
 #  - Test-user login password: generated once and stored in the Keychain as agentready-dev-login.
 set -euo pipefail
-# Always act on the AgentReady cluster, whatever the current kubectl context is.
+# Always act on the Shipyard cluster (k3d name: agentready), whatever the current kubectl context is.
 CTX=${KUBE_CONTEXT:-k3d-agentready}
 
 for n in data identity temporal platform observability; do
