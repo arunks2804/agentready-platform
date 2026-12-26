@@ -25,7 +25,9 @@ import { agentName, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stage
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
 import { MRDView, PRDView } from "./StageOutputs";
-import type { StageStep } from "../api/mrd";
+import { isTemplatedMRD, MRD_SECTION_TITLES, type StageStep } from "../api/mrd";
+import { isTemplatedPRD, PRD_SECTION_TITLES } from "../api/prd";
+import { SectionsEditor } from "./SectionsEditor";
 import { Avatar, ErrorBox, Loading, StatusPill } from "./ui";
 import { BuildView, CIView, DeployView, FixView, QAView, RepoReadinessView, SecurityView, TestsView, VerifyView } from "./views/BuildViews";
 import { TraceView } from "./views/common";
@@ -46,6 +48,8 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const [tab, setTab] = useState<Tab>("output");
   const [section, setSection] = useState<string | null>(null);
   const [draft, setDraft] = useState<string | BreakdownOutput | null>(null);
+  // A templated MRD or PRD is edited section by section.
+  const [secDraft, setSecDraft] = useState<Record<string, unknown> | null>(null);
   const composeRef = useRef<HTMLTextAreaElement>(null);
   const q = useQuery({
     queryKey: ["stage", runId, number, story],
@@ -72,6 +76,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
       toast({ change: "Change requested: the agent is on it", answer: "Answers sent: the agent is updating it", edit: "Saved as a new version", resolve: "Sent: checking again", retry: "Retrying" }[body.kind] ?? "Sent");
       setTab("output");
       setDraft(null);
+      setSecDraft(null);
       document.getElementById("stage-title")?.scrollIntoView({ behavior: "smooth", block: "center" });
       refresh();
     },
@@ -107,7 +112,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const missing = report?.items.filter((i) => i.blocking && i.status === "fail") ?? [];
   const out = s.output as Record<string, unknown> | undefined;
   const trace = (out?.trace as TraceStep[] | undefined) ?? undefined;
-  const editing = draft !== null;
+  const editing = draft !== null || secDraft !== null;
 
   // What the dock asks: missing information before the agent starts, or the PRD review's questions.
   let questions: DockQuestion[] = [];
@@ -127,11 +132,20 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
 
   function startEdit() {
     if (!out) return;
+    setTab("output");
+    if (number === 0 && isTemplatedMRD(out)) return setSecDraft(structuredClone(out.mrd as unknown as Record<string, unknown>));
+    if (number === 1 && isTemplatedPRD(out)) return setSecDraft(structuredClone(out.sections as unknown as Record<string, unknown>));
     setDraft(number === 0 ? String(out.prd_draft ?? "") : number === 1 ? String(out.prd ?? "") : number === 2 ? String(out.doc ?? "") : structuredClone(out as unknown as BreakdownOutput));
     setTab("output");
   }
   function saveEdit(note: string) {
-    if (draft === null || !out) return;
+    if (!out) return;
+    if (secDraft) {
+      const output = number === 0 ? { ...out, mrd: secDraft } : { ...out, sections: secDraft };
+      send.mutate({ kind: "edit", output, text: note || undefined });
+      return;
+    }
+    if (draft === null) return;
     const output = number === 0 ? { ...out, prd_draft: draft } : number === 1 ? { ...out, prd: draft } : number === 2 ? { ...out, doc: draft } : (draft as unknown as Record<string, unknown>);
     send.mutate({ kind: "edit", output: output as Record<string, unknown>, text: note || undefined });
   }
@@ -149,7 +163,9 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         ? "Promote to production"
         : `Approve v${open?.version ?? s.current_version}`;
   const decidable = open && open.kind !== "needs_input" && open.kind !== "failed";
-  const editor =
+  const editor = secDraft ? (
+    <SectionsEditor value={secDraft} titles={number === 0 ? MRD_SECTION_TITLES : PRD_SECTION_TITLES} onChange={setSecDraft} />
+  ) :
     editing && typeof draft === "string" ? (
       <Suspense fallback={<Loading label="Loading the editor" />}>
         <DocEditor value={draft} onChange={setDraft} label={number === 2 ? "Design document" : "PRD"} />
@@ -247,7 +263,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         waitingOn={decidable && !has(open.role) ? open.role : open?.kind === "needs_input" && !canResolve ? open.role : undefined}
         onApprove={() => open && decide.mutate({ id: open.id, decision: "approve" })}
         onReject={(reason) => open && decide.mutate({ id: open.id, decision: "reject", reason })}
-        editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => setDraft(null) } : undefined}
+        editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => (setDraft(null), setSecDraft(null)) } : undefined}
         version={s.current_version}
         busy={send.isPending || decide.isPending}
         composeRef={composeRef}
@@ -256,11 +272,11 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   );
 }
 
-const STEP_LABEL: Record<StageStep["status"], string> = { pending: "Waiting", writing: "Writing", redoing: "Redoing", done: "Checked", failed: "Failed its checks" };
+const STEP_LABEL: Record<StageStep["status"], string> = { pending: "Waiting", writing: "Writing", redoing: "Redoing", done: "Checked", kept: "Kept from the last version", failed: "Failed its checks" };
 
 /** A templated stage's steps while it runs: research, then each section written, checked and redone if needed. */
 export function StageSteps({ steps, failed }: { steps: StageStep[]; failed?: boolean }) {
-  const done = steps.filter((x) => x.status === "done").length;
+  const done = steps.filter((x) => x.status === "done" || x.status === "kept").length;
   return (
     <div className="card card-pad stage-steps" aria-live="polite">
       <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
@@ -276,7 +292,7 @@ export function StageSteps({ steps, failed }: { steps: StageStep[]; failed?: boo
         {steps.map((x) => (
           <li key={x.key} className={`step step-${x.status}`}>
             <span className="step-dot" aria-hidden>
-              {x.status === "done" ? <Check size={12} /> : x.status === "failed" ? <X size={12} /> : null}
+              {x.status === "done" || x.status === "kept" ? <Check size={12} /> : x.status === "failed" ? <X size={12} /> : null}
             </span>
             <span className="grow">
               {x.title || x.key}
@@ -351,7 +367,7 @@ function Output({
           onComment={onComment}
           editor={editor}
           busy={busy}
-          onApply={canChange ? (cur, sug) => send({ kind: "edit", output: { ...out, prd: String(out.prd).replace(cur, sug) }, text: "Applied the reviewer's suggested edit" }) : undefined}
+          onApply={canChange && !isTemplatedPRD(out) ? (cur, sug) => send({ kind: "edit", output: { ...out, prd: String(out.prd).replace(cur, sug) }, text: "Applied the reviewer's suggested edit" }) : undefined}
         />
       );
     case 2:

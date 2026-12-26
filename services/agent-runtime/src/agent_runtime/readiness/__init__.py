@@ -15,6 +15,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 
 from ..gateway import GatewayClient, GatewayError
+from ..prd_sections import mrd_of, prd_markdown
 from ..runner import AgentOutputError, run_json_agent
 from ..schemas import Judgement
 from ..specs import Spec, SpecError, load_spec
@@ -72,8 +73,8 @@ class Context:
     def prd_text(self) -> str:
         """The PRD the run works from: the reviewed PRD, the drafted PRD, or the one the PM supplied."""
         reviewed = self.stage_output(1)
-        if reviewed and isinstance(reviewed.get("prd"), str):
-            return reviewed["prd"]
+        if reviewed and (text := prd_markdown(reviewed)):
+            return text
         mrd = self.stage_output(0)
         if mrd and isinstance(mrd.get("prd_draft"), str) and mrd["prd_draft"].strip():
             return mrd["prd_draft"]
@@ -146,6 +147,8 @@ async def _brief_present(ctx: Context, _req: dict) -> tuple[bool, str]:
 @check("prd.present")
 async def _prd_present(ctx: Context, _req: dict) -> tuple[bool, str]:
     p = ctx.prd_text().strip()
+    if not p and ctx.stage == 1 and mrd_of(ctx.stage_output(0)):
+        return True, "The PRD will be written from the MRD."
     return bool(
         p
     ), f"PRD has {len(p.split())} words." if p else "There is no PRD: none was supplied and none was drafted."

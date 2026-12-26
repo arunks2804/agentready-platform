@@ -1,4 +1,5 @@
-"""Stage 0: research the idea, write the MRD one template section at a time (each checked), then draft the PRD.
+"""Stage 0: research the idea, then write the MRD one template section at a time, each checked. The PRD stage writes
+the PRD from it.
 
 The run workflow calls these as separate Temporal steps (prepare, one step per section, finish), so no section can be
 skipped and a restart continues from the last finished section."""
@@ -11,7 +12,7 @@ import logging
 
 from ..mrd_sections import check_section, clean_sources, load_template, missing_sections, write_order
 from ..runner import AgentOutputError, run_json_agent
-from ..schemas import MRDSection, PRDDraft, ResearchPlan
+from ..schemas import MRDSection, ResearchPlan
 from ..specs import SpecError, load_spec
 from ..web import WebError
 from . import Deps, StageInput, StageResult, data, product_block, requests_block
@@ -158,7 +159,7 @@ async def mrd_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: di
 
 
 async def mrd_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> StageResult:
-    """Last step: put the MRD together, check nothing is missing, and draft the PRD from it."""
+    """Last step: put the MRD together and check nothing is missing. No model call."""
     t = load_template("mrd")
     missing = missing_sections(t, done)
     if missing:
@@ -166,17 +167,6 @@ async def mrd_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> Stag
     mrd_out = {s["key"]: done[s["key"]] for s in t["sections"]}
     mrd_out["summary"] = done["summary"]["text"]
     sources = ctx.get("sources") or []
-    prd_writer = load_spec("prd-writer")
-    draft_in = (
-        data("brief", ctx.get("brief", ""))
-        + (("\n\n" + ctx["product"]) if ctx.get("product") else "")
-        + "\n\n"
-        + data("mrd", json.dumps(mrd_out, ensure_ascii=False)[:20000])
-        + "\n\nWrite a first draft of the PRD from this brief and MRD. Write the user stories for the MRD's personas."
-    )
-    if ctx.get("requests"):
-        draft_in += "\n\n" + ctx["requests"]
-    draft = await run_json_agent(prd_writer, PRDDraft, draft_in, gateway=deps.gateway, run_id=inp.run_id)
     cited = clean_sources(mrd_out, {s["id"] for s in sources})
     out = {
         "template": {"id": t["id"], "version": t["version"]},
@@ -185,9 +175,6 @@ async def mrd_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> Stag
             {"id": s["id"], "title": s["title"], "url": s["url"], "excerpt": s["excerpt"][:600]} for s in sources
         ],
         "queries": ctx.get("queries", []),
-        "prd_draft": draft.output["prd"],
-        "prd_title": draft.output["title"],
-        "assumptions": draft.output.get("assumptions", []),
         "web_research": bool(ctx.get("web_research")),
     }
     segs = len(done["segments"]["segments"])
@@ -195,11 +182,11 @@ async def mrd_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> Stag
         f"MRD: all {len(t['sections'])} sections from {len(sources)} web source{'s' if len(sources) != 1 else ''}, "
         f"{segs} segments, {len(done['personas']['personas'])} personas, "
         f"{len(done['competitors']['competitors'])} competitors, "
-        f"{cited} cited points; PRD drafted"
+        f"{cited} cited points"
     )
     if not ctx.get("web_research"):
-        summary = f"MRD: all {len(t['sections'])} sections without web sources (research unavailable); PRD drafted"
-    return StageResult(out, summary, [draft])
+        summary = f"MRD: all {len(t['sections'])} sections without web sources (research unavailable)"
+    return StageResult(out, summary, [])
 
 
 MAX_ATTEMPTS = 3  # per section: the first try and two redos with the problems found
@@ -222,5 +209,5 @@ async def run_mrd(inp: StageInput, deps: Deps) -> StageResult:
         else:
             raise AgentOutputError(f"MRD section {sec['title']} still fails its checks: {'; '.join(problems)[:500]}")
     res = await mrd_finish(inp, deps, ctx, done)
-    res.calls[-1].cost_usd += cost
+    res.cost_usd = cost
     return res

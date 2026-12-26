@@ -1,4 +1,5 @@
-// The one-page PRD template. Keep in step with templates/prd.md (the agents use skills/prd-template.md).
+// A starting PRD people can paste and fill in when they start from a PRD. The agent maps any PRD into the full
+// template (templates/prd.json) section by section; templates/prd-one-page.md is this text for reference.
 export const PRD_TEMPLATE = `# PRD: <feature name>
 
 ## Problem

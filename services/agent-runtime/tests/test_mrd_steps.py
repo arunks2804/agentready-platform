@@ -108,7 +108,7 @@ async def test_prepare_and_finish_steps():
     assert "rules and regulations" in gw.sent["research-planner"][0], "research covers every section"
     res = await run(a.stage_finish, StepInput(**base, context=prep["context"], done=copy.deepcopy(SECTIONS)))
     assert res["output"]["template"] == {"id": "mrd", "version": 1}
-    assert "personas" in gw.sent["prd-writer"][0]
+    assert "prd-writer" not in gw.sent
     json.dumps(res)
 
 

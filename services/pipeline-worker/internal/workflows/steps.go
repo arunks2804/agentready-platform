@@ -53,7 +53,9 @@ type StepSection struct {
 type PrepareResult struct {
 	Context  json.RawMessage `json:"context"`
 	Sections []StepSection   `json:"sections"`
-	Call     *StepCall       `json:"call"`
+	// Keep is sections a revision doesn't touch, carried over from the previous version unchanged.
+	Keep map[string]json.RawMessage `json:"keep,omitempty"`
+	Call *StepCall                  `json:"call"`
 }
 
 type SectionResult struct {
@@ -68,7 +70,7 @@ type SectionResult struct {
 type StepState struct {
 	Key      string   `json:"key"`
 	Title    string   `json:"title"`
-	Status   string   `json:"status"` // pending | writing | redoing | done | failed
+	Status   string   `json:"status"` // pending | writing | redoing | done | kept | failed
 	Attempts int      `json:"attempts,omitempty"`
 	Problems []string `json:"problems,omitempty"`
 }
@@ -80,14 +82,21 @@ type Partial struct {
 	Done      map[string]json.RawMessage `json:"done"`
 	CostUSD   float64                    `json:"cost_usd"`
 	LatencyMS int                        `json:"latency_ms"`
+	Model     string                     `json:"model,omitempty"`
 }
 
-const researchStep = "research"
+const (
+	researchStep = "research"
+	finishStep   = "finish"
+)
 
 func (p *Partial) add(c *StepCall) {
 	if c != nil {
 		p.CostUSD += c.CostUSD
 		p.LatencyMS += c.LatencyMS
+		if c.Model != "" {
+			p.Model = c.Model
+		}
 	}
 }
 
@@ -113,7 +122,11 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 	ss := e.stage(def.Number)
 	if ss.Partial == nil {
 		ss.Partial = &Partial{Done: map[string]json.RawMessage{}}
-		ss.Steps = []StepState{{Key: researchStep, Title: "Research", Status: "pending"}}
+		title := def.PrepareTitle
+		if title == "" {
+			title = "Research"
+		}
+		ss.Steps = []StepState{{Key: researchStep, Title: title, Status: "pending"}}
 	}
 	p := ss.Partial
 
@@ -133,7 +146,15 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 		p.add(prep.Call)
 		st.Status = "done"
 		for _, s := range p.Sections {
-			e.step(def, s.Key).Title = s.Title
+			x := e.step(def, s.Key)
+			x.Title = s.Title
+			if kept, ok := prep.Keep[s.Key]; ok {
+				p.Done[s.Key] = kept
+				x.Status = "kept"
+			}
+		}
+		if def.FinishTitle != "" {
+			e.step(def, finishStep).Title = def.FinishTitle
 		}
 		if err := e.saveSteps(def); err != nil {
 			return activities.AgentResult{}, err
@@ -182,13 +203,34 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 		}
 	}
 
+	var fin *StepState
+	if def.FinishTitle != "" {
+		fin = e.step(def, finishStep)
+		fin.Status, fin.Attempts = "writing", fin.Attempts+1
+		if err := e.saveSteps(def); err != nil {
+			return activities.AgentResult{}, err
+		}
+	}
 	in := base
 	in.Context, in.Done = p.Context, p.Done
 	var res activities.AgentResult
 	if err := workflow.ExecuteActivity(e.agent, ActStageFinish, in).Get(e.ctx, &res); err != nil {
+		if fin != nil {
+			fin.Status = "failed"
+			_ = e.saveSteps(def)
+		}
 		return activities.AgentResult{}, err
+	}
+	if fin != nil {
+		fin.Status = "done"
+		if err := e.saveSteps(def); err != nil {
+			return activities.AgentResult{}, err
+		}
 	}
 	res.CostUSD += p.CostUSD
 	res.LatencyMS += p.LatencyMS
+	if res.Model == "" {
+		res.Model = p.Model
+	}
 	return res, nil
 }

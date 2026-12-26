@@ -1,6 +1,7 @@
 package workflows
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -19,7 +20,9 @@ func TestMRDRunsOneStepPerSectionInOrder(t *testing.T) {
 
 	var keys []string
 	for _, s := range h.sections {
-		keys = append(keys, s.Key)
+		if s.Stage == 0 {
+			keys = append(keys, s.Key)
+		}
 	}
 	require.Equal(t, []string{"problem", "segments", "summary"}, keys)
 	require.Len(t, h.sections[2].Done, 2, "each section sees the sections written before it")
@@ -27,7 +30,12 @@ func TestMRDRunsOneStepPerSectionInOrder(t *testing.T) {
 
 	require.Len(t, h.versions, 2)
 	require.InDelta(t, 0.01+0.001*4, h.versions[0].CostUSD, 1e-9, "prepare, sections and finish add up")
-	last := h.stepSaves[len(h.stepSaves)-1]
+	var last []StepState
+	for _, save := range h.stepSaves {
+		if len(save) > 0 && save[0].Title == "Research" {
+			last = save
+		}
+	}
 	require.Equal(t, "research", last[0].Key)
 	for _, st := range last {
 		require.Equal(t, "done", st.Status, st.Key)
@@ -87,15 +95,52 @@ func TestAChangeRequestAfterAFailureWritesEverySectionAgain(t *testing.T) {
 	require.Equal(t, "completed", h.result())
 	require.Equal(t, 2, sh.prepares)
 	require.Equal(t, 2, sh.attempts["problem"])
-	require.Contains(t, string(h.sections[len(h.sections)-1].Requests), "Focus on cafes")
+	var mrd []StepInput
+	for _, s := range h.sections {
+		if s.Stage == 0 {
+			mrd = append(mrd, s)
+		}
+	}
+	require.Contains(t, string(mrd[len(mrd)-1].Requests), "Focus on cafes")
 }
 
-func TestOnlyTheMRDRunsAsSteps(t *testing.T) {
+func TestThePRDRunsAsStepsWithAReviewStepLast(t *testing.T) {
 	h := newHarness(t)
 	h.env.ExecuteWorkflow(RunWorkflow, ideaRun())
 	require.Equal(t, "completed", h.result())
+	var stages []int
 	for _, s := range h.sections {
-		require.Equal(t, 0, s.Stage)
+		stages = append(stages, s.Stage)
 	}
-	require.Len(t, h.agentRuns[1], 1, "the PRD stage is still one call")
+	require.Equal(t, []int{0, 0, 1, 1}, stages, "both the MRD and the PRD write section by section")
+	require.Equal(t, "prd", h.sections[2].Template)
+
+	var prd []StepState
+	for _, save := range h.stepSaves {
+		if len(save) > 0 && save[0].Title == "Reading the MRD" {
+			prd = save
+		}
+	}
+	require.NotEmpty(t, prd, "the PRD's first step reads the MRD")
+	last := prd[len(prd)-1]
+	require.Equal(t, "finish", last.Key)
+	require.Equal(t, "Review and product readiness", last.Title)
+	require.Equal(t, "done", last.Status)
+}
+
+func TestARevisionKeepsTheSectionsItDoesNotTouch(t *testing.T) {
+	h := newHarness(t)
+	sh := h.stepsFor(1)
+	sh.keep = map[string]json.RawMessage{"problem": json.RawMessage(`{"text":"kept"}`)}
+	h.env.ExecuteWorkflow(RunWorkflow, ideaRun())
+	require.Equal(t, "completed", h.result())
+	require.Equal(t, 0, sh.attempts["problem"], "a kept section isn't written again")
+	require.Equal(t, 1, sh.attempts["summary"])
+	var sawKept bool
+	for _, save := range h.stepSaves {
+		for _, st := range save {
+			sawKept = sawKept || (st.Key == "problem" && st.Status == "kept")
+		}
+	}
+	require.True(t, sawKept, "people see which sections were kept")
 }

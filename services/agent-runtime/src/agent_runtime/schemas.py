@@ -52,6 +52,12 @@ class MRDSection(BaseModel):
     model_config = {"extra": "allow"}
 
 
+class PRDSection(BaseModel):
+    """One PRD section as the writer returns it; prd_sections checks the real shape (see MRDSection)."""
+
+    model_config = {"extra": "allow"}
+
+
 class Competitor(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     offering: str = Field("", max_length=1000)

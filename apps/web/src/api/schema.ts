@@ -1041,7 +1041,7 @@ export interface components {
                 key: string;
                 title: string;
                 /** @enum {string} */
-                status: "pending" | "writing" | "redoing" | "done" | "failed";
+                status: "pending" | "writing" | "redoing" | "done" | "kept" | "failed";
                 attempts?: number;
                 problems?: string[];
             }[];

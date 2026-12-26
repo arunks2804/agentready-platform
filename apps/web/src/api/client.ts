@@ -172,12 +172,14 @@ export interface MRDOutput {
   };
   sources: { id: string; title: string; url: string; excerpt: string }[];
   queries: string[];
-  prd_draft: string;
+  /** Older runs only: the MRD stage drafted the PRD. Templated runs write it in the PRD stage. */
+  prd_draft?: string;
   prd_title?: string;
-  assumptions: string[];
+  assumptions?: string[];
   web_research: boolean;
 }
 export interface PRDOutput {
+  /** Markdown. A templated PRD builds it from `sections`, which are what people edit. */
   prd: string;
   review: PRDReview;
   answered: { question: string; answer: string; user?: string }[];

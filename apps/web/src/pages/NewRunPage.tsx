@@ -116,7 +116,7 @@ export function NewRunPage() {
             <Lightbulb size={20} aria-hidden />
           </span>
           <h3>An idea</h3>
-          <p>The Research Agent searches the web, writes the MRD section by section (market size, segments, personas and more), and drafts the PRD.</p>
+          <p>The Research Agent searches the web and writes the MRD section by section (market size, segments, personas and more). Then the PRD is written from it.</p>
         </button>
         <button type="button" className="choice" aria-pressed={startFrom === "prd"} onClick={() => setStartFrom("prd")}>
           <span className="tick">{startFrom === "prd" && <Check size={13} aria-hidden />}</span>
@@ -124,7 +124,7 @@ export function NewRunPage() {
             <FileText size={20} aria-hidden />
           </span>
           <h3>A PRD</h3>
-          <p>Paste or load a PRD. The one-page template keeps it short enough for agents.</p>
+          <p>Paste or load a PRD. The agent maps it into the PRD template and fills any gaps as assumptions.</p>
         </button>
       </div>
 

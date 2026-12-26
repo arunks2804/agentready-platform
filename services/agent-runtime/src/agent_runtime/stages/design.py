@@ -11,6 +11,7 @@ import json
 from pydantic import Field
 
 from ..design_lint import lint_against_look, lint_prototype
+from ..prd_sections import prd_markdown
 from ..runner import run_json_agent
 from ..schemas import Prototype, component_catalog
 from ..specs import load_spec
@@ -33,7 +34,7 @@ def approved_prd(inp: StageInput) -> str:
             prd = json.loads(prd)
         except ValueError:
             prd = {}
-    return str((prd or {}).get("prd") or inp.inputs.get("prd") or "")[:MAX_PRD_CHARS]
+    return (prd_markdown(prd) or str(inp.inputs.get("prd") or ""))[:MAX_PRD_CHARS]
 
 
 def _from(c: dict) -> str | None:

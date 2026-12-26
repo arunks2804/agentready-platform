@@ -917,7 +917,7 @@ components:
             properties:
               key: { type: string }
               title: { type: string }
-              status: { type: string, enum: [pending, writing, redoing, done, failed] }
+              status: { type: string, enum: [pending, writing, redoing, done, kept, failed] }
               attempts: { type: integer }
               problems: { type: array, items: { type: string } }
     RunDetail:

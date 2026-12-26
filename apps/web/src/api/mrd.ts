@@ -42,6 +42,24 @@ export interface TemplatedMRD {
 }
 
 /** A templated stage's steps, as the workflow saves them. */
-export interface StageStep { key: string; title: string; status: "pending" | "writing" | "redoing" | "done" | "failed"; attempts?: number; problems?: string[] }
+export interface StageStep { key: string; title: string; status: "pending" | "writing" | "redoing" | "done" | "kept" | "failed"; attempts?: number; problems?: string[] }
 
 export const isTemplatedMRD = (o: { template?: { id: string } }): boolean => o.template?.id === "mrd";
+
+/** The MRD's sections in the template's order, with their titles: for the editor. */
+export const MRD_SECTION_TITLES: [string, string][] = [
+  ["problem", "Problem"],
+  ["why_now", "Why now"],
+  ["market_size", "Market size (TAM, SAM, SOM)"],
+  ["segments", "Customer segments"],
+  ["personas", "Personas"],
+  ["competitors", "Competitors"],
+  ["differentiation", "How we win"],
+  ["business_model", "Business model and pricing"],
+  ["go_to_market", "Go-to-market"],
+  ["regulation", "Rules and regulation"],
+  ["risks", "Risks"],
+  ["success_measures", "Success measures"],
+  ["open_questions", "Open questions"],
+  ["summary", "Summary"],
+];

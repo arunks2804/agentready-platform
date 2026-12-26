@@ -42,7 +42,8 @@ type stepHarness struct {
 	problems  map[string][][]string // section → problems per attempt; nil or empty attempt = ok
 	attempts  map[string]int
 	prepares  int
-	finishErr int // fail the finish step this many times
+	finishErr int                        // fail the finish step this many times
+	keep      map[string]json.RawMessage // sections prepare carries over unchanged
 }
 
 // newHarness runs the engine over the MRD and PRD stages: the engine's behaviour doesn't depend on which stage it is.
@@ -141,7 +142,7 @@ func harnessFor(t *testing.T) *harness {
 		defer h.mu.Unlock()
 		sh := h.stepsFor(in.Stage)
 		sh.prepares++
-		return PrepareResult{Context: json.RawMessage(`{"sources":[]}`), Sections: sh.sections, Call: &StepCall{CostUSD: 0.001}}, nil
+		return PrepareResult{Context: json.RawMessage(`{"sources":[]}`), Sections: sh.sections, Keep: sh.keep, Call: &StepCall{CostUSD: 0.001}}, nil
 	})
 	h.env.OnActivity(ActStageSection, mock.Anything, mock.Anything).Return(func(_ context.Context, in StepInput) (SectionResult, error) {
 		h.mu.Lock()
