@@ -130,7 +130,7 @@ func Test(ctx context.Context, client *http.Client, c Connection, key string) (R
 	if err != nil {
 		return Result{Note: "Couldn't reach " + c.Name + " to check the key; saved without a check.", At: now}, nil
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	switch {
 	case res.StatusCode == http.StatusUnauthorized || res.StatusCode == http.StatusForbidden:
 		return Result{}, fmt.Errorf("%w: %s refused this key", ErrBadKey, c.Name)

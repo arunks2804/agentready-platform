@@ -121,10 +121,11 @@ func (t *Temporal) Ask(ctx context.Context, in AskInput) (AskResult, error) {
 func (t *Temporal) Progress(ctx context.Context, runID string) (*Progress, error) {
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	d, err := t.Client.DescribeWorkflowExecution(ctx, WorkflowID(runID), "")
+	desc, err := t.Client.DescribeWorkflow(ctx, WorkflowID(runID), "")
 	if err != nil {
 		return nil, err
 	}
+	d := desc.RawResponse
 	for _, a := range d.GetPendingActivities() {
 		if a.GetActivityType().GetName() != "run_stage" {
 			continue

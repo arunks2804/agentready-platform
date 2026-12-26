@@ -493,7 +493,8 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d := st.DesignSystem{ID: id, Name: in.Name, Description: in.Description, Owner: u.Name, Source: "manual", Decisions: []st.Decision{}, ProductBrief: pb}
-	if in.Start == "copy" {
+	switch in.Start {
+	case "copy":
 		from, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, in.From)
 		if err != nil {
 			s.docError(w, "that design system", err)
@@ -505,13 +506,13 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		d.Versions, d.Source = []st.DSVersion{st.CopyVersion(v, from.Name)}, "copy:"+from.ID
-	} else if in.Start == "manual" {
+	case "manual":
 		v := st.Defaults()
 		v.Version, v.State, v.Changelog = 1, "draft", []string{"Started from the platform defaults."}
 		v.Brand["logo_text"] = strings.ToUpper(in.Name[:1])
 		v.Domains = st.ChosenDomains(chosen)
 		d.Versions = []st.DSVersion{v}
-	} else {
+	default:
 		// The agent works on the server: the design system exists at once (the platform defaults, which nobody can
 		// edit yet), and the agent's draft replaces them when it finishes. Closing the browser doesn't stop it.
 		job := createJob{Name: in.Name, Description: in.Description, Start: in.Start, Guidelines: in.Guidelines,
