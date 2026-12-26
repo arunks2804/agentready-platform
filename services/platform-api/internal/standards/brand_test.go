@@ -49,3 +49,51 @@ func TestDesignSystemBriefScope(t *testing.T) {
 	require.NoError(t, err)
 	require.Nil(t, b, "an empty brief is no brief: it's optional")
 }
+
+func TestBrandSettings(t *testing.T) {
+	base := func(extra map[string]any) DraftPatch {
+		b := map[string]any{"primary": "#8a4f7d"}
+		for k, v := range extra {
+			b[k] = v
+		}
+		return DraftPatch{Brand: b}
+	}
+	png := "data:image/png;base64,iVBORw0KGgo="
+	woff := "data:font/woff2;base64,d09GMgABAAA="
+	ok := base(map[string]any{
+		"shadow": "raised", "motion": "none", "text_size": "large", "contrast": "AAA", "tap": "large", "border": "regular",
+		"logo_data": png, "logo_dark": png, "app_icon": png,
+		"fonts":   map[string]any{"licensed": true, "heading": map[string]any{"name": "Nova.woff2", "data": woff}},
+		"icons":   map[string]any{"style": "filled", "weight": "thin"},
+		"focus":   map[string]any{"colour": "high", "width": "thick"},
+		"imagery": map[string]any{"kind": "photos", "note": "Real people, warm light"},
+	})
+	require.NoError(t, ok.Check())
+
+	require.ErrorContains(t, base(map[string]any{"motion": "wild"}).Check(), "brand motion must be one of")
+	require.ErrorContains(t, base(map[string]any{"logo_data": "data:text/html;base64,PHNjcmlwdD4="}).Check(), "logo files must be")
+	require.ErrorContains(t, base(map[string]any{"fonts": map[string]any{"heading": map[string]any{"name": "x", "data": woff}}}).Check(), "rights to embed")
+	require.ErrorContains(t, base(map[string]any{"fonts": map[string]any{"licensed": true, "body": map[string]any{"data": png}}}).Check(), "woff2 or woff")
+	require.ErrorContains(t, base(map[string]any{"icons": map[string]any{"colour": "red"}}).Check(), "unknown brand setting")
+	require.ErrorContains(t, base(map[string]any{"focus": map[string]any{"width": "huge"}}).Check(), "focus.width")
+}
+
+func TestAgentBrandReasonsReachTheDraft(t *testing.T) {
+	why := map[string]any{}
+	for _, k := range BrandReasons {
+		why[k] = "Fits the brief."
+	}
+	brand := map[string]any{"primary": "#8a4f7d", "logo_text": "B", "contrast": "AAA", "motion": "subtle",
+		"icons": map[string]any{"style": "filled", "weight": "regular"}, "focus": map[string]any{"colour": "high", "width": "thick"}, "why": why}
+	v, _ := FromProposal(Proposal{Brand: brand}, "m", "agent", nil)
+	require.Equal(t, "AAA", v.Brand["contrast"])
+	require.Equal(t, why, v.Brand["why"])
+	require.NoError(t, DraftPatch{Brand: v.Brand}.Check())
+
+	require.ErrorContains(t, DraftPatch{Brand: map[string]any{"primary": "#8a4f7d", "why": map[string]any{"logo": "x"}}}.Check(), "unknown setting logo")
+
+	bad := map[string]any{"primary": "#8a4f7d", "logo_text": "B", "motion": "wild", "why": why}
+	v, _ = FromProposal(Proposal{Brand: bad}, "m", "agent", nil)
+	require.NotContains(t, v.Brand, "motion")
+	require.Equal(t, "#8a4f7d", v.Brand["primary"])
+}

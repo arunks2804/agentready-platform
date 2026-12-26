@@ -144,7 +144,7 @@ function Shell() {
     <div className="flex h-dvh bg-background font-body text-foreground">
       <aside className="hidden w-60 shrink-0 flex-col border-r border-border bg-sidebar md:flex">
         <div className="flex items-center gap-2.5 px-5 py-5">
-          <div className="flex size-8 items-center justify-center rounded-md bg-primary font-heading text-sm font-semibold text-primary-foreground">{config.brand ?? config.title[0]}</div>
+          <div data-slot="brand-mark" aria-hidden="true" className="flex size-8 items-center justify-center rounded-md bg-primary font-heading text-sm font-semibold text-primary-foreground">{config.brand ?? config.title[0]}</div>
           <div className="font-heading font-semibold">{config.title}</div>
         </div>
         <nav className="flex flex-col gap-0.5 px-3" aria-label="Main">

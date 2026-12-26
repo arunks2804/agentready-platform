@@ -42,6 +42,17 @@ export function changes(a: DesignSystemVersion, b: DesignSystemVersion, catalog:
       if (x !== y) out.push(y ? `${prefix}${prefix ? label.toLowerCase() : label} colour: ${x ?? "suggested"} → ${y}` : `${prefix}${prefix ? label.toLowerCase() : label} colour: back to suggested`);
     }
   }
+  const SETTINGS: [string, (x: DesignSystemVersion["brand"]) => string | undefined][] = [
+    ["Shadows", (x) => x.shadow], ["Motion", (x) => x.motion], ["Text size", (x) => x.text_size], ["Contrast target", (x) => x.contrast],
+    ["Tap size", (x) => x.tap], ["Borders", (x) => x.border], ["Icon style", (x) => x.icons?.style], ["Icon lines", (x) => x.icons?.weight],
+    ["Focus ring", (x) => x.focus?.colour], ["Focus width", (x) => x.focus?.width], ["Pictures", (x) => x.imagery?.kind], ["Imagery notes", (x) => x.imagery?.note],
+  ];
+  for (const [label, get] of SETTINGS) if (get(a.brand) !== get(b.brand)) out.push(`${label}: ${get(a.brand) ?? "default"} → ${get(b.brand) ?? "default"}`);
+  const FILES: [string, (x: DesignSystemVersion["brand"]) => string | undefined][] = [
+    ["Logo", (x) => x.logo_data], ["Logo on dark", (x) => x.logo_dark], ["App icon", (x) => x.app_icon],
+    ["Heading font file", (x) => x.fonts?.heading?.data], ["Body font file", (x) => x.fonts?.body?.data],
+  ];
+  for (const [label, get] of FILES) if (get(a.brand) !== get(b.brand)) out.push(get(b.brand) ? `${label} ${get(a.brand) ? "replaced" : "added"}` : `${label} removed`);
   if ((a.brand.chart ?? []).join() !== (b.brand.chart ?? []).join()) out.push(b.brand.chart?.length ? "Chart colours changed" : "Chart colours: back to suggested");
   for (const kind of Object.keys(KIND_LABEL)) {
     const x = a.libraries.find((l) => l.kind === kind)?.library ?? "none";

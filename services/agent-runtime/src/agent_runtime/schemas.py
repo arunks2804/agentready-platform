@@ -187,6 +187,40 @@ class Decision(BaseModel):
 HEX = r"^#[0-9a-fA-F]{6}$"
 
 
+# The brand choices that need a reason in brand.why (the colour, fonts and shape included).
+BRAND_REASONS = (
+    "primary",
+    "neutral",
+    "fonts",
+    "radius",
+    "density",
+    "shadow",
+    "motion",
+    "text_size",
+    "contrast",
+    "tap",
+    "border",
+    "icons",
+    "focus",
+    "imagery",
+)
+
+
+class BrandIcons(BaseModel):
+    style: Literal["outline", "filled"]
+    weight: Literal["thin", "regular", "bold"]
+
+
+class BrandFocus(BaseModel):
+    colour: Literal["brand", "high"]
+    width: Literal["thin", "thick"]
+
+
+class BrandImagery(BaseModel):
+    kind: Literal["photos", "illustrations", "none"]
+    note: str = Field(default="", max_length=300)
+
+
 class BrandTokens(BaseModel):
     primary: str = Field(pattern=HEX)
     neutral: Literal["slate", "zinc", "stone"] = "slate"
@@ -195,6 +229,44 @@ class BrandTokens(BaseModel):
     radius: Literal["square", "soft", "round"] = "soft"
     density: Literal["compact", "comfortable", "spacious"] = "comfortable"
     logo_text: str = Field(min_length=1, max_length=3)
+    # The rest of the brand. Optional here, because older design systems don't have them; BrandProposal requires them.
+    shadow: Literal["flat", "subtle", "raised"] | None = None
+    motion: Literal["none", "subtle", "lively"] | None = None
+    text_size: Literal["small", "regular", "large"] | None = None
+    contrast: Literal["AA", "AAA"] | None = None
+    tap: Literal["standard", "large"] | None = None
+    border: Literal["hairline", "regular"] | None = None
+    icons: BrandIcons | None = None
+    focus: BrandFocus | None = None
+    imagery: BrandImagery | None = None
+    why: dict[str, str] = Field(default_factory=dict)
+
+
+class BrandProposal(BrandTokens):
+    """The brand the Design System agent proposes: every setting chosen, each with a reason, so people start from a
+    reasoned whole. Logo and font files are uploaded by people, never proposed."""
+
+    shadow: Literal["flat", "subtle", "raised"]
+    motion: Literal["none", "subtle", "lively"]
+    text_size: Literal["small", "regular", "large"]
+    contrast: Literal["AA", "AAA"]
+    tap: Literal["standard", "large"]
+    border: Literal["hairline", "regular"]
+    icons: BrandIcons
+    focus: BrandFocus
+    imagery: BrandImagery
+
+    @model_validator(mode="after")
+    def _every_choice_has_a_reason(self) -> BrandProposal:
+        missing = [k for k in BRAND_REASONS if not self.why.get(k, "").strip()]
+        if missing:
+            raise ValueError(f"brand.why needs a one-sentence reason for: {', '.join(missing)}")
+        unknown = [k for k in self.why if k not in BRAND_REASONS]
+        if unknown:
+            raise ValueError(f"brand.why has unknown keys: {', '.join(unknown)}; use only {', '.join(BRAND_REASONS)}")
+        if any(len(v) > 200 for v in self.why.values()):
+            raise ValueError("keep each brand.why reason under 200 characters")
+        return self
 
 
 class WordChoice(BaseModel):
@@ -240,7 +312,7 @@ class ComponentEdit(BaseModel):
 class DesignSystemProposal(BaseModel):
     """What the Design System agent proposes. Everything in it is 'proposed' until a design lead saves it."""
 
-    brand: BrandTokens
+    brand: BrandProposal
     tone: list[str] = Field(min_length=2, max_length=5)
     words: list[WordChoice] = Field(default_factory=list, max_length=12)
     libraries: list[LibraryChoice] = Field(min_length=1, max_length=5)

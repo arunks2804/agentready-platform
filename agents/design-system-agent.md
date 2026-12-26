@@ -55,7 +55,15 @@ those values):
 {
   "brand": {"primary": "#0f766e", "neutral": "slate|zinc|stone", "font_heading": "system|humanist|geometric|serif|rounded|mono",
             "font_body": "system|humanist|geometric|serif|rounded|mono", "radius": "square|soft|round",
-            "density": "compact|comfortable|spacious", "logo_text": "N"},
+            "density": "compact|comfortable|spacious", "logo_text": "N",
+            "shadow": "flat|subtle|raised", "motion": "none|subtle|lively", "text_size": "small|regular|large",
+            "contrast": "AA|AAA", "tap": "standard|large", "border": "hairline|regular",
+            "icons": {"style": "outline|filled", "weight": "thin|regular|bold"},
+            "focus": {"colour": "brand|high", "width": "thin|thick"},
+            "imagery": {"kind": "photos|illustrations|none", "note": "Real people at work, natural light"},
+            "why": {"primary": "One sentence.", "neutral": "…", "fonts": "…", "radius": "…", "density": "…",
+                    "shadow": "…", "motion": "…", "text_size": "…", "contrast": "…", "tap": "…", "border": "…",
+                    "icons": "…", "focus": "…", "imagery": "…"}},
   "tone": ["Clear", "Warm"],
   "words": [{"say": "payout", "avoid": "disbursement", "why": "Merchants say payout."}],
   "libraries": [{"kind": "primary|tables|charts|editor|diagrams|maps|spatial", "library": "a catalog id, company, none or other:<name>", "reason": "One sentence."}],
@@ -74,6 +82,14 @@ those values):
   "notes": ["Something the design lead should check."]
 }
 ```
+
+**Choose every brand setting**, and give each a one-sentence reason in `brand.why` that ties it to the brief, the
+people it serves or the company's goals ("AAA, because many users are over 50"). People see these reasons next to each
+setting and can change any of them. Guidance: `contrast` "AAA", `text_size` "large" and `tap` "large" for older readers,
+low vision or use under stress; `motion` "none" or "subtle" for calm or serious products; `focus` "high" and "thick" when
+many people use a keyboard; `icons` "filled" for friendly consumer apps, "outline" for dense work tools; `imagery` says
+what pictures fit, with a short note designers will follow. Logos and font files are uploaded by people; never invent
+them or mention file names.
 
 
 ## Ask about one component

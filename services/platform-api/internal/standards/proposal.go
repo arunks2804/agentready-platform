@@ -57,6 +57,13 @@ func FromProposal(p Proposal, model, by string, chosen []string) (DSVersion, []D
 	v.Version, v.State = 1, "draft"
 	if p.Brand != nil {
 		v.Brand = p.Brand
+		// The agent runtime validates the brand, but a draft must never start in a state people can't save:
+		// drop the newer settings if any of them fail the same check a save does.
+		if checkBrandSettings(v.Brand) != nil {
+			for _, k := range []string{"shadow", "motion", "text_size", "contrast", "tap", "border", "icons", "focus", "imagery", "why", "logo_data", "logo_dark", "app_icon", "fonts"} {
+				delete(v.Brand, k)
+			}
+		}
 	}
 	use := []map[string]string{}
 	for _, w := range p.Words {

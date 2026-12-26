@@ -1,7 +1,8 @@
 import { PLATFORM_RULES } from "../standards/platform";
 import { fromCatalog } from "../standards/components";
 // Demo data for company goals, the component-library catalog, design systems, tech profiles and products.
-import type { DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
+import { agentBrand } from "./brief";
+import type { ProductBrief, DomainArea, CompanyContext, DecisionRecord, DesignSystem, DesignSystemVersion, LibraryEntry, Product, TechProfile } from "../api/standards";
 
 const ago = (days: number) => new Date(Date.now() - days * 864e5).toISOString();
 
@@ -231,13 +232,16 @@ const BLOOM_COMPONENTS: [string, string][] = [
   ["suggested_prompts", "Starter questions for Bloom"],
   ["ai_steps", "Show what Bloom is doing on longer tasks"],
 ];
+const BLOOM_PB: ProductBrief = { who: "Women 18 to 60, busy with work and family, mostly on phones", feel: "Gentle, warm, encouraging", apps: "Phone app (Android and iPhone)", must: "Health details kept private, never on the lock screen; large tap targets", avoid: "Red or blame for a missed day; diet-culture words", scope: "system" };
+
 const bloomwellV1: BaseVersion = {
   version: 1,
   state: "published",
   published_at: ago(2),
   published_by: "dana",
   changelog: ["Created by the Design System agent from the brief Dana agreed with it.", "Wellness components chosen for the phone app: navigation, onboarding, routine and progress, media and the assistant."],
-  brand: { primary: "#8a4f7d", neutral: "stone", font_heading: "humanist", font_body: "humanist", radius: "round", density: "comfortable", logo_text: "B" },
+  // What the Design System agent proposed: every setting, each with a reason.
+  brand: agentBrand(undefined, BLOOM_PB, { primary: "#8a4f7d", neutral: "stone", font_heading: "humanist", font_body: "humanist", radius: "round", density: "comfortable", logo_text: "B" }, { primary: "#8a4f7d", tap: "large" }),
   voice: {
     tone: ["Friendly", "Warm", "Encouraging"],
     use: [
@@ -348,7 +352,7 @@ const baseDesignSystems = (): (Omit<DesignSystem, "versions"> & { versions: Base
     decisions: [],
     used_by: [{ product: "bloomwell-app", name: "Bloomwell app", version: 1 }],
     brief: bloomwellBrief,
-    product_brief: { who: "Women 18 to 60, busy with work and family, mostly on phones", feel: "Gentle, warm, encouraging", apps: "Phone app (Android and iPhone)", must: "Health details kept private, never on the lock screen; large tap targets", avoid: "Red or blame for a missed day; diet-culture words", scope: "system" },
+    product_brief: BLOOM_PB,
   },
 ];
 

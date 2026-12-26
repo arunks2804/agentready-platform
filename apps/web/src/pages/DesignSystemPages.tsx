@@ -5,7 +5,8 @@ import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Info, Layers, ListCh
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
-import type { BrandTokens, ComponentStyles, DesignSystem, ProductBrief, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import { missingBrandItems, withoutStaleReasons } from "../standards/brandReasons";
+import type { BrandReason, BrandTokens, ComponentStyles, DesignSystem, ProductBrief, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
 import { ComponentPanel, type Pending } from "./ComponentPanel";
 import { ProductBriefFields, ProductBriefView } from "../components/ProductBriefFields";
 import { emptyBrief } from "../standards/productBrief";
@@ -21,7 +22,7 @@ import { Empty, ErrorBox, Skeleton } from "../components/ui";
 import { SecTitle } from "../components/views/common";
 import { ago, plural } from "../format";
 import gallery from "../prototype/gallery/shadcn.gallery.js?raw";
-import { brandTheme, COLOUR_SLOTS, contrast, DARK_SLOTS, FONTS, isHex, type DarkKey, type Theme } from "../prototype/theme";
+import { brandTheme, COLOUR_SLOTS, contrast, DARK_SLOTS, FONTS, isFontData, isHex, isImageData, type DarkKey, type Theme } from "../prototype/theme";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -77,7 +78,8 @@ export function galleryPrototype(
   editable = false,
   parts: { enabled?: string[]; custom?: ReturnType<typeof customForGallery>; maps?: ReturnType<typeof mapsForPreview> } = {},
 ): Prototype {
-  const ds = { title: `${name} library`, brand: brand.logo_text, domains, editable, enabled: parts.enabled ?? [], custom: parts.custom ?? [] };
+  const assets = { letters: brand.logo_text, logo_dark: isImageData(brand.logo_dark) ? brand.logo_dark : undefined, app_icon: isImageData(brand.app_icon) ? brand.app_icon : undefined, imagery: brand.imagery };
+  const ds = { title: `${name} library`, brand: brand.logo_text, domains, editable, enabled: parts.enabled ?? [], custom: parts.custom ?? [], assets };
   return {
     map_sources: parts.maps,
     component_styles: styles,
@@ -504,7 +506,7 @@ export function DesignSystemPage() {
 }
 
 // ---------- Brand ----------
-function Seg<T extends string>({ label, value, options, onChange, disabled }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
+function Seg<T extends string>({ label, value, options, onChange, disabled, note }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean; note?: ReactNode }) {
   return (
     <div className="stack" style={{ gap: 6 }}>
       <span className="small" style={{ fontWeight: 500 }} id={`seg-${label}`}>{label}</span>
@@ -513,6 +515,7 @@ function Seg<T extends string>({ label, value, options, onChange, disabled }: { 
           <button key={v} type="button" aria-pressed={value === v} onClick={() => onChange(v)} disabled={disabled}>{l}</button>
         ))}
       </div>
+      {note}
     </div>
   );
 }
@@ -530,8 +533,10 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
   const b = work.brand;
   const [hex, setHex] = useState(b.primary);
   useEffect(() => setHex(b.primary), [b.primary]);
-  const set = (p: Partial<BrandTokens>) => onChange({ brand: { ...b, ...p } });
+  const set = (p: Partial<BrandTokens>) => onChange({ brand: withoutStaleReasons(b, p) });
   const theme = brandTheme(b);
+  const why = (k: BrandReason) => <AgentWhy text={b.why?.[k]} />;
+  const [target, level] = b.contrast === "AAA" ? [7, "AAA"] : [4.5, "AA"];
   const preview = useDebounced(b, 400);
   const domainKey = JSON.stringify(domains);
   const [mode, setMode] = useState<"light" | "dark">("light");
@@ -544,6 +549,7 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
   return (
     <div className="brand-split">
       <form className="card card-pad stack brand-form" onSubmit={(e) => e.preventDefault()} aria-label="Brand">
+        <ForYouToAdd b={b} />
         <div className="stack" style={{ gap: 6 }}>
           <label className="small" style={{ fontWeight: 500 }} htmlFor="brand-hex">Brand colour</label>
           <div className="row" style={{ gap: 8 }}>
@@ -562,11 +568,12 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
             />
           </div>
           <span id="brand-hex-hint" className={`tiny ${isHex(hex) ? "muted" : "rose-ink"}`}>{isHex(hex) ? "Used for the main action, links and focus. Status colours stay separate." : "Enter a colour like #1f7a5c."}</span>
+          {why("primary")}
         </div>
         <ul className="aa-list" aria-label="Accessibility checks">
           <li>
-            <span className={`fit ${onBrand >= 4.5 ? "fit-good" : "fit-poor"}`} aria-hidden>{onBrand >= 4.5 ? <Check /> : <X />}</span>
-            <span>Button text on brand colour: <b>{onBrand.toFixed(1)}:1</b> {onBrand >= 4.5 ? "(meets AA)" : "(below AA 4.5:1)"}</span>
+            <span className={`fit ${onBrand >= target ? "fit-good" : "fit-poor"}`} aria-hidden>{onBrand >= target ? <Check /> : <X />}</span>
+            <span>Button text on brand colour: <b>{onBrand.toFixed(1)}:1</b> {onBrand >= target ? `(meets ${level})` : `(below ${level} ${target}:1)`}</span>
           </li>
           <li>
             <span className="fit fit-good" aria-hidden><Check /></span>
@@ -577,31 +584,185 @@ function BrandTab({ work, name, domains, editable, onChange }: { work: Work; nam
           </li>
         </ul>
         {theme.notes.map((n) => <p key={n} className="tiny honey-ink" style={{ margin: 0 }}>{n}</p>)}
-        <Seg label="Neutral greys" value={b.neutral} options={[["slate", "Cool"], ["zinc", "Neutral"], ["stone", "Warm"]]} onChange={(neutral) => set({ neutral })} disabled={!editable} />
+        <Seg label="Neutral greys" value={b.neutral} options={[["slate", "Cool"], ["zinc", "Neutral"], ["stone", "Warm"]]} onChange={(neutral) => set({ neutral })} disabled={!editable} note={why("neutral")} />
         <ColoursSection b={b} theme={theme} mode={mode} editable={editable} onMode={setMode} onChange={set} />
-        <div className="two-select">
-          {(["font_heading", "font_body"] as const).map((k) => (
-            <label key={k} className="stack" style={{ gap: 6 }}>
-              <span className="small" style={{ fontWeight: 500 }}>{k === "font_heading" ? "Headings" : "Body text"}</span>
-              <select className="input" value={b[k]} onChange={(e) => set({ [k]: e.target.value })} disabled={!editable}>
-                {Object.entries(FONTS).map(([v, f]) => <option key={v} value={v}>{f.label}</option>)}
-              </select>
-            </label>
-          ))}
-        </div>
-        <Seg label="Corners" value={b.radius} options={[["square", "Square"], ["soft", "Soft"], ["round", "Round"]]} onChange={(radius) => set({ radius })} disabled={!editable} />
-        <Seg label="Density" value={b.density} options={[["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]]} onChange={(density) => set({ density })} disabled={!editable} />
-        <label className="stack" style={{ gap: 6 }}>
-          <span className="small" style={{ fontWeight: 500 }}>Logo mark</span>
-          <input className="input" value={b.logo_text} maxLength={3} onChange={(e) => set({ logo_text: e.target.value })} disabled={!editable} aria-describedby="logo-hint" />
-          <span id="logo-hint" className="tiny muted">Up to 3 letters until a logo file is uploaded (comes with the backend).</span>
-        </label>
-        <p className="tiny muted" style={{ margin: 0 }}>Fonts use the closest system fonts, because prototypes run offline. Custom font files come with the backend.</p>
+        <BrandGroup title="Type">
+          <div className="two-select">
+            {(["font_heading", "font_body"] as const).map((k) => (
+              <label key={k} className="stack" style={{ gap: 6 }}>
+                <span className="small" style={{ fontWeight: 500 }}>{k === "font_heading" ? "Headings" : "Body text"}</span>
+                <select className="input" value={b[k]} onChange={(e) => set({ [k]: e.target.value })} disabled={!editable}>
+                  {Object.entries(FONTS).map(([v, f]) => <option key={v} value={v}>{f.label}</option>)}
+                </select>
+              </label>
+            ))}
+          </div>
+          {why("fonts")}
+          <FontFiles b={b} editable={editable} onChange={(fonts) => set({ fonts })} />
+          <Seg label="Text size" value={b.text_size ?? "regular"} options={[["small", "Small"], ["regular", "Regular"], ["large", "Large"]]} onChange={(text_size) => set({ text_size })} disabled={!editable} note={why("text_size")} />
+        </BrandGroup>
+        <BrandGroup title="Shape">
+          <Seg label="Corners" value={b.radius} options={[["square", "Square"], ["soft", "Soft"], ["round", "Round"]]} onChange={(radius) => set({ radius })} disabled={!editable} note={why("radius")} />
+          <Seg label="Borders" value={b.border ?? "hairline"} options={[["hairline", "Hairline"], ["regular", "Regular"]]} onChange={(border) => set({ border })} disabled={!editable} note={why("border")} />
+          <Seg label="Shadows" value={b.shadow ?? "subtle"} options={[["flat", "Flat"], ["subtle", "Subtle"], ["raised", "Raised"]]} onChange={(shadow) => set({ shadow })} disabled={!editable} note={why("shadow")} />
+          <Seg label="Density" value={b.density} options={[["compact", "Compact"], ["comfortable", "Comfortable"], ["spacious", "Spacious"]]} onChange={(density) => set({ density })} disabled={!editable} note={why("density")} />
+        </BrandGroup>
+        <BrandGroup title="Icons and motion">
+          <Seg label="Icon style" value={b.icons?.style ?? "outline"} options={[["outline", "Outline"], ["filled", "Soft fill"]]} onChange={(style) => set({ icons: { ...b.icons, style } })} disabled={!editable} />
+          <Seg label="Icon lines" value={b.icons?.weight ?? "regular"} options={[["thin", "Thin"], ["regular", "Regular"], ["bold", "Bold"]]} onChange={(weight) => set({ icons: { ...b.icons, weight } })} disabled={!editable} note={why("icons")} />
+          <Seg label="Motion" value={b.motion ?? "subtle"} options={[["none", "None"], ["subtle", "Subtle"], ["lively", "Lively"]]} onChange={(motion) => set({ motion })} disabled={!editable} note={why("motion")} />
+          <span className="tiny muted">Motion always stops when someone's device asks to reduce motion.</span>
+        </BrandGroup>
+        <BrandGroup title="Accessibility">
+          <Seg label="Contrast target" value={b.contrast ?? "AA"} options={[["AA", "AA (4.5:1)"], ["AAA", "AAA (7:1)"]]} onChange={(contrast) => set({ contrast })} disabled={!editable} note={why("contrast")} />
+          <span className="tiny muted">The colour checks above aim for this. AAA suits older readers and low vision.</span>
+          <Seg label="Tap size" value={b.tap ?? "standard"} options={[["standard", "Standard (44 px)"], ["large", "Large (48 px)"]]} onChange={(tap) => set({ tap })} disabled={!editable} note={why("tap")} />
+          <Seg label="Focus ring" value={b.focus?.colour ?? "brand"} options={[["brand", "Brand colour"], ["high", "High contrast"]]} onChange={(colour) => set({ focus: { ...b.focus, colour } })} disabled={!editable} />
+          <Seg label="Focus width" value={b.focus?.width ?? "thin"} options={[["thin", "Thin"], ["thick", "Thick"]]} onChange={(width) => set({ focus: { ...b.focus, width } })} disabled={!editable} note={why("focus")} />
+        </BrandGroup>
+        <BrandGroup title="Logo">
+          <label className="stack" style={{ gap: 6 }}>
+            <span className="small" style={{ fontWeight: 500 }}>Letters</span>
+            <input className="input" value={b.logo_text} maxLength={3} onChange={(e) => set({ logo_text: e.target.value })} disabled={!editable} aria-describedby="logo-hint" />
+            <span id="logo-hint" className="tiny muted">Up to 3 letters, used wherever there's no logo file.</span>
+          </label>
+          <div className="asset-grid">
+            <AssetUpload label="Logo" hint="PNG, SVG or WebP" kind="image" value={b.logo_data} editable={editable} onChange={(logo_data) => set({ logo_data })} />
+            <AssetUpload label="Logo on dark" hint="For dark mode" kind="image" value={b.logo_dark} editable={editable} dark onChange={(logo_dark) => set({ logo_dark })} />
+            <AssetUpload label="App icon" hint="Square, for phones and tabs" kind="image" value={b.app_icon} editable={editable} onChange={(app_icon) => set({ app_icon })} />
+          </div>
+        </BrandGroup>
+        <BrandGroup title="Imagery">
+          <Seg label="Pictures" value={(b.imagery?.kind ?? "") as "photos"} options={[["photos", "Photos"], ["illustrations", "Illustrations"], ["none", "None"]]} onChange={(kind) => set({ imagery: { ...b.imagery, kind } })} disabled={!editable} note={why("imagery")} />
+          <label className="stack" style={{ gap: 6 }}>
+            <span className="small" style={{ fontWeight: 500 }}>Style notes</span>
+            <input className="input" value={b.imagery?.note ?? ""} maxLength={300} placeholder="Real women, warm light, no stock smiles" onChange={(e) => set({ imagery: { ...b.imagery, note: e.target.value } })} disabled={!editable} />
+            <span className="tiny muted">Agents follow this when screens need pictures; the preview shows placeholders in this style.</span>
+          </label>
+        </BrandGroup>
       </form>
       <div className="stack" style={{ gap: 10, minWidth: 0 }}>
         <div className="row small muted" style={{ gap: 8 }}><Sparkles size={14} aria-hidden /> Live: every component in the library, in this brand{mode === "dark" ? ", in dark mode" : ""}. It updates as you change things.</div>
         <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={720} />
       </div>
+    </div>
+  );
+}
+
+function AgentWhy({ text }: { text?: string }) {
+  if (!text) return null;
+  return (
+    <span className="agent-why tiny">
+      <Sparkles size={12} aria-hidden /> <span><b>Agent:</b> {text}</span>
+    </span>
+  );
+}
+
+function ForYouToAdd({ b }: { b: BrandTokens }) {
+  const items = missingBrandItems(b);
+  if (!items.length) return null;
+  return (
+    <div className="for-you" role="note" aria-label="For you to add">
+      <b className="small">For you to add</b>
+      <span className="tiny muted">The agent chose everything else{b.why ? " and says why under each setting" : ""}. These need files or words only you have:</span>
+      <ul className="tiny">{items.map((i) => <li key={i}>{i}</li>)}</ul>
+    </div>
+  );
+}
+
+function BrandGroup({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <section className="stack brand-group" style={{ gap: 12 }} aria-label={title}>
+      <h3 className="brand-group-title">{title}</h3>
+      {children}
+    </section>
+  );
+}
+
+const MAX_IMAGE = 300_000;
+const MAX_FONT = 400_000;
+const readData = (f: File) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(f);
+  });
+
+/** One brand file: a logo, dark logo or app icon. Stored with the design system as a data URL. */
+function AssetUpload({ label, hint, value, editable, dark, onChange }: { label: string; hint: string; kind: "image"; value?: string; editable: boolean; dark?: boolean; onChange: (v: string | undefined) => void }) {
+  const [error, setError] = useState("");
+  const id = `asset-${label.toLowerCase().replace(/\W+/g, "-")}`;
+  return (
+    <div className="asset">
+      <div className={`asset-preview${dark ? " asset-dark" : ""}`}>{isImageData(value) ? <img src={value} alt={label} /> : <span className="tiny muted">None</span>}</div>
+      <b className="small">{label}</b>
+      <span className="tiny muted">{hint}</span>
+      {editable && (
+        <div className="row" style={{ gap: 6 }}>
+          <label className="btn btn-sm" htmlFor={id}>{value ? "Replace" : "Upload"}</label>
+          <input id={id} type="file" accept="image/png,image/svg+xml,image/webp,image/jpeg" className="visually-hidden"
+            onChange={async (e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (!f) return;
+              if (f.size > MAX_IMAGE) return setError("Keep it under 300 KB.");
+              const data = await readData(f);
+              if (!isImageData(data)) return setError("Use a PNG, SVG, WebP or JPEG.");
+              setError("");
+              onChange(data);
+            }} />
+          {value && <button type="button" className="link-btn tiny" onClick={() => onChange(undefined)}>Remove</button>}
+        </div>
+      )}
+      {error && <span className="tiny rose-ink" role="alert">{error}</span>}
+    </div>
+  );
+}
+
+/** The company's own font files. Uploading needs a tick that the company may embed them in apps. */
+function FontFiles({ b, editable, onChange }: { b: BrandTokens; editable: boolean; onChange: (f: BrandTokens["fonts"]) => void }) {
+  const fonts = b.fonts ?? {};
+  const [error, setError] = useState("");
+  const write = (next: BrandTokens["fonts"]) => onChange(next && (next.heading || next.body || next.licensed) ? next : undefined);
+  const pick = (k: "heading" | "body") => async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (!f) return;
+    if (f.size > MAX_FONT) return setError("Keep each font file under 400 KB (woff2 is smallest).");
+    let data = await readData(f);
+    // Browsers often report fonts as application/octet-stream; name the type from the file extension.
+    const ext = f.name.toLowerCase().split(".").pop();
+    if (ext === "woff2" || ext === "woff") data = data.replace(/^data:[^;]*;/, `data:font/${ext};`);
+    if (!isFontData(data)) return setError("Use a .woff2 or .woff font file.");
+    setError("");
+    write({ ...fonts, [k]: { name: f.name, data } });
+  };
+  return (
+    <div className="stack" style={{ gap: 8 }}>
+      <span className="small" style={{ fontWeight: 500 }}>Your own font files <span className="muted" style={{ fontWeight: 400 }}>· optional</span></span>
+      <label className="check tiny">
+        <input type="checkbox" checked={!!fonts.licensed} disabled={!editable} onChange={(e) => write({ ...fonts, licensed: e.target.checked })} />
+        We have the rights to embed these fonts in our apps
+      </label>
+      {(["heading", "body"] as const).map((k) => {
+        const f = fonts[k];
+        const id = `font-${k}`;
+        return (
+          <div key={k} className="row-wrap" style={{ gap: 8 }}>
+            <span className="tiny" style={{ minWidth: 70 }}>{k === "heading" ? "Headings" : "Body text"}</span>
+            {f ? <span className="tiny mono">{f.name}</span> : <span className="tiny muted">Built-in style</span>}
+            {editable && (
+              <>
+                <label className={`btn btn-sm${fonts.licensed ? "" : " is-disabled"}`} htmlFor={id} aria-disabled={!fonts.licensed} title={fonts.licensed ? undefined : "Tick the rights box first."}>{f ? "Replace" : "Upload"}</label>
+                <input id={id} type="file" accept=".woff2,.woff,font/woff2,font/woff" className="visually-hidden" disabled={!fonts.licensed} onChange={pick(k)} />
+                {f && <button type="button" className="link-btn tiny" onClick={() => write({ ...fonts, [k]: undefined })}>Remove</button>}
+              </>
+            )}
+          </div>
+        );
+      })}
+      {error && <span className="tiny rose-ink" role="alert">{error}</span>}
     </div>
   );
 }

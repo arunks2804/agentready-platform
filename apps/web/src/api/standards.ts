@@ -120,6 +120,11 @@ export interface DSDomain {
 }
 
 // ---------- Design systems ----------
+export type BrandReason = "primary" | "neutral" | "fonts" | "radius" | "density" | "shadow" | "motion" | "text_size" | "contrast" | "tap" | "border" | "icons" | "focus" | "imagery";
+export interface BrandFont {
+  name: string; // the file name, for people
+  data: string; // base64 data: URL of a woff2 file
+}
 export interface BrandTokens {
   primary: string; // hex; accessible shades are derived from it
   accent?: string;
@@ -129,7 +134,22 @@ export interface BrandTokens {
   radius: "square" | "soft" | "round";
   density: "compact" | "comfortable" | "spacious";
   logo_text: string; // initials until a logo is uploaded
-  logo_data?: string; // data: URL
+  logo_data?: string; // the logo, a base64 data: URL (PNG, SVG, WebP or JPEG)
+  logo_dark?: string; // the logo for dark backgrounds
+  app_icon?: string; // square app icon / favicon
+  /** The company's own font files (woff2, base64 data: URLs); the built-in styles above are the fallback. */
+  fonts?: { heading?: BrandFont; body?: BrandFont; licensed?: boolean };
+  icons?: { style?: "outline" | "filled"; weight?: "thin" | "regular" | "bold" };
+  shadow?: "flat" | "subtle" | "raised"; // depth of cards, menus and dialogs
+  motion?: "none" | "subtle" | "lively"; // always "none" when the device asks to reduce motion
+  text_size?: "small" | "regular" | "large";
+  imagery?: { kind?: "photos" | "illustrations" | "none"; note?: string }; // guidance for agents
+  contrast?: "AA" | "AAA"; // the contrast the colour checks aim for
+  tap?: "standard" | "large"; // smallest tap target: 44 px on touch screens, or 48 px everywhere
+  focus?: { colour?: "brand" | "high"; width?: "thin" | "thick" };
+  border?: "hairline" | "regular";
+  /** The Design System agent's one-sentence reason for each choice. A reason is dropped when someone changes that setting. */
+  why?: Partial<Record<BrandReason, string>>;
   /** Colours the design lead set by hand; anything left out is suggested from the brand colour and greys. */
   colours?: Partial<Record<"accent" | "background" | "foreground" | "muted" | "border" | "success" | "warning" | "destructive" | "info", string>>;
   /** Dark mode colours set by hand, including the brand colour; the rest are worked out from the light ones. */

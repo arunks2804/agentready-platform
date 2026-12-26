@@ -5,7 +5,7 @@ import type { DecisionRecord, DesignSystem, DesignSystemVersion, LibraryKind, Pr
 import { allAreas, DOMAIN_PACKS } from "./domains";
 import * as S from "./standards";
 import { askComponent as askLocal } from "../pages/componentAsk";
-import { brandFromBrief, localBrief } from "./brief";
+import { agentBrand, brandFromBrief, localBrief } from "./brief";
 import { demoProviders, localGaps, localSpec } from "./componentAgent";
 import { createConnections } from "./connections";
 import { BY_ID } from "../prototype/componentCatalog";
@@ -125,7 +125,9 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
         published_at: undefined,
         published_by: undefined,
         changelog: [body.brief ? "Created by the Design System agent from the brief you agreed with it." : body.start === "agent" ? body.product_brief?.use_company ? "Proposed by the Design System agent from Nova's goals." : "Proposed by the Design System agent from what you described." : body.start === "import" ? "Imported from the guidelines you provided; check each item." : "Started from the platform defaults."],
-        brand: { ...base.brand, ...fromBrief, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
+        brand: body.start === "agent" || body.brief
+          ? { ...agentBrand(body.brief, body.product_brief, base.brand, fromBrief), primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" }
+          : { ...base.brand, ...fromBrief, primary, logo_text: body.name.trim()[0]?.toUpperCase() ?? "N" },
         // A new design system gets its own words: general ones, plus the chosen domain's; not another system's list.
         voice: body.start === "manual" ? clone(base.voice) : {
           tone: (body.brief?.choices.direction?.label ?? body.product_brief?.feel ?? "Clear").split(/,| and /).map((t) => t.trim()).filter(Boolean).map((t) => t[0].toUpperCase() + t.slice(1)).slice(0, 3),

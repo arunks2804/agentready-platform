@@ -36,6 +36,114 @@ var colourKeys = []string{"accent", "background", "foreground", "muted", "border
 // MaxChartColours is how many chart series colours a design system may set.
 const MaxChartColours = 8
 
+// fontData is a base64 font file; imageData (maps.go) is the same check for images.
+var (
+	fontData = regexp.MustCompile(`^data:(font/woff2|application/font-woff2|font/woff|application/font-woff);base64,[A-Za-z0-9+/=]+$`)
+)
+
+// Brand file limits: data URLs are stored with the design system.
+const (
+	MaxBrandImage = 420_000 // about 300 KB of file, base64
+	MaxBrandFont  = 560_000 // about 400 KB of file, base64
+)
+
+// BrandReasons are the brand choices the Design System agent explains in brand.why.
+var BrandReasons = []string{"primary", "neutral", "fonts", "radius", "density", "shadow", "motion", "text_size", "contrast", "tap", "border", "icons", "focus", "imagery"}
+
+// brandChoices are the settings with a fixed set of values.
+var brandChoices = map[string][]string{
+	"shadow": {"flat", "subtle", "raised"}, "motion": {"none", "subtle", "lively"}, "text_size": {"small", "regular", "large"},
+	"contrast": {"AA", "AAA"}, "tap": {"standard", "large"}, "border": {"hairline", "regular"},
+}
+
+// checkBrandSettings checks the logo files, font files and the brand's other settings.
+func checkBrandSettings(b map[string]any) error {
+	for k, allowed := range brandChoices {
+		if v, ok := b[k]; ok && v != nil && !slices.Contains(allowed, fmt.Sprint(v)) {
+			return ErrBadRequest(fmt.Sprintf("brand %s must be one of %s", k, strings.Join(allowed, ", ")))
+		}
+	}
+	for _, k := range []string{"logo_data", "logo_dark", "app_icon"} {
+		if v, ok := b[k]; ok && v != nil {
+			s, _ := v.(string)
+			if len(s) > MaxBrandImage || !imageData.MatchString(s) {
+				return ErrBadRequest("logo files must be PNG, SVG, WebP or JPEG images under 300 KB")
+			}
+		}
+	}
+	if v, ok := b["fonts"]; ok && v != nil {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ErrBadRequest("brand fonts must have heading and body files")
+		}
+		for k, f := range m {
+			switch k {
+			case "licensed":
+				continue
+			case "heading", "body":
+			default:
+				return ErrBadRequest("unknown brand font " + k)
+			}
+			if f == nil {
+				continue
+			}
+			ff, _ := f.(map[string]any)
+			data, _ := ff["data"].(string)
+			if len(data) > MaxBrandFont || !fontData.MatchString(data) {
+				return ErrBadRequest("font files must be woff2 or woff, under 400 KB")
+			}
+			if lic, _ := m["licensed"].(bool); !lic {
+				return ErrBadRequest("confirm you have the rights to embed these fonts before uploading them")
+			}
+		}
+	}
+	if v, ok := b["why"]; ok && v != nil {
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ErrBadRequest("brand why must map settings to reasons")
+		}
+		for k, r := range m {
+			if !slices.Contains(BrandReasons, k) {
+				return ErrBadRequest("brand why has an unknown setting " + k)
+			}
+			if s, ok := r.(string); !ok || len(s) > 200 {
+				return ErrBadRequest("keep each brand reason as text under 200 characters")
+			}
+		}
+	}
+	nested := map[string]map[string][]string{
+		"icons":   {"style": {"outline", "filled"}, "weight": {"thin", "regular", "bold"}},
+		"focus":   {"colour": {"brand", "high"}, "width": {"thin", "thick"}},
+		"imagery": {"kind": {"photos", "illustrations", "none"}},
+	}
+	for k, fields := range nested {
+		v, ok := b[k]
+		if !ok || v == nil {
+			continue
+		}
+		m, ok := v.(map[string]any)
+		if !ok {
+			return ErrBadRequest("brand " + k + " must be an object")
+		}
+		for f, val := range m {
+			if f == "note" && k == "imagery" {
+				if s, _ := val.(string); len(s) > 300 {
+					return ErrBadRequest("keep the imagery note under 300 characters")
+				}
+				continue
+			}
+			allowed, known := fields[f]
+			if !known {
+				return ErrBadRequest("unknown brand setting " + k + "." + f)
+			}
+			if val != nil && !slices.Contains(allowed, fmt.Sprint(val)) {
+				return ErrBadRequest(fmt.Sprintf("brand %s.%s must be one of %s", k, f, strings.Join(allowed, ", ")))
+			}
+		}
+	}
+	return nil
+}
+
 // checkColours accepts a missing set, or named hex colours from keys.
 func checkColours(v any, keys []string, what string) error {
 	if v == nil {
@@ -465,6 +573,9 @@ func (p DraftPatch) Check() error {
 			return ErrBadRequest("the brand's main colour must be a hex colour like #2563eb")
 		}
 		if err := checkColours(p.Brand["colours"], colourKeys, "brand colours"); err != nil {
+			return err
+		}
+		if err := checkBrandSettings(p.Brand); err != nil {
 			return err
 		}
 		if err := checkColours(p.Brand["dark"], append([]string{"primary"}, colourKeys...), "dark mode colours"); err != nil {

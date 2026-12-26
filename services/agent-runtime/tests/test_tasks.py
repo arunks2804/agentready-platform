@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from conftest import FULL_BRAND_EXTRAS
 from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 from test_activities import Gw, acts
@@ -10,7 +11,7 @@ from test_activities import Gw, acts
 from agent_runtime.activities import TaskInput
 
 PROPOSAL = {
-    "brand": {"primary": "#0f766e", "logo_text": "L"},
+    "brand": {"primary": "#0f766e", "logo_text": "L", **FULL_BRAND_EXTRAS},
     "tone": ["Clear", "Warm"],
     "libraries": [{"kind": "primary", "library": "shadcn", "reason": "Prototypes render it."}],
     "domains": [{"pack": "payments", "areas": ["tables"], "reason": "Merchants see payments."}],

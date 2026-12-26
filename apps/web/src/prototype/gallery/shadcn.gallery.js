@@ -17,6 +17,7 @@ const CFG = typeof DS !== "undefined" ? DS : { title: "Component library", brand
 const DOMAINS = CFG.domains || [];
 const ON = new Set(CFG.enabled || []);
 const CUSTOM = CFG.custom || [];
+const ASSETS = CFG.assets || {};
 const has = (...ids) => ids.some((id) => ON.has(id));
 
 ui.app({
@@ -95,6 +96,25 @@ ui.screen("foundations", {
           ${["rounded-sm", "rounded-md", "rounded-lg", "rounded-xl"].map((r) => html`<div class="grid justify-items-center gap-2"><div class=${`size-16 border-2 border-primary bg-accent ${r}`}></div><span class="text-xs text-muted-foreground">${r.replace("rounded-", "")}</span></div>`)}
           <div class="flex items-end gap-1.5">${[1, 2, 3, 4, 6, 8, 12].map((s) => html`<div class="grid justify-items-center gap-1"><div class="w-3 bg-primary/70" style=${{ height: `calc(var(--spacing) * ${s})` }}></div><span class="text-[10px] text-muted-foreground">${s}</span></div>`)}</div>
         </div>`)}
+      ${Section(null, "Logo", "the logo and app icon; letters stand in until a file is uploaded", html`
+        <div class="flex flex-wrap items-center gap-6">
+          <div class="grid justify-items-center gap-2"><div data-slot="brand-mark" class="flex size-14 items-center justify-center rounded-md bg-primary font-heading text-xl font-semibold text-primary-foreground">${ASSETS.letters || CFG.brand}</div><span class="text-xs text-muted-foreground">On light</span></div>
+          <div class="grid justify-items-center gap-2"><div class="rounded-lg p-3" style=${{ background: "#18181b" }}>${ASSETS.logo_dark ? html`<img src=${ASSETS.logo_dark} alt="Logo on dark" class="size-14 object-contain"/>` : html`<div class="flex size-14 items-center justify-center rounded-md bg-primary font-heading text-xl font-semibold text-primary-foreground">${ASSETS.letters || CFG.brand}</div>`}</div><span class="text-xs text-muted-foreground">On dark</span></div>
+          <div class="grid justify-items-center gap-2">${ASSETS.app_icon ? html`<img src=${ASSETS.app_icon} alt="App icon" class="size-14 rounded-2xl object-cover shadow-sm"/>` : html`<div class="flex size-14 items-center justify-center rounded-2xl bg-primary font-heading text-xl font-semibold text-primary-foreground shadow-sm">${ASSETS.letters || CFG.brand}</div>`}<span class="text-xs text-muted-foreground">App icon</span></div>
+        </div>`, "stretch, recolour or crop the logo")}
+      ${Section(null, "Icons", "one icon style and line weight everywhere", html`
+        <div class="flex flex-wrap gap-4 text-foreground">${[I.Home, I.Calendar, I.Bell, I.Heart, I.Search, I.Settings, I.User, I.Star].map((Ic) => html`<span class="flex size-10 items-center justify-center rounded-md border border-border"><${Ic} class="size-5"/></span>`)}</div>`, "mix outline and filled icons on one screen")}
+      ${Section(null, "Depth and motion", "how raised things look and how they move; motion stops when the device asks to reduce it", html`
+        <div class="flex flex-wrap items-end gap-4">
+          ${[["shadow-sm", "Card"], ["shadow-md", "Menu"], ["shadow-lg", "Dialog"]].map(([c, l]) => html`<div class=${`grid size-20 place-items-center rounded-lg border border-border bg-card text-xs text-muted-foreground ${c}`}>${l}</div>`)}
+          <button type="button" class="rounded-lg border border-border bg-card px-4 py-3 text-sm transition-all hover:-translate-y-1 hover:shadow-md active:scale-95">Hover or press me</button>
+        </div>`)}
+      ${Section(null, "Imagery", ASSETS.imagery?.note || "the kind of pictures agents should use", html`
+        <div class="flex flex-wrap gap-4">${[0, 1, 2].map((i) => ASSETS.imagery?.kind === "none"
+          ? html`<div class="grid h-24 w-36 place-items-center rounded-lg border border-dashed border-border text-center text-xs text-muted-foreground"><span>No images:<br/>icons and colour</span></div>`
+          : ASSETS.imagery?.kind === "illustrations"
+            ? html`<div class="relative h-24 w-36 overflow-hidden rounded-lg bg-accent"><div class="absolute -left-4 top-6 size-16 rounded-full bg-primary/40"></div><div class="absolute right-3 top-3 size-8 rotate-12 rounded-md bg-primary/70"></div><div class="absolute bottom-2 left-12 h-6 w-16 rounded-full bg-primary/25"></div></div>`
+            : html`<div class="grid h-24 w-36 place-items-center rounded-lg text-primary-foreground" style=${{ background: `linear-gradient(${120 + i * 40}deg, var(--ds-primary), var(--ds-muted-foreground))` }}><${I.Camera} class="size-6 opacity-80"/></div>`)}</div>`, ASSETS.imagery?.kind === "photos" ? "stock photos that look staged" : null)}
     `);
   },
 });

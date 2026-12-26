@@ -21,7 +21,7 @@ export function buildSrcdoc(p: Prototype) {
   if (p.foundation === "shadcn") {
     const css = (theme ?? brandTheme(DEFAULT_BRAND)).css;
     // Component styles are plain CSS after the Tailwind theme, so they override utility classes.
-    return `${head(p, `<style type="text/tailwindcss">${safeCss(css)}</style><style id="ds-components">${safeCss(componentCss(p.component_styles))}</style>`)}
+    return `${head(p, `<style type="text/tailwindcss">${safeCss(css)}</style><style id="ds-components">${safeCss(componentCss(p.component_styles))}</style><style id="ds-brand">${safeCss((theme ?? brandTheme(DEFAULT_BRAND)).plainCss)}</style>`)}
 <body><div id="app"></div><script>${safe(tailwindBrowser)}</script><script>${safe(sqlJs)}</script>
 ${p.map_sources ? `<script>window.__MAPS__ = ${safe(JSON.stringify(p.map_sources))};</script>` : ""}
 <script>window.__APP__ = function (ui) { "use strict";\n${safe(p.app_js)}\n};</script><script>${safe(shadcnJs)}</script></body></html>`;

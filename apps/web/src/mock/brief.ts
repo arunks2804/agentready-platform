@@ -76,6 +76,13 @@ export function brandFromBrief(
   else if (/friendly|warm|gentle|playful/.test(words)) out.radius = "round"; // what the warm brand suggestion says
   if (/spacious|airy|roomy/.test(words)) out.density = "spacious";
   else if (/dense|compact/.test(words)) out.density = "compact";
+  // Accessibility and feel, from the brief's must-haves and the access answer.
+  const needs = `${pb?.must ?? ""} ${pb?.who ?? ""} ${(brief as { answers?: { answer: string }[] } | undefined)?.answers?.map((a) => a.answer).join(" ") ?? ""}`.toLowerCase();
+  if (/\baaa\b|older|low vision|50\+|60\+|elderly/.test(needs)) Object.assign(out, { contrast: "AAA", text_size: "large", tap: "large" });
+  else if (/large tap|big tap|one-handed|under stress|in a hurry/.test(needs)) out.tap = "large";
+  if (/calm|gentle|serious|quiet/.test(words)) out.motion = "subtle";
+  if (/playful|lively|fun/.test(words)) out.motion = "lively";
+  if (/gentle|soft|warm/.test(words)) out.shadow = "subtle";
   return Object.fromEntries(Object.entries(out).filter(([k, v]) => v !== base[k as keyof BrandTokens]));
 }
 
@@ -208,4 +215,52 @@ export function localBrief(turn: BriefTurn, company: CompanyContext, packs: Doma
         ? "Demo mode can't reason about free questions. With real agents I answer from your brief and answers, and change the suggestions if you ask."
         : `Noted: "${last.text.slice(0, 120)}". I'll follow it when I create the design system. (Demo mode: the real agent also rewrites the suggestions to match.)`;
   return { understanding, fit, questions: [], suggestions, reply, model: "demo" };
+}
+
+
+/** The demo Design System agent's full brand: every setting chosen, each with a reason, like the real agent returns.
+ *  `picked` holds what the brief's words already decided (brandFromBrief); everything else gets a reasoned default. */
+export function agentBrand(
+  brief: Parameters<typeof brandFromBrief>[0],
+  pb: ProductBrief | undefined,
+  base: BrandTokens,
+  picked: Partial<BrandTokens>,
+): BrandTokens {
+  const words = `${pb?.feel ?? ""} ${pb?.who ?? ""} ${pb?.must ?? ""} ${pb?.apps ?? ""} ${brief?.choices?.direction?.label ?? ""} ${brief?.choices?.direction?.custom ?? ""}`.toLowerCase();
+  const older = picked.contrast === "AAA";
+  const friendly = /friendly|warm|gentle|playful|soft|calm/.test(words);
+  const phone = /phone|mobile|android|iphone|ios/.test(words);
+  const dense = picked.density === "compact" || /dashboard|operations|ops|admin|back office|analyst/.test(words);
+  const who = pb?.who?.trim() ? pb.who.trim().replace(/\.$/, "") : "the people it serves";
+  const feel = pb?.feel?.trim() ? `"${pb.feel.trim()}"` : "the brief";
+  const b: BrandTokens = {
+    ...base,
+    ...picked,
+    shadow: picked.shadow ?? (dense ? "flat" : "subtle"),
+    motion: picked.motion ?? (friendly ? "subtle" : dense ? "none" : "subtle"),
+    text_size: picked.text_size ?? (older ? "large" : dense ? "small" : "regular"),
+    contrast: picked.contrast ?? "AA",
+    tap: picked.tap ?? (phone ? "large" : "standard"),
+    border: dense ? "regular" : "hairline",
+    icons: { style: friendly && !dense ? "filled" : "outline", weight: dense ? "regular" : friendly ? "regular" : "thin" },
+    focus: { colour: older ? "high" : "brand", width: older ? "thick" : "thin" },
+    imagery: { kind: dense ? "none" : friendly ? "illustrations" : "photos", note: dense ? "" : friendly ? "Soft, simple shapes in the brand colour; real people only with their permission." : "Real people at work, natural light, no staged stock photos." },
+  };
+  const why: NonNullable<BrandTokens["why"]> = {
+    primary: picked.primary ? "The colour you picked in the brief." : "A clear, trustworthy default; change it to your company colour.",
+    neutral: b.neutral === "stone" ? `Warm greys suit ${feel}.` : b.neutral === "slate" ? "Cool greys keep it crisp and focused." : "Plain greys stay out of the way.",
+    fonts: b.font_heading === "humanist" ? `A humanist face reads friendly and clear for ${who}.` : `${b.font_heading[0].toUpperCase()}${b.font_heading.slice(1)} type matches ${feel}.`,
+    radius: b.radius === "round" ? `Round corners feel approachable, matching ${feel}.` : b.radius === "square" ? "Square corners suit a precise, serious tool." : "Soft corners are friendly without looking playful.",
+    density: b.density === "compact" ? "Compact spacing fits more on screen for people who work in it all day." : b.density === "spacious" ? "Extra space keeps screens calm and easy to scan." : "Comfortable spacing balances calm and how much fits.",
+    shadow: b.shadow === "flat" ? "Flat surfaces keep busy screens quiet." : b.shadow === "raised" ? "Raised cards make tappable things obvious." : "Subtle depth shows what's on top without noise.",
+    motion: b.motion === "none" ? "No decorative motion: people here want speed, not animation." : b.motion === "lively" ? "Lively motion matches a playful product." : "Gentle motion helps people follow changes without distracting them.",
+    text_size: b.text_size === "large" ? `Larger text, because ${who} includes older readers.` : b.text_size === "small" ? "Smaller text fits dense data for expert users." : "Regular text size suits most readers.",
+    contrast: b.contrast === "AAA" ? `AAA contrast, because ${who} includes older readers and low vision.` : "AA contrast is the usual accessibility standard and reads well for most people.",
+    tap: b.tap === "large" ? (phone ? "Larger taps for a phone app used one-handed and on the move." : "Larger taps help older users and shaky hands.") : "Standard 44 px taps on touch screens are enough here.",
+    border: b.border === "regular" ? "Slightly heavier borders keep tables and panels clear." : "Hairline borders keep the look light.",
+    icons: b.icons?.style === "filled" ? "Softly filled icons feel friendly and are easier to spot." : "Outline icons stay quiet in busy screens.",
+    focus: b.focus?.colour === "high" ? "A thick, high-contrast focus ring helps people with low vision who use a keyboard." : "A brand-coloured focus ring is visible and on-brand.",
+    imagery: b.imagery?.kind === "none" ? "Work screens need data, not pictures; icons and colour do the job." : b.imagery?.kind === "illustrations" ? "Illustrations feel warm and avoid stock photos that don't look like real users." : "Real photos build trust when they show real people.",
+  };
+  return { ...b, why };
 }

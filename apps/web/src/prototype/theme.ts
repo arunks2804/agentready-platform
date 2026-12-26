@@ -127,6 +127,7 @@ export interface ModeColours {
   suggested: Partial<Record<DarkKey, string>>;
 }
 export interface Theme {
+  plainCss: string; // plain CSS after the Tailwind theme: logo, font files, shadows, motion, sizes, focus, borders, icons
   css: string; // Tailwind v4 CSS for the sandbox (`<style type="text/tailwindcss">`); `.dark` on <html> switches to dark
   vars: Record<string, string>; // the resolved light values, for previews and docs
   notes: string[]; // accessibility adjustments, in plain words
@@ -137,9 +138,9 @@ export interface Theme {
 }
 
 /** Lightens a status colour until its text reads (4.5:1) on its own badge over a dark background. */
-const liftOnBadge = (hex: string, bg: string) => {
+const liftOnBadge = (hex: string, bg: string, ratio = 4.5) => {
   let c = hex;
-  for (let t = 0.04; contrast(c, mix(c, bg, 0.8)) < 4.5 && t <= 1; t += 0.04) c = mix(hex, "#ffffff", t);
+  for (let t = 0.04; contrast(c, mix(c, bg, 0.8)) < ratio && t <= 1; t += 0.04) c = mix(hex, "#ffffff", t);
   return c;
 };
 const textOn = (bg: string, dark: string) => (contrast(bg, "#ffffff") >= contrast(bg, dark) ? "#ffffff" : dark);
@@ -149,6 +150,8 @@ const MEANS: Record<Status, string> = { success: "\u201cdone\u201d", warning: "a
 /** Resolves one mode's colours (what was set, else suggested), and checks them. */
 function resolveMode(mode: "light" | "dark", b: BrandTokens, set: Partial<Record<DarkKey, string>>, notes: string[]): ModeColours & { c: Record<DarkKey, string> } {
   const checks: ColourCheck[] = [];
+  const T = b.contrast === "AAA" ? 7 : 4.5; // text contrast target
+  const level = b.contrast === "AAA" ? "AAA" : "AA";
   const own = (k: DarkKey) => (set[k] && isHex(set[k]!) ? set[k]!.toLowerCase() : undefined);
   const dark = mode === "dark";
   const n = (dark ? DARK_NEUTRALS : NEUTRALS)[b.neutral] ?? (dark ? DARK_NEUTRALS : NEUTRALS).slate;
@@ -160,7 +163,7 @@ function resolveMode(mode: "light" | "dark", b: BrandTokens, set: Partial<Record
 
   const picks = Object.fromEntries(STATUS.map((k) => [k, pickStatus(k, k === "info" ? [primary, own("success") ?? pickStatus("success", [brand]).hex] : [brand])])) as Record<Status, { hex: string; name: string }>;
   // In dark mode status colours are lifted until they read on the dark background.
-  const statusHex = (k: Status) => (dark ? liftOnBadge(picks[k].hex, bg) : picks[k].hex);
+  const statusHex = (k: Status) => (dark ? liftOnBadge(picks[k].hex, bg, T) : T > 4.5 ? darkenFor(picks[k].hex, mix(picks[k].hex, bg, 0.88), T) : picks[k].hex);
   const suggested: Record<DarkKey, string> = {
     primary: suggestedPrimary,
     accent: mix(accentBase, bg, dark ? 0.78 : 0.9),
@@ -181,14 +184,14 @@ function resolveMode(mode: "light" | "dark", b: BrandTokens, set: Partial<Record
     }
 
   const onPrimary = textOn(primary, dark ? n.bg : c.foreground);
-  const link = contrast(primary, bg) >= 4.5 ? primary : darkenFor(primary, bg);
+  const link = contrast(primary, bg) >= T ? primary : darkenFor(primary, bg, T);
   if (!dark) {
-    if (contrast(primary, onPrimary) < 4.5) notes.push("Button text on your brand colour is below 4.5:1; consider a deeper shade for buttons.");
+    if (contrast(primary, onPrimary) < T) notes.push(`Button text on your brand colour is below ${T}:1 (${level}); consider a deeper shade for buttons.`);
     if (link !== primary) notes.push(`Your brand colour is too light for text on the background, so links and active items use a deeper shade (${link}).`);
   }
   const plain = !own("foreground") && !own("background");
   const mutedFg = plain ? n.mutedFg : mix(c.foreground, bg, 0.38);
-  const accentFg = own("accent") || dark ? (contrast(c.foreground, c.accent) >= 4.5 ? c.foreground : textOn(c.accent, c.foreground)) : darkenFor(accentBase, c.accent);
+  const accentFg = own("accent") || dark ? (contrast(c.foreground, c.accent) >= T ? c.foreground : textOn(c.accent, c.foreground)) : darkenFor(accentBase, c.accent);
   const soft = (hex: string) => mix(hex, bg, dark ? 0.8 : 0.88);
 
   // ---------- checks: warn, never block ----------
@@ -202,12 +205,12 @@ function resolveMode(mode: "light" | "dark", b: BrandTokens, set: Partial<Record
       if (alike(c[x], c[y]) < SAME) checks.push({ level: "warn", text: `${LABEL[x]} and ${LABEL[y]} look alike${where} (${c[x]} and ${c[y]}); people won't tell them apart.` });
     }
   const body = contrast(c.foreground, bg);
-  if (body < 4.5) checks.push({ level: "warn", text: `Text on the background is ${body.toFixed(1)}:1${where}, below 4.5:1, so it's hard to read.` });
+  if (body < T) checks.push({ level: "warn", text: `Text on the background is ${body.toFixed(1)}:1${where}, below ${T}:1 (${level}), so it's hard to read.` });
   if (dark && lum(bg) > 0.2) checks.push({ level: "warn", text: "The dark-mode background isn't dark; people who chose dark mode will get a light screen." });
   if (dark && contrast(primary, bg) < 3) checks.push({ level: "warn", text: `The brand colour is ${contrast(primary, bg).toFixed(1)}:1 on the dark background, below 3:1, so buttons fade into it.` });
   for (const k of STATUS) {
     const r = contrast(c[k], soft(c[k]));
-    if (r < 4.5) checks.push({ level: "warn", text: `${LABEL[k]} text on its badge is ${r.toFixed(1)}:1${where}, below 4.5:1. Pick a ${dark ? "lighter" : "deeper"} shade.` });
+    if (r < T) checks.push({ level: "warn", text: `${LABEL[k]} text on its badge is ${r.toFixed(1)}:1${where}, below ${T}:1 (${level}). Pick a ${dark ? "lighter" : "deeper"} shade.` });
   }
   if (contrast(c.border, bg) < 1.12) checks.push({ level: "info", text: `Border is very close to the background${where}, so lines and input edges may not show.` });
   if (alike(c.accent, bg) < 0.015) checks.push({ level: "info", text: `Accent is almost the background${where}, so hover and selected rows will barely show.` });
@@ -316,8 +319,8 @@ export function brandTheme(b: BrandTokens): Theme {
     ...chartVars(chart.colours),
     radius: RADIUS[b.radius] ?? RADIUS.soft,
     spacing: SPACING[b.density] ?? SPACING.comfortable,
-    "font-heading": (FONTS[b.font_heading] ?? FONTS.system).stack,
-    "font-body": (FONTS[b.font_body] ?? FONTS.system).stack,
+    "font-heading": (b.fonts?.heading && isFontData(b.fonts.heading.data) ? `"DS Heading", ` : "") + (FONTS[b.font_heading] ?? FONTS.system).stack,
+    "font-body": (b.fonts?.body && isFontData(b.fonts.body.data) ? `"DS Body", ` : "") + (FONTS[b.font_body] ?? FONTS.system).stack,
   };
   const darkVars = { ...dark.vars, ...chartVars(chart.dark) };
   const colours = Object.keys(vars).filter((k) => !["radius", "spacing", "font-heading", "font-body"].includes(k));
@@ -349,6 +352,7 @@ ${colours.map((k) => `  --color-${k}: var(--ds-${k});`).join("\n")}
 }`;
   return {
     css,
+    plainCss: brandCss(b),
     vars,
     notes,
     checks: light.checks,
@@ -356,4 +360,47 @@ ${colours.map((k) => `  --color-${k}: var(--ds-${k});`).join("\n")}
     chart: { colours: chart.colours, suggested: chart.suggested, checks: chart.checks },
     dark: { vars: darkVars, checks: dark.checks, suggested: dark.suggested },
   };
+}
+
+// ---------- the rest of the brand: plain CSS, so it wins over Tailwind's utility layer ----------
+const IMAGE = /^data:image\/(png|svg\+xml|webp|jpeg);base64,[A-Za-z0-9+/=]+$/;
+const FONT = /^data:(font\/woff2|application\/font-woff2|font\/woff|application\/font-woff);base64,[A-Za-z0-9+/=]+$/;
+export const isImageData = (s?: string) => !!s && IMAGE.test(s);
+export const isFontData = (s?: string) => !!s && FONT.test(s);
+const SHADOWS = {
+  flat: ["none", "none", "none", "none"],
+  subtle: ["0 1px 2px rgb(0 0 0 / 0.05)", "0 1px 3px rgb(0 0 0 / 0.08)", "0 4px 10px rgb(0 0 0 / 0.08)", "0 10px 24px rgb(0 0 0 / 0.10)"],
+  raised: ["0 1px 3px rgb(0 0 0 / 0.12)", "0 2px 6px rgb(0 0 0 / 0.14)", "0 8px 18px rgb(0 0 0 / 0.16)", "0 16px 36px rgb(0 0 0 / 0.22)"],
+};
+const STILL = "*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}";
+const TAP = `button,[role=button],[role=tab],[role=menuitem],[role=option],select,input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color])`;
+
+/** Logo, font files, depth, motion, text size, tap size, focus, borders and icons. Unset settings add nothing. */
+export function brandCss(b: BrandTokens): string {
+  const out: string[] = [];
+  const face = (family: string, f?: { data: string }) => (f && isFontData(f.data) ? `@font-face{font-family:"${family}";src:url(${f.data});font-display:swap}` : "");
+  out.push(face("DS Heading", b.fonts?.heading), face("DS Body", b.fonts?.body));
+  if (isImageData(b.logo_data)) out.push(`[data-slot=brand-mark]{background:var(--ds-background) center/contain no-repeat url(${b.logo_data})!important;color:transparent!important}`);
+  if (isImageData(b.logo_dark)) out.push(`:root.dark [data-slot=brand-mark]{background-image:url(${b.logo_dark})!important}`);
+  if (b.shadow && SHADOWS[b.shadow]) {
+    const [xs, sm, md, lg] = SHADOWS[b.shadow];
+    out.push(`.shadow-xs{box-shadow:${xs}!important}.shadow-sm,.shadow{box-shadow:${sm}!important}.shadow-md{box-shadow:${md}!important}.shadow-lg,.shadow-xl,.shadow-2xl{box-shadow:${lg}!important}`);
+  }
+  if (b.motion === "none") out.push(STILL);
+  if (b.motion === "lively") out.push(`*,*::before,*::after{transition-duration:260ms;transition-timing-function:cubic-bezier(.34,1.4,.64,1)}`);
+  out.push(`@media (prefers-reduced-motion: reduce){${STILL}}`);
+  if (b.text_size === "small") out.push("html{font-size:15px}");
+  if (b.text_size === "large") out.push("html{font-size:18px}");
+  if (b.tap === "large") out.push(`${TAP}{min-height:48px}`);
+  else out.push(`@media (pointer: coarse){${TAP}{min-height:44px}}`);
+  if (b.focus) {
+    const w = b.focus.width === "thick" ? "3px" : "2px";
+    const c = b.focus.colour === "high" ? "var(--ds-foreground)" : "var(--ds-ring)";
+    out.push(`:focus-visible{outline:${w} solid ${c}!important;outline-offset:2px!important${b.focus.colour === "high" ? ";box-shadow:0 0 0 calc(" + w + " + 2px) var(--ds-background)!important" : ""}}`);
+  }
+  if (b.border === "regular") out.push(".border{border-width:1.5px}.border-t{border-top-width:1.5px}.border-b{border-bottom-width:1.5px}.border-l{border-left-width:1.5px}.border-r{border-right-width:1.5px}.border-x{border-inline-width:1.5px}.border-y{border-block-width:1.5px}");
+  const stroke = { thin: 1.5, regular: 2, bold: 2.5 }[b.icons?.weight ?? "regular"];
+  if (b.icons?.weight && b.icons.weight !== "regular") out.push(`svg.lucide{stroke-width:${stroke}}`);
+  if (b.icons?.style === "filled") out.push("svg.lucide :is(path,circle,rect,polygon,ellipse){fill:currentColor;fill-opacity:.2}");
+  return out.filter(Boolean).join("\n");
 }

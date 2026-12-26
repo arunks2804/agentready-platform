@@ -329,7 +329,7 @@ func (s *Server) saveDraft(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p st.DraftPatch
-	if !decode(w, r, &p) {
+	if !decodeMax(w, r, &p, maxDraftBody) {
 		return
 	}
 	if err := p.Check(); err != nil {
