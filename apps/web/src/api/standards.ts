@@ -146,6 +146,8 @@ export interface DSLibraryChoice {
   library: string; // catalog id, "agent", "company", "none", or "other:<name>"
   status: ItemStatus;
   reason: string;
+  agent_pick?: string; // what the agent suggested, kept once a person changes it
+  agent_reason?: string;
 }
 /** Where a component is in its life: wanted but not yet planned, planned, a spec drafted, approved, built in code. */
 export type ComponentStage = "later" | "planned" | "proposed" | "approved" | "built";
@@ -168,7 +170,7 @@ export interface DSComponent {
   from: string; // library id or "custom"
   status: ItemStatus;
   note?: string;
-  family?: string; // core, charts, maps, live, media
+  family?: string; // core or an optional family (see FAMILY_IDS)
   stage?: ComponentStage; // missing: follows `status`
   products?: string[]; // product ids that need it
   custom?: boolean; // the team's own, not in the catalog
@@ -275,6 +277,8 @@ export interface DesignSystem {
   requests?: ProductRequest[]; // components products using it asked its design team for
   brief?: SavedBrief; // what the design lead agreed with the agent before it was created
   job?: DesignSystemJob; // the agent creating it in the background; absent once it has finished
+  product_brief?: ProductBrief; // what the apps using it are for
+  agent_draft?: DesignSystemVersion; // the agent's first draft as it made it, to tell its picks from people's changes
 }
 export interface DesignSystemJob {
   state: "creating" | "failed";
@@ -349,6 +353,20 @@ export interface BriefTurn {
   answers: BriefAnswer[];
   choices: Partial<Record<BriefArea, BriefPick>>;
   chat: ChatMessage[];
+  product_brief?: ProductBrief;
+}
+/** What's being built, in five short lines: the north star agents work to instead of the company's other goals. */
+export interface ProductBrief {
+  who: string; // who it's for
+  promise: string; // the one thing it promises them
+  feel: string; // how it should feel
+  apps: string; // the apps it covers
+  focus: string; // what matters most now (the north star)
+  use_company?: boolean; // also give agents the company's goals and products
+}
+export type ProductBriefLine = "who" | "promise" | "feel" | "apps" | "focus";
+export interface ProductBriefDraft extends Omit<ProductBrief, "use_company"> {
+  assumed: ProductBriefLine[]; // lines the agent had to guess
 }
 /** Saved with the design system when it's created from a brief. */
 export interface SavedBrief {
@@ -407,7 +425,7 @@ export interface Product {
 }
 
 // ---------- A product's combined look ----------
-export type Family = "core" | "charts" | "maps" | "live" | "media";
+export type Family = "core" | "charts" | "maps" | "live" | "media" | "content" | "navigation" | "input" | "booking" | "account" | "commerce" | "social" | "ai";
 /** Brings some component families from another design system. Brand, rules and words stay the main one's. */
 export interface NewProduct {
   name: string;
@@ -459,4 +477,5 @@ export interface NewDesignSystem {
   preferences?: { library?: string; feel?: string }; // for "agent"
   domains?: string[]; // domain pack ids, or ["agent"] to let the agent pick from the company context
   brief?: SavedBrief; // agreed with the agent first (agent start only)
+  product_brief?: ProductBrief;
 }

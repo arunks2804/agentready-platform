@@ -23,7 +23,7 @@ type StandardsApi = Pick<
   Api,
   | "getCompany" | "updateCompany" | "libraryCatalog" | "domainPacks" | "listDesignSystems" | "getDesignSystem" | "createDesignSystem" | "designBrief" | "saveDesignSystemDraft"
   | "discardDesignSystemDraft" | "publishDesignSystem" | "decideDesignSystem" | "askComponent" | "listTechProfiles" | "getTechProfile" | "saveTechProfileDraft"
-  | "publishTechProfile" | "listProducts" | "createProduct" | "getProduct" | "retryDesignSystem" | "listTalks" | "getTalk" | "saveTalk" | "deleteTalk" | "setProductStandards" | "decideProduct" | "mapTile" | "mapProviders" | "componentSpec" | "gapCheck"
+  | "publishTechProfile" | "listProducts" | "createProduct" | "getProduct" | "retryDesignSystem" | "draftProductBrief" | "listTalks" | "getTalk" | "saveTalk" | "deleteTalk" | "setProductStandards" | "decideProduct" | "mapTile" | "mapProviders" | "componentSpec" | "gapCheck"
   | "listConnections" | "setConnection" | "removeConnection" | "productLook" | "approveAdjustment" | "addComponentRequest" | "removeComponentRequest"
 >;
 
@@ -230,6 +230,21 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       return clone(t);
     },
     listProducts: async () => (await latency(), clone(products)),
+    // Demo mode drafts the brief from the sentence: good enough to show the flow; lines the person wrote are kept.
+    draftProductBrief: async ({ description, product_brief: pb }) => {
+      must("creating a design system", "design-lead");
+      await latency();
+      const keep = (k: "who" | "promise" | "feel" | "apps" | "focus", guess: string) => (pb?.[k]?.trim() ? pb[k].trim() : guess);
+      const lines = {
+        who: keep("who", "The people described: " + description.slice(0, 80)),
+        promise: keep("promise", "Makes the main task quick and certain"),
+        feel: keep("feel", "Calm, clear, friendly"),
+        apps: keep("apps", "A phone app and a web view"),
+        focus: keep("focus", "People finish the main task every day"),
+      };
+      const assumed = (["who", "promise", "feel", "apps", "focus"] as const).filter((k) => !pb?.[k]?.trim());
+      return { ...lines, assumed: [...assumed] };
+    },
     // Demo mode creates design systems at once, so there's never a failed agent run to retry.
     retryDesignSystem: async (id) => {
       must("retrying a design system", "design-lead");

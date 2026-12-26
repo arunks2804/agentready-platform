@@ -705,6 +705,14 @@
           "brand"
         ],
         "default": "grey"
+      },
+      "photo": {
+        "label": "Photos",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "off"
       }
     }
   },
@@ -1582,6 +1590,2148 @@
           "4"
         ],
         "default": "4"
+      }
+    }
+  },
+  {
+    "id": "image",
+    "title": "Image",
+    "group": "Media",
+    "family": "media",
+    "about": "A photo with a fixed shape, rounded corners and an optional dark fade so text on it stays readable.",
+    "options": {
+      "ratio": {
+        "label": "Shape",
+        "values": [
+          "16:9",
+          "4:3",
+          "1:1",
+          "3:4"
+        ],
+        "default": "16:9"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "overlay": {
+        "label": "Dark fade",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "off"
+      }
+    }
+  },
+  {
+    "id": "media_card",
+    "title": "Media card",
+    "group": "Media",
+    "family": "media",
+    "about": "A photo with a title and details under it: classes, restaurants, stays, courses, products.",
+    "follows": [
+      "card"
+    ],
+    "options": {
+      "layout": {
+        "label": "Photo",
+        "values": [
+          "top",
+          "left"
+        ],
+        "default": "top"
+      },
+      "ratio": {
+        "label": "Shape",
+        "values": [
+          "16:9",
+          "4:3",
+          "1:1",
+          "3:4"
+        ],
+        "default": "16:9"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "edge": {
+        "label": "Edge",
+        "values": [
+          "border",
+          "shadow",
+          "none"
+        ],
+        "default": "border"
+      }
+    }
+  },
+  {
+    "id": "hero",
+    "title": "Hero banner",
+    "group": "Media",
+    "family": "media",
+    "about": "A big photo with a headline, one sentence and the main action, at the top of a home or landing page.",
+    "options": {
+      "height": {
+        "label": "Height",
+        "values": [
+          "short",
+          "medium",
+          "tall"
+        ],
+        "default": "medium"
+      },
+      "align": {
+        "label": "Text",
+        "values": [
+          "left",
+          "center"
+        ],
+        "default": "left"
+      },
+      "fade": {
+        "label": "Fade",
+        "values": [
+          "soft",
+          "strong"
+        ],
+        "default": "soft"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "carousel",
+    "title": "Carousel",
+    "group": "Media",
+    "family": "media",
+    "about": "A row of cards you scroll sideways: classes today, recommended, continue watching.",
+    "options": {
+      "width": {
+        "label": "Item width",
+        "values": [
+          "narrow",
+          "medium",
+          "wide"
+        ],
+        "default": "medium"
+      },
+      "arrows": {
+        "label": "Arrows",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "dots": {
+        "label": "Dots",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "off"
+      }
+    }
+  },
+  {
+    "id": "gallery",
+    "title": "Image gallery",
+    "group": "Media",
+    "family": "media",
+    "about": "A grid of photos that open large, with arrows to step through: listings, products, places.",
+    "options": {
+      "columns": {
+        "label": "Per row",
+        "values": [
+          "2",
+          "3",
+          "4"
+        ],
+        "default": "3"
+      },
+      "featured": {
+        "label": "Big first photo",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "off"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "video_player",
+    "title": "Video player",
+    "group": "Media",
+    "family": "media",
+    "about": "Video with play, seek, time, captions and full screen: lessons, workouts, trailers.",
+    "options": {
+      "controls": {
+        "label": "Controls",
+        "values": [
+          "overlay",
+          "bar"
+        ],
+        "default": "overlay"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "audio_player",
+    "title": "Audio player",
+    "group": "Media",
+    "family": "media",
+    "about": "Music, podcasts or guided sessions: artwork, title, play and progress. A mini version stays at the bottom.",
+    "options": {
+      "art": {
+        "label": "Artwork",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "colour": {
+        "label": "Play button",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "list_row",
+    "title": "List row",
+    "group": "Content",
+    "family": "content",
+    "about": "The basic row of lists: an icon or picture, a title, a line of detail and something on the right.",
+    "options": {
+      "density": {
+        "label": "Height",
+        "values": [
+          "compact",
+          "normal",
+          "spacious"
+        ],
+        "default": "normal"
+      },
+      "chevron": {
+        "label": "Arrow",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "grouped_list",
+    "title": "Grouped list",
+    "group": "Content",
+    "family": "content",
+    "about": "Rows under headers like \"Today\" and \"Yesterday\"; the header stays on top while you scroll.",
+    "follows": [
+      "list_row"
+    ],
+    "options": {
+      "header": {
+        "label": "Headers",
+        "values": [
+          "plain",
+          "caps"
+        ],
+        "default": "plain"
+      },
+      "dividers": {
+        "label": "Dividers",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "accordion",
+    "title": "Accordion",
+    "group": "Content",
+    "family": "content",
+    "about": "Questions and details that open one at a time: FAQs, product details, settings help.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "lines",
+          "boxed"
+        ],
+        "default": "lines"
+      },
+      "icon": {
+        "label": "Icon",
+        "values": [
+          "chevron",
+          "plus"
+        ],
+        "default": "chevron"
+      }
+    }
+  },
+  {
+    "id": "timeline",
+    "title": "Timeline",
+    "group": "Content",
+    "family": "content",
+    "about": "What happened and when: an order, a trip, a visit, account activity.",
+    "options": {
+      "dots": {
+        "label": "Dots",
+        "values": [
+          "small",
+          "large"
+        ],
+        "default": "small"
+      },
+      "line": {
+        "label": "Line",
+        "values": [
+          "solid",
+          "dashed"
+        ],
+        "default": "solid"
+      }
+    }
+  },
+  {
+    "id": "banner",
+    "title": "Banner",
+    "group": "Content",
+    "family": "content",
+    "about": "A message for the whole app or page: you're offline, an update is ready, the trial ends soon.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "soft",
+          "solid"
+        ],
+        "default": "soft"
+      },
+      "dismiss": {
+        "label": "Can close",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "key_value",
+    "title": "Detail list",
+    "group": "Content",
+    "family": "content",
+    "about": "Label and value pairs: order details, profile facts, booking summaries.",
+    "options": {
+      "layout": {
+        "label": "Label",
+        "values": [
+          "above",
+          "beside"
+        ],
+        "default": "above"
+      },
+      "columns": {
+        "label": "Columns",
+        "values": [
+          "1",
+          "2"
+        ],
+        "default": "1"
+      },
+      "dividers": {
+        "label": "Dividers",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "result",
+    "title": "Result page",
+    "group": "Content",
+    "family": "content",
+    "about": "The screen after something finishes or fails: paid, booked, sent, or what went wrong and what to do.",
+    "options": {
+      "align": {
+        "label": "Align",
+        "values": [
+          "center",
+          "left"
+        ],
+        "default": "center"
+      },
+      "icon": {
+        "label": "Icon",
+        "values": [
+          "large",
+          "small"
+        ],
+        "default": "large"
+      }
+    }
+  },
+  {
+    "id": "qr_code",
+    "title": "QR code",
+    "group": "Content",
+    "family": "content",
+    "about": "A code to scan for tickets, check-in, payments or sharing. Prototypes draw a stand-in.",
+    "options": {
+      "size": {
+        "label": "Size",
+        "values": [
+          "small",
+          "medium",
+          "large"
+        ],
+        "default": "medium"
+      },
+      "frame": {
+        "label": "Frame",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "avatar_group",
+    "title": "Avatar group",
+    "group": "Content",
+    "family": "content",
+    "about": "Several people at once: a team, who's going, who's in a chat.",
+    "follows": [
+      "avatar"
+    ],
+    "options": {
+      "overlap": {
+        "label": "Overlap",
+        "values": [
+          "tight",
+          "loose",
+          "none"
+        ],
+        "default": "tight"
+      }
+    }
+  },
+  {
+    "id": "code_block",
+    "title": "Code and keys",
+    "group": "Content",
+    "family": "content",
+    "about": "Code to read or copy, and keyboard keys for shortcuts. For developer and power-user apps.",
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "theme": {
+        "label": "Theme",
+        "values": [
+          "dark",
+          "light"
+        ],
+        "default": "dark"
+      },
+      "numbers": {
+        "label": "Line numbers",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "off"
+      }
+    }
+  },
+  {
+    "id": "donut",
+    "title": "Donut chart",
+    "group": "Charts",
+    "family": "charts",
+    "about": "Parts of a whole, up to five: spending by category, time by activity. Each part named with its share.",
+    "options": {
+      "thickness": {
+        "label": "Ring",
+        "values": [
+          "thin",
+          "thick"
+        ],
+        "default": "thick"
+      },
+      "total": {
+        "label": "Total in the middle",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "progress_ring",
+    "title": "Progress ring",
+    "group": "Charts",
+    "family": "charts",
+    "about": "One goal or limit as a ring: steps today, budget used, course done.",
+    "options": {
+      "thickness": {
+        "label": "Ring",
+        "values": [
+          "thin",
+          "thick"
+        ],
+        "default": "thick"
+      },
+      "colour": {
+        "label": "Colour",
+        "values": [
+          "brand",
+          "success",
+          "dark"
+        ],
+        "default": "brand"
+      },
+      "size": {
+        "label": "Size",
+        "values": [
+          "small",
+          "medium",
+          "large"
+        ],
+        "default": "medium"
+      }
+    }
+  },
+  {
+    "id": "range_bar",
+    "title": "Range bar",
+    "group": "Charts",
+    "family": "charts",
+    "about": "A value against its normal range, said in words too: test results, readings, fair prices.",
+    "options": {
+      "band": {
+        "label": "Normal band",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "top_nav",
+    "title": "Top navigation",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "The bar across the top of a website: logo, main links, search and account.",
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "style": {
+        "label": "Background",
+        "values": [
+          "plain",
+          "brand",
+          "dark"
+        ],
+        "default": "plain"
+      },
+      "current": {
+        "label": "Current page",
+        "values": [
+          "text",
+          "pill",
+          "underline"
+        ],
+        "default": "text"
+      },
+      "height": {
+        "label": "Height",
+        "values": [
+          "compact",
+          "normal",
+          "tall"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "footer",
+    "title": "Footer",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "The bottom of a website: grouped links, legal line and language.",
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "style": {
+        "label": "Background",
+        "values": [
+          "soft",
+          "plain",
+          "dark"
+        ],
+        "default": "soft"
+      }
+    }
+  },
+  {
+    "id": "app_bar",
+    "title": "App bar",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "The top of a phone screen: back, title and one or two actions; big titles on main screens.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "title": {
+        "label": "Title",
+        "values": [
+          "left",
+          "center"
+        ],
+        "default": "left"
+      },
+      "line": {
+        "label": "Line under it",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "style": {
+        "label": "Background",
+        "values": [
+          "plain",
+          "brand"
+        ],
+        "default": "plain"
+      }
+    }
+  },
+  {
+    "id": "bottom_tabs",
+    "title": "Bottom tab bar",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "The 3 to 5 main sections of a phone app, along the bottom, with counts.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "current": {
+        "label": "Current tab",
+        "values": [
+          "colour",
+          "pill"
+        ],
+        "default": "colour"
+      },
+      "labels": {
+        "label": "Labels",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "nav_rail",
+    "title": "Navigation rail",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Icons down the side for tablets and small laptops, with a label under each.",
+    "options": {
+      "labels": {
+        "label": "Labels",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "colour": {
+        "label": "Current item",
+        "values": [
+          "soft",
+          "brand",
+          "dark"
+        ],
+        "default": "soft"
+      }
+    }
+  },
+  {
+    "id": "nav_drawer",
+    "title": "Navigation drawer",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "A menu that slides in from the side, opened from a menu button.",
+    "options": {
+      "items": {
+        "label": "Items",
+        "values": [
+          "pill",
+          "square"
+        ],
+        "default": "pill"
+      }
+    }
+  },
+  {
+    "id": "split_view",
+    "title": "Split view",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "A list on the left and the chosen item on the right, like an inbox. Two screens on phones.",
+    "options": {
+      "list": {
+        "label": "List width",
+        "values": [
+          "narrow",
+          "normal",
+          "wide"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "segmented",
+    "title": "Segmented control",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Two to four views of the same thing: List or Map, Day or Week.",
+    "options": {
+      "colour": {
+        "label": "Chosen option",
+        "values": [
+          "grey",
+          "brand",
+          "dark"
+        ],
+        "default": "grey"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "toggle_group",
+    "title": "Toggle group",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Buttons that stay pressed: one or several on, like bold and italic, or grid and list.",
+    "options": {
+      "colour": {
+        "label": "On",
+        "values": [
+          "soft",
+          "brand",
+          "dark"
+        ],
+        "default": "soft"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "sticky_tabs",
+    "title": "Sticky section tabs",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Tabs that stay on top while scrolling and jump to sections: menu categories, product details.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "underline",
+          "pill"
+        ],
+        "default": "underline"
+      }
+    }
+  },
+  {
+    "id": "load_more",
+    "title": "Load more",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "More results at the end of a list: a button, or loading as you reach the end.",
+    "options": {
+      "width": {
+        "label": "Button",
+        "values": [
+          "fit",
+          "full"
+        ],
+        "default": "fit"
+      }
+    }
+  },
+  {
+    "id": "command_palette",
+    "title": "Command palette",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Press ⌘K, type, and jump to a page or run an action. For power users on the web.",
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "colour": {
+        "label": "Chosen row",
+        "values": [
+          "soft",
+          "brand",
+          "grey"
+        ],
+        "default": "soft"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "menubar",
+    "title": "Menubar",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "A desktop-style row of menus (File, Edit, View) for editors and tools. Follows the menu settings.",
+    "follows": [
+      "menu"
+    ],
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "border": {
+        "label": "Border",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "hover_card",
+    "title": "Hover card",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "A preview that appears when the mouse rests on a name or link. Phones use a long press.",
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "shadow": {
+        "label": "Shadow",
+        "values": [
+          "none",
+          "soft",
+          "strong"
+        ],
+        "default": "soft"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "context_menu",
+    "title": "Context menu",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Right-click or long-press an item for its actions. Follows the menu settings.",
+    "follows": [
+      "menu"
+    ],
+    "options": {
+      "width": {
+        "label": "Width",
+        "values": [
+          "normal",
+          "wide"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "tree_view",
+    "title": "Tree view",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Folders, categories or teams inside each other, opened one level at a time.",
+    "options": {
+      "icons": {
+        "label": "Icons",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "density": {
+        "label": "Rows",
+        "values": [
+          "compact",
+          "normal"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "bottom_sheet",
+    "title": "Bottom sheet",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "A panel that slides up from the bottom: ride options, item details, filters on phones.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "corners": {
+        "label": "Top corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "handle": {
+        "label": "Drag handle",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "action_sheet",
+    "title": "Action sheet",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "A short list of actions from the bottom with Cancel; destructive ones in red.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "align": {
+        "label": "Actions",
+        "values": [
+          "center",
+          "left"
+        ],
+        "default": "center"
+      }
+    }
+  },
+  {
+    "id": "fab",
+    "title": "Floating action button",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "One button for the main action on a phone screen: new post, add, book.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "rounded",
+          "circle"
+        ],
+        "default": "rounded"
+      },
+      "colour": {
+        "label": "Colour",
+        "values": [
+          "brand",
+          "dark",
+          "soft"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "swipe_row",
+    "title": "Swipe actions",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Swipe a row left to archive, delete or mark done, like in mail apps.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "width": {
+        "label": "Action width",
+        "values": [
+          "normal",
+          "wide"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "pull_refresh",
+    "title": "Pull to refresh",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Pull a list down to load the latest. A hidden Refresh button for keyboards and screen readers.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "colour": {
+        "label": "Spinner",
+        "values": [
+          "grey",
+          "brand"
+        ],
+        "default": "grey"
+      }
+    }
+  },
+  {
+    "id": "share_sheet",
+    "title": "Share sheet",
+    "group": "More navigation",
+    "family": "navigation",
+    "about": "Share a link or item: copy it, or send through other apps.",
+    "options": {
+      "targets": {
+        "label": "App buttons",
+        "values": [
+          "circle",
+          "square"
+        ],
+        "default": "circle"
+      }
+    }
+  },
+  {
+    "id": "combobox",
+    "title": "Combobox",
+    "group": "Search and input",
+    "family": "input",
+    "about": "A select you can type in, for long lists: countries, products, people. Follows the text field and menu settings.",
+    "follows": [
+      "input",
+      "menu"
+    ],
+    "options": {
+      "width": {
+        "label": "Width",
+        "values": [
+          "fit",
+          "full"
+        ],
+        "default": "fit"
+      }
+    }
+  },
+  {
+    "id": "search_suggest",
+    "title": "Search with suggestions",
+    "group": "Search and input",
+    "family": "input",
+    "about": "A search box that suggests as you type and remembers recent searches.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "outlined",
+          "filled"
+        ],
+        "default": "outlined"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "size": {
+        "label": "Height",
+        "values": [
+          "default",
+          "large"
+        ],
+        "default": "default"
+      }
+    }
+  },
+  {
+    "id": "filter_panel",
+    "title": "Filter panel",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Filters in groups with counts and Clear all: a column on the web, a bottom sheet on phones.",
+    "options": {
+      "counts": {
+        "label": "Counts",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "density": {
+        "label": "Spacing",
+        "values": [
+          "compact",
+          "normal"
+        ],
+        "default": "normal"
+      }
+    }
+  },
+  {
+    "id": "chips",
+    "title": "Filter chips",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Quick filters as chips you tap on and off: Open now, Under 30 min, Vegan.",
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "round",
+          "rounded",
+          "square"
+        ],
+        "default": "round"
+      },
+      "colour": {
+        "label": "On",
+        "values": [
+          "dark",
+          "brand",
+          "soft"
+        ],
+        "default": "dark"
+      }
+    }
+  },
+  {
+    "id": "tag_input",
+    "title": "Tag input",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Type a word and press Enter to add it: tags, skills, email addresses.",
+    "follows": [
+      "input"
+    ],
+    "options": {
+      "tags": {
+        "label": "Tags",
+        "values": [
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "sort",
+    "title": "Sort",
+    "group": "Search and input",
+    "family": "input",
+    "about": "How results are ordered: most popular, nearest, price.",
+    "options": {
+      "border": {
+        "label": "Border",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "slider",
+    "title": "Slider",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Pick a number or a range by dragging: price, distance, time. The value is always shown in words.",
+    "options": {
+      "track": {
+        "label": "Track",
+        "values": [
+          "thin",
+          "thick"
+        ],
+        "default": "thin"
+      },
+      "colour": {
+        "label": "Colour",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "quantity",
+    "title": "Quantity stepper",
+    "group": "Search and input",
+    "family": "input",
+    "about": "− 1 + for quantities and guests; stops at the limits.",
+    "options": {
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "buttons": {
+        "label": "Buttons",
+        "values": [
+          "plain",
+          "filled"
+        ],
+        "default": "plain"
+      }
+    }
+  },
+  {
+    "id": "rating",
+    "title": "Rating",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Stars to give or show a rating, with the number and how many reviews.",
+    "options": {
+      "colour": {
+        "label": "Stars",
+        "values": [
+          "warning",
+          "brand",
+          "dark"
+        ],
+        "default": "warning"
+      },
+      "number": {
+        "label": "Number",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "otp",
+    "title": "One-time code",
+    "group": "Search and input",
+    "family": "input",
+    "about": "A sign-in or payment code in separate boxes; pasting fills them all.",
+    "options": {
+      "style": {
+        "label": "Boxes",
+        "values": [
+          "outlined",
+          "filled",
+          "underlined"
+        ],
+        "default": "outlined"
+      }
+    }
+  },
+  {
+    "id": "transfer",
+    "title": "Transfer list",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Move items between two lists: available and chosen. For permissions, columns, team members.",
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "inline_edit",
+    "title": "Edit in place",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Change a value where it's shown: click, type, Enter to save, Escape to cancel.",
+    "options": {
+      "pencil": {
+        "label": "Pencil",
+        "values": [
+          "hover",
+          "always"
+        ],
+        "default": "hover"
+      }
+    }
+  },
+  {
+    "id": "swatches",
+    "title": "Colour and size picker",
+    "group": "Search and input",
+    "family": "input",
+    "about": "Colour or size choices for a product; sold-out ones crossed out.",
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "round",
+          "square"
+        ],
+        "default": "round"
+      }
+    }
+  },
+  {
+    "id": "schedule",
+    "title": "Schedule",
+    "group": "Dates and booking",
+    "family": "booking",
+    "about": "Events on a day or week: classes, appointments, shifts, bookings.",
+    "options": {
+      "events": {
+        "label": "Events",
+        "values": [
+          "soft",
+          "solid"
+        ],
+        "default": "soft"
+      }
+    }
+  },
+  {
+    "id": "day_picker",
+    "title": "Day picker",
+    "group": "Dates and booking",
+    "family": "booking",
+    "about": "A row of the next days to pick one: class timetables, delivery days.",
+    "options": {
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "colour": {
+        "label": "Chosen day",
+        "values": [
+          "brand",
+          "dark",
+          "soft"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "date_range",
+    "title": "Date range picker",
+    "group": "Dates and booking",
+    "family": "booking",
+    "about": "Two months to pick a start and end, with the number of nights: stays, trips, leave.",
+    "options": {
+      "ends": {
+        "label": "Start and end",
+        "values": [
+          "round",
+          "square"
+        ],
+        "default": "round"
+      }
+    }
+  },
+  {
+    "id": "time_picker",
+    "title": "Time picker",
+    "group": "Dates and booking",
+    "family": "booking",
+    "about": "Pick a time in steps of 15 or 30 minutes. Follows the text field settings.",
+    "follows": [
+      "input"
+    ],
+    "options": {
+      "icon": {
+        "label": "Clock icon",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "slot_picker",
+    "title": "Slot picker",
+    "group": "Dates and booking",
+    "family": "booking",
+    "about": "Times that can be booked; full ones crossed out, and \"2 left\" when few remain.",
+    "options": {
+      "columns": {
+        "label": "Per row",
+        "values": [
+          "3",
+          "4"
+        ],
+        "default": "4"
+      },
+      "left": {
+        "label": "Spots left",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "date_block",
+    "title": "Date block",
+    "group": "Dates and booking",
+    "family": "booking",
+    "about": "The date as a small calendar block on event and ticket cards.",
+    "options": {
+      "top": {
+        "label": "Month strip",
+        "values": [
+          "brand",
+          "plain"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "kanban",
+    "title": "Kanban board",
+    "group": "Dates and booking",
+    "family": "booking",
+    "about": "Work in columns by stage; drag a card to move it, or pick the column from its menu.",
+    "platforms": [
+      "web"
+    ],
+    "options": {
+      "columns": {
+        "label": "Columns",
+        "values": [
+          "tinted",
+          "plain"
+        ],
+        "default": "tinted"
+      },
+      "cards": {
+        "label": "Cards",
+        "values": [
+          "flat",
+          "raised"
+        ],
+        "default": "flat"
+      }
+    }
+  },
+  {
+    "id": "sign_in",
+    "title": "Sign-in",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "Sign in or create an account. Which options it offers (email, link, Google, Apple, phone) comes from the PRD.",
+    "options": {
+      "card": {
+        "label": "Card",
+        "values": [
+          "on",
+          "off"
+        ],
+        "default": "on"
+      },
+      "social": {
+        "label": "Social buttons",
+        "values": [
+          "above",
+          "below"
+        ],
+        "default": "above"
+      }
+    }
+  },
+  {
+    "id": "onboarding",
+    "title": "Onboarding screens",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "Intro screens the first time someone opens the app; Skip is always there.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "dots": {
+        "label": "Progress",
+        "values": [
+          "pill",
+          "dots"
+        ],
+        "default": "pill"
+      }
+    }
+  },
+  {
+    "id": "permission_prompt",
+    "title": "Permission prompt",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "Says why before asking for notifications, location or the camera; \"Not now\" always allowed.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "icon": {
+        "label": "Icon",
+        "values": [
+          "rounded",
+          "circle"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "settings_list",
+    "title": "Settings list",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "Settings as grouped rows with switches and values.",
+    "options": {
+      "groups": {
+        "label": "Groups",
+        "values": [
+          "boxed",
+          "plain"
+        ],
+        "default": "boxed"
+      },
+      "titles": {
+        "label": "Group titles",
+        "values": [
+          "caps",
+          "plain"
+        ],
+        "default": "caps"
+      }
+    }
+  },
+  {
+    "id": "notification_list",
+    "title": "Notification list",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "Notifications, newest first, unread marked; each opens what it's about.",
+    "options": {
+      "unread": {
+        "label": "Unread",
+        "values": [
+          "tint",
+          "dot"
+        ],
+        "default": "tint"
+      }
+    }
+  },
+  {
+    "id": "checklist",
+    "title": "Onboarding checklist",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "\"3 of 5 done\": the first steps to get value, each with its action.",
+    "options": {
+      "bar": {
+        "label": "Progress bar",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "tour",
+    "title": "Guided tour",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "Short tips pointing at parts of the screen, one at a time: for new features.",
+    "options": {
+      "style": {
+        "label": "Tips",
+        "values": [
+          "dark",
+          "light",
+          "brand"
+        ],
+        "default": "dark"
+      }
+    }
+  },
+  {
+    "id": "usage_meter",
+    "title": "Usage meter",
+    "group": "Account and onboarding",
+    "family": "account",
+    "about": "How much of a plan is used, a warning near the limit, and when it resets or the trial ends.",
+    "options": {
+      "bar": {
+        "label": "Bar",
+        "values": [
+          "thin",
+          "thick"
+        ],
+        "default": "thick"
+      }
+    }
+  },
+  {
+    "id": "product_tile",
+    "title": "Product tile",
+    "group": "Shopping and plans",
+    "family": "commerce",
+    "about": "A product in a grid: photo, name, price, old price and a quick add.",
+    "options": {
+      "add": {
+        "label": "Quick add",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "ratio": {
+        "label": "Photo",
+        "values": [
+          "1:1",
+          "3:4"
+        ],
+        "default": "1:1"
+      }
+    }
+  },
+  {
+    "id": "pricing_table",
+    "title": "Pricing table",
+    "group": "Shopping and plans",
+    "family": "commerce",
+    "about": "Plans side by side: price, what's included, one recommended. Also used as a paywall.",
+    "options": {
+      "recommended": {
+        "label": "Recommended plan",
+        "values": [
+          "outline",
+          "filled"
+        ],
+        "default": "outline"
+      },
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      }
+    }
+  },
+  {
+    "id": "checkout_summary",
+    "title": "Checkout summary",
+    "group": "Shopping and plans",
+    "family": "commerce",
+    "about": "The order before paying: lines, discount code, fees and total, with the total on the Pay button.",
+    "options": {
+      "coupon": {
+        "label": "Discount code",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "live_tracker",
+    "title": "Live tracker",
+    "group": "Shopping and plans",
+    "family": "commerce",
+    "about": "Where an order, ride or visit is now: steps, time left, and who's handling it with call and message.",
+    "options": {
+      "bars": {
+        "label": "Steps",
+        "values": [
+          "bars",
+          "thick"
+        ],
+        "default": "bars"
+      }
+    }
+  },
+  {
+    "id": "review",
+    "title": "Review",
+    "group": "Shopping and plans",
+    "family": "commerce",
+    "about": "One review: who, stars, when, what they said, photos, and \"Helpful\".",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "lines",
+          "cards"
+        ],
+        "default": "lines"
+      }
+    }
+  },
+  {
+    "id": "leaderboard",
+    "title": "Leaderboard",
+    "group": "Shopping and plans",
+    "family": "commerce",
+    "about": "Who's ahead: rank, name and score, with you highlighted.",
+    "options": {
+      "medals": {
+        "label": "Medal colours",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "streak",
+    "title": "Streak and badges",
+    "group": "Shopping and plans",
+    "family": "commerce",
+    "about": "Days in a row and badges earned: for learning, fitness and habits.",
+    "options": {
+      "badges": {
+        "label": "Badges",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "feed_post",
+    "title": "Feed post",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "A post in a feed: who, when, text and photos, likes, comments, share and save.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "card",
+          "flat"
+        ],
+        "default": "card"
+      }
+    }
+  },
+  {
+    "id": "stories",
+    "title": "Stories row",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "A row of round story pictures; a ring marks new ones.",
+    "platforms": [
+      "mobile"
+    ],
+    "options": {
+      "ring": {
+        "label": "New ring",
+        "values": [
+          "gradient",
+          "brand"
+        ],
+        "default": "gradient"
+      }
+    }
+  },
+  {
+    "id": "reactions",
+    "title": "Reactions",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "Reactions with counts; tap to add yours.",
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "round",
+          "rounded"
+        ],
+        "default": "round"
+      }
+    }
+  },
+  {
+    "id": "comment_thread",
+    "title": "Comments",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "Comments with replies indented under them, Like and Reply on each.",
+    "options": {
+      "style": {
+        "label": "Comments",
+        "values": [
+          "bubble",
+          "plain"
+        ],
+        "default": "bubble"
+      }
+    }
+  },
+  {
+    "id": "composer",
+    "title": "Composer",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "Write a post, message or comment: attach, emoji, send.",
+    "options": {
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "colour": {
+        "label": "Send button",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "messages",
+    "title": "Chat messages",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "Chat bubbles: theirs on the left, yours on the right, with time, read ticks and typing.",
+    "options": {
+      "colour": {
+        "label": "Your bubbles",
+        "values": [
+          "brand",
+          "dark",
+          "soft"
+        ],
+        "default": "brand"
+      },
+      "corners": {
+        "label": "Bubbles",
+        "values": [
+          "round",
+          "square"
+        ],
+        "default": "round"
+      }
+    }
+  },
+  {
+    "id": "chat_row",
+    "title": "Chat list row",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "A conversation in the chat list: picture, name, last message, time, unread count and online dot.",
+    "options": {
+      "online": {
+        "label": "Online dot",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "profile_header",
+    "title": "Profile header",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "The top of a profile: cover, picture, name, a line about them, counts and the main action.",
+    "options": {
+      "cover": {
+        "label": "Cover photo",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "follow_button",
+    "title": "Follow button",
+    "group": "Social and messaging",
+    "family": "social",
+    "about": "Follow, then Following; tap again to unfollow.",
+    "follows": [
+      "button"
+    ],
+    "options": {
+      "shape": {
+        "label": "Shape",
+        "values": [
+          "round",
+          "rounded"
+        ],
+        "default": "round"
+      }
+    }
+  },
+  {
+    "id": "prompt_input",
+    "title": "Prompt box",
+    "group": "AI assistant",
+    "family": "ai",
+    "about": "Where people ask the assistant: type, attach, speak, send; Stop while it answers. Says answers can be wrong.",
+    "options": {
+      "corners": {
+        "label": "Corners",
+        "values": [
+          "square",
+          "rounded",
+          "round"
+        ],
+        "default": "rounded"
+      },
+      "colour": {
+        "label": "Send button",
+        "values": [
+          "brand",
+          "dark"
+        ],
+        "default": "brand"
+      }
+    }
+  },
+  {
+    "id": "ai_answer",
+    "title": "AI answer",
+    "group": "AI assistant",
+    "family": "ai",
+    "about": "An answer with the steps it took (folded), numbered sources, and copy, retry and feedback.",
+    "options": {
+      "steps": {
+        "label": "Steps",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      },
+      "sources": {
+        "label": "Sources",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
+      }
+    }
+  },
+  {
+    "id": "suggested_prompts",
+    "title": "Suggested prompts",
+    "group": "AI assistant",
+    "family": "ai",
+    "about": "Ideas for what to ask, so an empty assistant isn't a blank page.",
+    "options": {
+      "style": {
+        "label": "Style",
+        "values": [
+          "cards",
+          "chips"
+        ],
+        "default": "cards"
+      }
+    }
+  },
+  {
+    "id": "ai_steps",
+    "title": "AI progress",
+    "group": "AI assistant",
+    "family": "ai",
+    "about": "What the assistant is doing right now, step by step, for longer jobs.",
+    "options": {
+      "box": {
+        "label": "Box",
+        "values": [
+          "off",
+          "on"
+        ],
+        "default": "on"
       }
     }
   }

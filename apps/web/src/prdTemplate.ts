@@ -28,3 +28,10 @@ Security, privacy, compliance, performance and compatibility limits that apply.
 ## Open questions
 What isn't decided yet, and who decides it.
 `;
+
+/** The run's title from the PRD's first heading ("# PRD: Receipts" → "Receipts"); empty for the untouched template. */
+export function titleFromPrd(text: string): string {
+  const h = /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? "";
+  const t = h.replace(/^PRD\s*[:—–-]\s*/i, "").trim();
+  return t.includes("<") ? "" : t.slice(0, 200);
+}

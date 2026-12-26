@@ -1,16 +1,19 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Trash2, Type, X } from "lucide-react";
+import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Target, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import type { Prototype } from "../api/outputs";
-import type { BrandTokens, ComponentStyles, DesignSystem, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
+import type { BrandTokens, ComponentStyles, DesignSystem, ProductBrief, SavedBrief, DesignSystemVersion, DomainPack, DSDomain, DSLibraryChoice, LibraryEntry, LibraryKind, NewDesignSystem } from "../api/standards";
 import { ComponentPanel, type Pending } from "./ComponentPanel";
+import { ProductBriefFields, ProductBriefView } from "../components/ProductBriefFields";
+import { emptyBrief } from "../standards/productBrief";
 import { ComponentListTab } from "./ComponentListTab";
 import { MapsTab } from "./MapsTab";
-import { customForGallery, enabledOptional, mapsForPreview } from "../standards/components";
+import { customForGallery, enabledOptional, mapsForPreview, usesMaps } from "../standards/components";
 import { AREA_LABEL } from "../standards/brief";
+import { draftChangelog } from "../standards/changelog";
 import { BY_ID, componentCss, withDefaults } from "../prototype/componentCatalog";
 import { DomainTab, DomainPicker, resolveDomains, type ResolvedDomain } from "./DomainTab";
 import { OptionsDecision, StatusLegend, StatusTag } from "../components/Standards";
@@ -205,13 +208,13 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
   const qc = useQueryClient();
   const nav = useNavigate();
   const toast = useToast();
-  const [f, setF] = useState<NewDesignSystem>({ name: "", description: "", start: "agent", guidelines: "", preferences: { library: "agent", feel: "" }, domains: ["agent"] });
+  const [f, setF] = useState<NewDesignSystem>({ name: "", description: "", start: "agent", guidelines: "", preferences: { library: "agent", feel: "" }, domains: ["agent"], product_brief: emptyBrief() });
   const packs = useQuery({ queryKey: ["domain-packs"], queryFn: api.domainPacks });
   const systems = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
   const copyable = (systems.data ?? []).filter((d) => d.current > 0);
   const [err, setErr] = useState<string | null>(null);
   const create = useMutation({
-    mutationFn: () => api.createDesignSystem(f),
+    mutationFn: () => api.createDesignSystem({ ...f, product_brief: f.start === "copy" ? undefined : f.product_brief }),
     onSuccess: (d) => {
       qc.invalidateQueries({ queryKey: ["design-systems"] });
       toast(f.start === "agent" ? "The agent proposed a draft. Review each part before publishing." : "Draft created");
@@ -220,7 +223,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
     onError: (e: Error) => setErr(plainError(e)),
   });
   const starts: { id: NewDesignSystem["start"]; title: string; body: string; icon: typeof Sparkles }[] = [
-    { id: "agent", title: "Let an agent propose it", body: "Reads your company goals and products, then proposes branding and libraries with reasons. You review every part.", icon: Sparkles },
+    { id: "agent", title: "Let an agent propose it", body: "Works from what you're building, then proposes branding and libraries with reasons. You review every part.", icon: Sparkles },
     { id: "import", title: "Bring your own guidelines", body: "Paste brand guidelines, colours, fonts or a link. The agent turns them into a draft you check.", icon: BookOpen },
     { id: "manual", title: "Start from the defaults", body: "The platform's accessible defaults, ready to adjust by hand.", icon: Palette },
     ...(copyable.length ? [{ id: "copy" as const, title: "Start from a copy", body: "Copies another design system's latest version: brand, components, maps and rules. Change what's different, like a darker look for operations.", icon: Copy }] : []),
@@ -237,10 +240,10 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
           e.preventDefault();
           if (!f.name.trim()) return setErr("Give the design system a name, like the product family it's for.");
           if (f.start === "copy" && !f.from) return setErr("Pick the design system to copy.");
-          if (f.start === "agent" && !f.description.trim()) return setErr("Tell the agent what it's for, in a sentence. It checks this against your north star.");
+          if (f.start === "agent" && !f.description.trim()) return setErr("Tell the agent what it's for, in a sentence.");
           setErr(null);
           // The agent talks it through first: what it understood, its questions, then suggestions per area.
-          if (f.start === "agent") return nav("/design-systems/new", { state: { name: f.name.trim(), description: f.description.trim() } });
+          if (f.start === "agent") return nav("/design-systems/new", { state: { name: f.name.trim(), description: f.description.trim(), product_brief: f.product_brief } });
           create.mutate();
         }}
       >
@@ -250,12 +253,13 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
         </div>
         <label className="stack" style={{ gap: 6 }}>
           <span className="small" style={{ fontWeight: 500 }}>Name</span>
-          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Nova Shopper" autoFocus aria-invalid={!!err && !f.name.trim()} />
+          <input className="input" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="CareCircle" autoFocus aria-invalid={!!err && !f.name.trim()} />
         </label>
         <label className="stack" style={{ gap: 6 }}>
           <span className="small" style={{ fontWeight: 500 }}>What it's for {f.start !== "agent" && <span className="muted">(optional)</span>}</span>
-          <input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Screens shoppers see: checkout, receipts, loyalty" aria-invalid={!!err && f.start === "agent" && !f.description.trim()} />
+          <input className="input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder="Medicine reminders a family caregiver can follow" aria-invalid={!!err && f.start === "agent" && !f.description.trim()} />
         </label>
+        {f.start !== "copy" && f.start !== "manual" && <ProductBriefFields name={f.name} description={f.description} value={f.product_brief ?? emptyBrief()} onChange={(product_brief) => setF({ ...f, product_brief })} />}
         <fieldset className="stack" style={{ gap: 8, border: "none", padding: 0, margin: 0 }}>
           <legend className="small" style={{ fontWeight: 500, marginBottom: 6 }}>How to start</legend>
           {starts.map((s) => (
@@ -282,7 +286,7 @@ function NewDesignSystem({ onClose }: { onClose: () => void }) {
         {f.start === "agent" && (
           <div className="notice" role="note" style={{ margin: 0 }}>
             <MessageCircle size={15} aria-hidden />
-            <span>Next, the agent tells you what it understood, checks it against your north star, and asks a few designer questions. Then it suggests each part with reasons, and you pick or type your own before anything is created.</span>
+            <span>Next, the agent tells you what it understood, says what it still needs to know, and asks a few designer questions. Then it suggests each part with reasons, and you pick or type your own before anything is created.</span>
           </div>
         )}
         {f.start === "import" && (
@@ -403,15 +407,16 @@ export function DesignSystemPage() {
     ["brand", "Brand", Palette],
     ["libraries", "Libraries", Layers],
     ["domain", "Domain", Blocks],
-    ["components", "Components", Shapes],
-    ["list", "Component list", ListChecks],
-    ["maps", "Maps", MapIcon],
+    ["list", "Choose components", ListChecks],
+    ["components", "Style components", Shapes],
+    ...(usesMaps(work.components) ? ([["maps", "Maps", MapIcon]] as [Tab, string, typeof Palette][]) : []),
     ["rules", "Rules and words", Type],
     ["versions", "Versions and usage", Rocket],
   ];
   if (d.brief) tabs.unshift(["brief", "Agent's brief", MessageCircle]);
   const openDecisions = d.decisions.filter((x) => x.status === "proposed").length;
-  const tab: Tab = tabSel ?? (d.brief ? "brief" : "brand");
+  // A tab that went away (Maps, after the last map component is removed) falls back to the component choice.
+  const tab: Tab = tabSel && tabs.some(([k]) => k === tabSel) ? tabSel : tabSel ? "list" : d.brief ? "brief" : "brand";
 
   return (
     <div className="page page-wide">
@@ -463,7 +468,7 @@ export function DesignSystemPage() {
         ))}
       </div>
 
-      {tab === "brief" && d.brief && <BriefTab brief={d.brief} onOpen={setTab} />}
+      {tab === "brief" && d.brief && <BriefTab brief={d.brief} product={d.product_brief} onOpen={setTab} />}
       {tab === "brand" && <BrandTab work={work} name={d.name} domains={domains} editable={editable} onChange={change} />}
       {tab === "libraries" && (
         <LibrariesTab work={work} catalog={catalog} editable={editable} onChange={change}>
@@ -477,7 +482,7 @@ export function DesignSystemPage() {
       {tab === "list" && <ComponentListTab dsId={d.id} work={work} requests={d.requests ?? []} editable={editable} onChange={change} onOpenComponents={() => setTab("components")} />}
       {tab === "maps" && <MapsTab work={work} editable={editable} onChange={change} onPreview={() => setTab("components")} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
-      {tab === "versions" && <VersionsTab d={d} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
+      {tab === "versions" && <VersionsTab d={d} catalog={catalog} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
       {editable && (dirty || (draft && shown.state === "draft")) && tab !== "versions" && (
         <div className="save-bar" role="region" aria-label="Unsaved changes">
@@ -604,7 +609,10 @@ function LibrariesTab({ work, catalog, editable, onChange, children }: { work: W
   const setChoice = (kind: LibraryKind, library: string) => {
     const reason = library === "agent" ? "The Design System agent will propose options with reasons." : library === "none" ? "Not needed for these products." : library === "company" ? "Use the company's existing components." : "Chosen by the design lead.";
     const status = library === "agent" ? "proposed" : "guidance";
-    onChange({ libraries: [...work.libraries.filter((l) => l.kind !== kind), { kind, library, status, reason }] });
+    // Keep what the agent suggested, so people see what they changed and why the agent thought otherwise.
+    const was = work.libraries.find((l) => l.kind === kind);
+    const agent = was?.agent_pick ? { agent_pick: was.agent_pick, agent_reason: was.agent_reason } : was?.status === "proposed" && was.library !== "agent" ? { agent_pick: was.library, agent_reason: was.reason } : {};
+    onChange({ libraries: [...work.libraries.filter((l) => l.kind !== kind), { kind, library, status, reason, ...agent }] });
   };
   return (
     <div className="stack-lg">
@@ -658,7 +666,16 @@ function LibrariesTab({ work, catalog, editable, onChange, children }: { work: W
                       <button type="button" className="btn btn-sm btn-ghost" onClick={() => setOther(null)}>Cancel</button>
                     </form>
                   )}
-                  {c.reason && <p className="small" style={{ margin: 0 }}>{c.reason}</p>}
+                  {c.agent_pick && c.agent_pick !== c.library ? (
+                    <p className="small" style={{ margin: 0 }}>
+                      <span className="pill t-honey" style={{ marginRight: 6 }}>Changed by you</span>
+                      <span className="muted">The agent suggested <b>{libName(catalog, c.agent_pick)}</b>{c.agent_reason ? `: ${c.agent_reason}` : "."}</span>
+                    </p>
+                  ) : c.reason ? (
+                    <p className="small" style={{ margin: 0 }}>{c.status === "proposed" && <span className="muted">Agent: </span>}{c.reason}</p>
+                  ) : (
+                    <p className="small muted" style={{ margin: 0 }}>The agent didn't suggest anything here. Choose one if your apps need it.</p>
+                  )}
                   {warn.map((w) => <p key={w} className="tiny honey-ink" style={{ margin: 0 }}><CircleAlert size={12} aria-hidden style={{ verticalAlign: -2 }} /> {w}</p>)}
                 </div>
               </div>
@@ -771,6 +788,9 @@ function ComponentsTab({
       {lib && lib.support !== "live" && (
         <div className="notice" role="status"><CircleAlert size={15} aria-hidden /> {lib.name} has guidance-only support. This preview shows your brand on shadcn/ui components as a stand-in; agents write real {lib.name} code at the Build stage.</div>
       )}
+      <p className="small muted" style={{ margin: 0 }}>
+        Showing the core set{enabled.length > 0 ? ` plus ${enabled.length} you chose` : ""}. Add more in <button type="button" className="link-btn" onClick={onOpenList}>Choose components</button>; click a component in the preview to style it.
+      </p>
       <div className="cp-split">
         <div style={{ minWidth: 0 }}>
           <PrototypeFrame p={proto} storageKey={`gallery:${name}`} noData height={780} goTo={goTo} onScreen={onScreen} onSelect={onSelect} liveCss={liveCss} liveData={liveData} highlight={highlight} loadTile={api.mapTile} />
@@ -794,18 +814,21 @@ function ComponentsTab({
           onOpenBrand={onOpenBrand}
         />
       </div>
-      <p className="small muted" style={{ margin: 0 }}>
-        Charts, maps, live operations and media show here once they're added. <button type="button" className="link-btn" onClick={onOpenList}>Open the component list</button> to add components, mark ones as needed later, or describe your own.
-      </p>
     </div>
   );
 }
 
 // ---------- The brief agreed with the agent before it was created ----------
 const AREA_TAB: Record<string, Tab> = { direction: "brand", libraries: "libraries", brand: "brand", forms: "components", tables: "components", domain: "domain", words: "rules" };
-function BriefTab({ brief, onOpen }: { brief: SavedBrief; onOpen: (t: Tab) => void }) {
+function BriefTab({ brief, product, onOpen }: { brief: SavedBrief; product?: ProductBrief; onOpen: (t: Tab) => void }) {
   return (
     <div className="stack-lg">
+      {product && (
+        <section className="card card-pad stack">
+          <SecTitle icon={Target}>What you're building</SecTitle>
+          <ProductBriefView b={product} />
+        </section>
+      )}
       <section className="card card-pad stack">
         <SecTitle icon={Sparkles}>What the agent understood</SecTitle>
         <p style={{ margin: 0, lineHeight: 1.55 }}>{brief.understanding}</p>
@@ -913,18 +936,24 @@ function RulesTab({ work, editable, onChange }: { work: Work; editable: boolean;
 }
 
 // ---------- Versions and usage ----------
-function VersionsTab({ d, onPublished, canPublish }: { d: DesignSystem; onPublished: (x: DesignSystem) => void; canPublish: boolean }) {
+function VersionsTab({ d, catalog, onPublished, canPublish }: { d: DesignSystem; catalog: LibraryEntry[]; onPublished: (x: DesignSystem) => void; canPublish: boolean }) {
   const { api, has } = useSession();
   const toast = useToast();
   const draft = d.versions.find((v) => v.state === "draft");
-  const [log, setLog] = useState("");
+  // Filled in from what's in the draft, for the person to check and edit; their edits are kept.
+  const suggested = useMemo(() => draftChangelog(d, catalog).join("\n"), [d, catalog]);
+  const [log, setLog] = useState(suggested);
+  const [edited, setEdited] = useState(false);
+  useEffect(() => {
+    if (!edited) setLog(suggested);
+  }, [suggested, edited]);
   const [err, setErr] = useState<string | null>(null);
   const lines = log.split("\n").map((l) => l.replace(/^[-•*]\s*/, "").trim()).filter(Boolean);
   const publish = useMutation({
     mutationFn: () => api.publishDesignSystem(d.id, lines),
     onSuccess: (x) => {
       onPublished(x);
-      setLog("");
+      setEdited(false);
       toast(`v${x.current} published. Products stay on their version until their owners upgrade.`);
     },
     onError: (e: Error) => setErr(plainError(e)),
@@ -940,7 +969,9 @@ function VersionsTab({ d, onPublished, canPublish }: { d: DesignSystem; onPublis
           </p>
           <label className="stack" style={{ gap: 6 }}>
             <span className="small" style={{ fontWeight: 500 }}>What changed (one line each)</span>
-            <textarea className="input" rows={4} value={log} onChange={(e) => setLog(e.target.value)} placeholder={"New brand colour\nCharts: Recharts chosen for payout reports"} aria-invalid={!!err} />
+            <span className="tiny muted">Filled in from the draft{d.agent_draft && !d.current ? ", with the agent's picks and your changes kept apart" : ""}. Check it, edit anything, then publish.</span>
+            <textarea className="input" rows={Math.min(12, Math.max(4, lines.length + 1))} value={log} onChange={(e) => (setLog(e.target.value), setEdited(true))} placeholder={"New brand colour\nCharts: Recharts added for the history view"} aria-invalid={!!err} />
+            {edited && <button type="button" className="btn btn-sm btn-ghost" style={{ alignSelf: "flex-start" }} onClick={() => setEdited(false)}>Fill in again from the draft</button>}
           </label>
           {err && <p className="small rose-ink" role="alert" style={{ margin: 0 }}>{err}</p>}
           <div className="row" style={{ gap: 8 }}>

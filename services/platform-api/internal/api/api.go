@@ -285,6 +285,12 @@ func (s *Server) getStage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Versions, d.Readiness, d.Events, d.Approvals = nonNil(d.Versions), nonNil(d.Readiness), nonNil(d.Events), nonNil(d.Approvals)
+	if d.Status == "running" {
+		// Best effort: the page still works without it, it just shows less.
+		if p, err := s.Orchestrator.Progress(r.Context(), id); err == nil && p != nil {
+			d.Progress = p
+		}
+	}
 	writeJSON(w, http.StatusOK, d)
 }
 

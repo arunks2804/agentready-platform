@@ -54,6 +54,7 @@ export const STAGE_INFO: Record<number, string> = {
 export const AGENT_NAME: Record<string, string> = {
   "research-agent": "Research Agent",
   "prd-reviewer": "PRD Reviewer",
+  "prd-writer": "PRD Writer",
   architect: "Architect",
   "planning-agent": "Planning Agent",
   "catalog-agent": "Catalog Agent",

@@ -170,15 +170,17 @@ const proposal = `{"brand":{"primary":"#0f766e","neutral":"slate","font_heading"
 func TestCreateDesignSystemByAgent(t *testing.T) {
 	_, or, h := setup()
 	or.taskOut = json.RawMessage(proposal)
-	rec := do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "Loyalty", "description": "For shoppers", "start": "agent", "domains": []string{"agent"}})
+	rec := do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "Loyalty", "description": "For shoppers", "start": "agent", "domains": []string{"agent"},
+		"product_brief": map[string]any{"who": " Shoppers ", "focus": "Repeat visits", "use_company": true}})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, or.tasks, 1)
 	require.Equal(t, "design_system.propose", or.tasks[0].Task)
 	var in map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(or.tasks[0].Input, &in))
-	for _, k := range []string{"company", "products", "catalog", "domains"} {
+	for _, k := range []string{"company", "products", "catalog", "domains", "product_brief"} {
 		require.NotEmpty(t, in[k], k)
 	}
+	require.Contains(t, string(in["product_brief"]), `"who":"Shoppers"`, "lines are trimmed")
 	require.Equal(t, "creating", decodeDS(t, rec.Body.Bytes()).Job.State, "it answers at once; the agent works in the background")
 
 	rec = do(h, "GET", "/v1/design-systems/loyalty", "dl", nil)
@@ -303,7 +305,8 @@ func TestCompanyNorthStarAndEchoedFields(t *testing.T) {
 func TestDesignBrief(t *testing.T) {
 	_, or, h := setup()
 	or.taskOut = json.RawMessage(`{"understanding":"A health app at a payments company.","fit":{"status":"conflict","note":"Far from payments."},"questions":[]}`)
-	body := map[string]any{"name": "Care", "description": "Health app", "answers": []map[string]string{{"question": "Who?", "answer": "Patients"}}, "chat": []map[string]string{{"role": "user", "text": "Calm please"}}}
+	body := map[string]any{"name": "Care", "description": "Health app", "answers": []map[string]string{{"question": "Who?", "answer": "Patients"}}, "chat": []map[string]string{{"role": "user", "text": "Calm please"}},
+		"product_brief": map[string]any{"who": "Family caregivers", "apps": "Phone app, family web view"}}
 	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/design-systems/brief", "pm", body).Code)
 	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/design-systems/brief", "dl", map[string]any{"name": " "}).Code)
 	rec := do(h, "POST", "/v1/design-systems/brief", "dl", body)
@@ -313,9 +316,11 @@ func TestDesignBrief(t *testing.T) {
 	require.Equal(t, "design_system.brief", or.tasks[0].Task)
 	var in map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(or.tasks[0].Input, &in))
-	for _, k := range []string{"company", "products", "catalog", "domains", "answers", "chat"} {
+	for _, k := range []string{"catalog", "domains", "answers", "chat", "product_brief"} {
 		require.NotEmpty(t, in[k], k)
 	}
+	require.Empty(t, in["company"], "the company's goals go to the agent only when asked for")
+	require.Empty(t, in["products"])
 	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/design-systems/care", "dl", nil).Code, "a brief saves nothing")
 }
 
@@ -515,4 +520,34 @@ func TestSavedTalks(t *testing.T) {
 	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "CareCircle", "start": "agent", "description": "Calm"}).Code)
 	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/design-system-talks/carecircle", "dl", nil).Code)
 	require.Equal(t, http.StatusNoContent, do(h, "DELETE", "/v1/design-system-talks/nothing", "dl", nil).Code)
+}
+
+func TestDraftProductBrief(t *testing.T) {
+	_, or, h := setup()
+	or.taskOut = json.RawMessage(`{"who":"Family caregivers","promise":"Never miss a dose","feel":"Calm","apps":"Phone app","focus":"Doses on time","assumed":["apps"]}`)
+	body := map[string]any{"name": "CareCircle", "description": "Medicine reminders for caregivers"}
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/design-systems/product-brief", "pm", body).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/design-systems/product-brief", "dl", map[string]any{"name": "X"}).Code)
+	rec := do(h, "POST", "/v1/design-systems/product-brief", "dl", body)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), "Never miss a dose")
+	require.Equal(t, "design_system.draft_product_brief", or.tasks[0].Task)
+	require.NotContains(t, string(or.tasks[0].Input), "company")
+}
+
+func TestProposalShowsEveryLibraryKind(t *testing.T) {
+	_, or, h := setup()
+	or.taskOut = json.RawMessage(proposal)
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/design-systems", "dl", map[string]any{"name": "Kinds", "description": "x", "start": "agent"}).Code)
+	d := decodeDS(t, do(h, "GET", "/v1/design-systems/kinds", "dl", nil).Body.Bytes())
+	kinds := map[string]standards.LibraryChoice{}
+	for _, l := range d.Versions[0].Libraries {
+		kinds[l.Kind] = l
+	}
+	for _, k := range standards.LibraryKinds {
+		require.Contains(t, kinds, k)
+		require.NotEmpty(t, kinds[k].Reason, k)
+	}
+	require.Contains(t, kinds["maps"].Reason, "didn't consider")
+	require.NotNil(t, d.AgentDraft, "the agent's own draft is kept for the changelog")
 }

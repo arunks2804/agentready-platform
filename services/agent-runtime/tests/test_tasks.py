@@ -210,3 +210,45 @@ async def test_gap_needs_one_kind():
     bad = {"summary": "x x x", "gaps": [{"why": "Nothing named.", "when": "now"}]}
     with pytest.raises(ApplicationError):
         await run(Gw({"design-system-agent": bad}), "design_system.gap_check", {})
+
+
+async def test_without_company_context_the_agent_works_from_the_product_brief():
+    gw = Gw({"design-system-agent": PROPOSAL})
+    inp = {
+        "name": "CareCircle",
+        "product_brief": {"who": "Family caregivers", "apps": "Phone app"},
+        "catalog": [],
+        "domains": [],
+    }
+    await run(gw, "design_system.propose", inp)
+    sent = gw.sent["design-system-agent"][0]
+    assert "<product_brief>" in sent and "Family caregivers" in sent
+    assert "<company>" not in sent and "<products>" not in sent
+    assert "don't mention any company" in sent
+    assert "promise, feel, focus" in sent, "unknown lines are named so the agent says what it assumed"
+    assert "each of the 7 kinds" in sent
+
+
+async def test_draft_product_brief_keeps_what_the_person_wrote():
+    draft = {
+        "who": "Caregivers",
+        "promise": "Never miss a dose",
+        "feel": "Calm",
+        "apps": "Phone app",
+        "focus": "On time",
+        "assumed": ["who", "apps"],
+    }
+    gw = Gw({"design-system-agent": draft})
+    out = await run(
+        gw,
+        "design_system.draft_product_brief",
+        {"name": "CareCircle", "description": "Medicine reminders", "product_brief": {"who": "Family caregivers, 50+"}},
+    )
+    assert out["output"]["who"] == "Family caregivers, 50+"
+    assert out["output"]["assumed"] == ["apps"]
+    assert "<company>" not in gw.sent["design-system-agent"][0]
+
+
+async def test_draft_product_brief_needs_a_sentence():
+    with pytest.raises(ApplicationError):
+        await run(Gw({}), "design_system.draft_product_brief", {"name": "X"})

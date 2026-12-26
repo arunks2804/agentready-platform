@@ -14,7 +14,7 @@ Use this whenever a person has to choose: a library, a cloud service, an archite
    - `problems`: the honest downsides, even for the one you recommend.
    - `lock_in`, `effort` and `team_fit`, judged for this team.
    - `cost`: a range or a relative cost, always ending in "(estimate)". Never invent exact prices.
-   - `better_if`: the situation in which this option would be the right one.
+   - `better_if`: when **this** option is the best choice, written for this option only (for shadcn/ui: "You want full control of how every component looks"; for MUI: "You want a complete kit ready on day one and the team already knows it"). Never describe when a different option wins.
 4. **Every other candidate** goes in `others` with **one line** on why it wasn't shortlisted. Tie the reason to a goal, a requirement or a constraint.
 5. **Recommend one** of the three, and give the reason in 1–3 sentences that name the goals it wins on and what it gives up.
 6. **Write down your assumptions**: things you couldn't check, and what would change your answer.

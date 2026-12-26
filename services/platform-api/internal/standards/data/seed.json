@@ -37,7 +37,7 @@
     ],
     "scale": "40,000 merchants, about 2 million payments a day, growing 8% a month",
     "updated_by": "ada",
-    "updated_at": "2026-12-03T10:21:12.413Z"
+    "updated_at": "2026-12-05T08:36:16.166Z"
   },
   "design_systems": [
     {
@@ -51,7 +51,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-04-28T10:21:12.408Z",
+          "published_at": "2026-04-30T08:36:16.161Z",
           "published_by": "dana",
           "changelog": [
             "First version, proposed by the Design System agent and refined by Dana."
@@ -252,7 +252,7 @@
         {
           "version": 2,
           "state": "published",
-          "published_at": "2026-12-10T10:21:12.408Z",
+          "published_at": "2026-12-12T08:36:16.161Z",
           "published_by": "dana",
           "changelog": [
             "Brand refresh: Nova green replaces indigo.",
@@ -786,7 +786,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-08-26T10:21:12.413Z",
+          "published_at": "2026-08-28T08:36:16.166Z",
           "published_by": "dana",
           "changelog": [
             "Imported from the ops team's existing MUI theme."
@@ -966,7 +966,7 @@
         {
           "version": 1,
           "state": "published",
-          "published_at": "2026-10-25T10:21:12.413Z",
+          "published_at": "2026-10-27T08:36:16.166Z",
           "changelog": [
             "First version, from the stack of Nova's 7 existing services and the cloud decision."
           ],
@@ -1213,7 +1213,10 @@
         "note": "From Nova Cloud Standard v1."
       },
       "decisions": [],
-      "runs": 6
+      "runs": 6,
+      "addons": [],
+      "adjustments": [],
+      "requests": []
     },
     {
       "id": "checkout",
@@ -1243,7 +1246,10 @@
         "note": "From Nova Cloud Standard v1."
       },
       "decisions": [],
-      "runs": 3
+      "runs": 3,
+      "addons": [],
+      "adjustments": [],
+      "requests": []
     },
     {
       "id": "ops-console",
@@ -1268,7 +1274,10 @@
         "note": "Read from nova-ops-console: package.json and pyproject.toml."
       },
       "decisions": [],
-      "runs": 1
+      "runs": 1,
+      "addons": [],
+      "adjustments": [],
+      "requests": []
     },
     {
       "id": "loyalty",
@@ -1407,7 +1416,10 @@
           ]
         }
       ],
-      "runs": 0
+      "runs": 0,
+      "addons": [],
+      "adjustments": [],
+      "requests": []
     }
   ]
 }

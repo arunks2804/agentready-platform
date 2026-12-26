@@ -158,6 +158,8 @@ type StageDetail struct {
 	Readiness []Readiness   `json:"readiness"`
 	Events    []Event       `json:"events"`
 	Approvals []Approval    `json:"approvals"`
+	// Progress is what the agent is doing while the stage runs (filled in by the API from the orchestrator).
+	Progress any `json:"progress,omitempty"`
 }
 
 type Approval struct {

@@ -22,8 +22,8 @@ requires:
     blocking: false
     owner: pm
 limits:
-  max_tokens: 4096
-  timeout_s: 180
+  max_tokens: 12000
+  timeout_s: 420
 settings:
   temperature: 0.1
   json_output: true

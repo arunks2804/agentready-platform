@@ -5,7 +5,8 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Check, CircleAlert, Compass, Loader2, MessageCircle, RotateCcw, Send, Sparkles } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import type { BriefAnswer, BriefArea, BriefPick, BriefQuestion, BriefSuggestion, ChatMessage, DesignBrief, SavedBrief } from "../api/standards";
+import type { BriefAnswer, BriefArea, BriefPick, BriefQuestion, BriefSuggestion, ChatMessage, DesignBrief, ProductBrief, SavedBrief } from "../api/standards";
+import { ProductBriefView } from "../components/ProductBriefFields";
 import { AREA_LABEL } from "../standards/brief";
 import { useSession } from "../session";
 import { useToast } from "../toast";
@@ -18,6 +19,7 @@ const FIT_QUESTION = "How does this fit the north star?";
 interface Draft {
   name: string;
   description: string;
+  product_brief?: ProductBrief;
 }
 interface State {
   brief: DesignBrief | null;
@@ -25,6 +27,7 @@ interface State {
   picks: Record<string, { picked: string[]; custom: string }>; // the questions on screen now
   choices: Partial<Record<BriefArea, BriefPick>>; // the design lead's picks per area
   chat: ChatMessage[];
+  product?: ProductBrief; // what's being built, from the New design system form; saved with the talk
 }
 const empty: State = { brief: null, answered: [], picks: {}, choices: {}, chat: [] };
 const storeKey = (d: Draft) => `brief:${d.name}`;
@@ -52,7 +55,7 @@ function Brief({ draft }: { draft: Draft }) {
   const toast = useToast();
   const [st, setSt] = useState<State>(() => {
     try {
-      return { ...empty, ...JSON.parse(sessionStorage.getItem(storeKey(draft)) ?? "{}") };
+      return { ...empty, product: draft.product_brief, ...JSON.parse(sessionStorage.getItem(storeKey(draft)) ?? "{}") };
     } catch {
       return empty;
     }
@@ -66,7 +69,7 @@ function Brief({ draft }: { draft: Draft }) {
     let live = true;
     api
       .getTalk(key)
-      .then((t) => live && t.state && setSt({ ...empty, ...(t.state as Partial<State>) }))
+      .then((t) => live && t.state && setSt({ ...empty, product: draft.product_brief, ...(t.state as Partial<State>) }))
       .catch(() => undefined) // none saved yet
       .finally(() => live && setLoaded(true));
     return () => {
@@ -104,6 +107,7 @@ function Brief({ draft }: { draft: Draft }) {
         answers: s.answered,
         choices: Object.fromEntries(Object.entries(s.choices).filter(([, p]) => p?.label || p?.custom).map(([a, p]) => [a, { label: p!.label, custom: p!.custom }])),
         chat: s.chat,
+        product_brief: s.product,
       }),
     onMutate: () => (setErr(null), setElapsed(0)),
     onSuccess: (b, s) => {
@@ -137,7 +141,7 @@ function Brief({ draft }: { draft: Draft }) {
         choices[s.area] = { label: p?.custom ? undefined : (p?.label ?? rec?.label), custom: p?.custom || undefined, title: s.title, why: s.why, bullets: s.bullets };
       }
       const brief: SavedBrief = { understanding: b.understanding, fit: b.fit, answers: st.answered, choices, chat: st.chat, model: b.model };
-      return api.createDesignSystem({ name: draft.name, description: draft.description, start: "agent", brief });
+      return api.createDesignSystem({ name: draft.name, description: draft.description, start: "agent", brief, product_brief: st.product });
     },
     onSuccess: (d) => {
       sessionStorage.removeItem(storeKey(draft));
@@ -182,8 +186,9 @@ function Brief({ draft }: { draft: Draft }) {
   const startOver = () => {
     sessionStorage.removeItem(storeKey(draft));
     void api.deleteTalk(key).catch(() => undefined);
-    setSt(empty);
-    turn.mutate(empty);
+    const fresh = { ...empty, product: st.product };
+    setSt(fresh);
+    turn.mutate(fresh);
   };
 
   const step = !b ? 1 : b.suggestions.length ? 3 : 2;
@@ -201,6 +206,12 @@ function Brief({ draft }: { draft: Draft }) {
           <button type="button" className="btn btn-sm" onClick={startOver} disabled={busy}><RotateCcw size={14} aria-hidden /> Start over</button>
         </div>
       </header>
+      {st.product && Object.values(st.product).some((v) => typeof v === "string" && v.trim()) && (
+        <details className="card card-pad small" style={{ marginBottom: 14 }}>
+          <summary>What you're building (the agent works to this)</summary>
+          <div style={{ marginTop: 10 }}><ProductBriefView b={st.product} /></div>
+        </details>
+      )}
       <ol className="brief-steps" aria-label="Steps">
         {["What I understood", "Questions", "Suggestions", "Create"].map((t, i) => (
           <li key={t} className={i + 1 < step ? "done" : i + 1 === step ? "on" : ""} aria-current={i + 1 === step ? "step" : undefined}>

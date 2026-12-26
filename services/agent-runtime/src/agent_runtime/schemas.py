@@ -204,7 +204,7 @@ class WordChoice(BaseModel):
 
 
 class LibraryChoice(BaseModel):
-    kind: Literal["primary", "tables", "charts", "editor", "diagrams"]
+    kind: Literal["primary", "tables", "charts", "editor", "diagrams", "maps", "spatial"]
     library: str = Field(min_length=1, max_length=60, description="A catalog id, 'company', 'none' or 'other:<name>'")
     reason: str = Field(min_length=5, max_length=240)
 
@@ -347,7 +347,36 @@ class DesignBrief(BaseModel):
         return self
 
 
-Family = Literal["core", "charts", "maps", "live", "media", "other"]
+_BriefLine = Annotated[str, Field(min_length=2, max_length=300)]
+
+
+class ProductBriefDraft(BaseModel):
+    """The five lines of a product brief, drafted from a name and a sentence for the design lead to correct."""
+
+    who: _BriefLine
+    promise: _BriefLine
+    feel: _BriefLine
+    apps: _BriefLine
+    focus: _BriefLine
+    assumed: list[Literal["who", "promise", "feel", "apps", "focus"]] = Field(default_factory=list, max_length=5)
+
+
+Family = Literal[
+    "core",
+    "charts",
+    "maps",
+    "live",
+    "media",
+    "content",
+    "navigation",
+    "input",
+    "booking",
+    "account",
+    "commerce",
+    "social",
+    "ai",
+    "other",
+]
 _Item = Annotated[str, Field(min_length=2, max_length=200)]
 
 

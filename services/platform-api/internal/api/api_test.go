@@ -117,6 +117,11 @@ type fakeOrch struct {
 	tasks    []orchestrator.TaskInput
 	taskOut  json.RawMessage
 	taskErr  error
+	progress *orchestrator.Progress
+}
+
+func (f *fakeOrch) Progress(_ context.Context, _ string) (*orchestrator.Progress, error) {
+	return f.progress, nil
 }
 
 func (f *fakeOrch) Task(_ context.Context, in orchestrator.TaskInput) (orchestrator.TaskResult, error) {
@@ -382,4 +387,14 @@ func TestCreateRunKeepsAProductSnapshot(t *testing.T) {
 	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "No product", "prd": "# PRD"})
 	require.Equal(t, http.StatusCreated, rec.Code, "a run without a product still works")
 	require.Nil(t, st.created[len(st.created)-1].Product)
+}
+
+func TestRunningStageShowsWhatTheAgentIsDoing(t *testing.T) {
+	st, or, h := setup()
+	path := "/v1/runs/" + runID + "/stages/1"
+	or.progress = &orchestrator.Progress{Attempt: 2, MaxAttempts: 3, Try: 2, Tries: 2, Note: "answer cut off"}
+	require.NotContains(t, do(h, "GET", path, "viewer", nil).Body.String(), "progress", "only while it runs")
+	st.stage.Status = "running"
+	rec := do(h, "GET", path, "viewer", nil)
+	require.Contains(t, rec.Body.String(), `"progress":{"attempt":2,"max_attempts":3,"try":2,"tries":2,"note":"answer cut off"}`)
 }

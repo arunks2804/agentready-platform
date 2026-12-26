@@ -49,7 +49,7 @@ export function ComponentListTab({ dsId, work, requests, editable, onChange, onO
           <div className="stack" style={{ gap: 4 }}>
             <SecTitle icon={ListChecks}>What this design system has, and what's coming</SecTitle>
             <span className="small muted">
-              The core UI is always in. Add charts, maps, live operations or media when a product needs them, mark them <b>Needed later</b> to plan ahead, or describe a component of your own.
+              The core UI is always in. Add charts, maps, media, booking, social, AI and other families when a product needs them, mark them <b>Needed later</b> to plan ahead, or describe a component of your own.
             </span>
           </div>
           {editable && (
@@ -77,7 +77,8 @@ export function ComponentListTab({ dsId, work, requests, editable, onChange, onO
             <SecTitle icon={FAMILY_ICON[f.id] ?? Shapes} aside={<span className="tiny muted">{f.id === "core" ? "Always in" : plural(rows.length, "component") + " added"}</span>}>{f.name}</SecTitle>
             <p className="small muted" style={{ margin: 0 }}>
               {f.about}{" "}
-              {f.id === "core" && <>All {COMPONENTS.filter((c) => !isOptional(c)).length} are in every prototype; <button type="button" className="link-btn" onClick={onOpenComponents}>style them in Components</button>. The ones below are tracked for building.</>}
+              {f.id === "core" && <>All {COMPONENTS.filter((c) => !isOptional(c)).length} are in every prototype; <button type="button" className="link-btn" onClick={onOpenComponents}>style them in Style components</button>. The ones below are tracked for building.</>}
+              {f.id === "maps" && (rows.length > 0 ? "The Maps tab sets which map they're drawn on." : "Adding one also adds a Maps tab, to choose which map they're drawn on.")}
             </p>
             {rows.length > 0 && <Rows rows={rows} askedBy={askedBy} editable={editable} onStage={(id, s) => update(id, (c) => withStage(c, s))} onRemove={f.id === "core" ? undefined : remove} />}
             {editable && notYet.length > 0 && (
@@ -138,7 +139,7 @@ function AskedBy({ names }: { names: string[] }) {
 function StageSelect({ value, editable, label, onChange }: { value: ComponentStage; editable: boolean; label: string; onChange: (s: ComponentStage) => void }) {
   if (!editable) return <span className={`pill ${STAGE_CLS[value]}`}>{STAGE_LABEL[value]}</span>;
   return (
-    <select className="input" style={{ width: "auto", height: 30, fontSize: 13 }} aria-label={`Stage of ${label}`} value={value} onChange={(e) => onChange(e.target.value as ComponentStage)} title={STAGES.find((s) => s.id === value)?.hint}>
+    <select className="input" style={{ width: "auto", height: 32, padding: "4px 28px 4px 10px", fontSize: 13, lineHeight: "22px" }} aria-label={`Stage of ${label}`} value={value} onChange={(e) => onChange(e.target.value as ComponentStage)} title={STAGES.find((s) => s.id === value)?.hint}>
       {STAGES.map((s) => <option key={s.id} value={s.id}>{s.label}</option>)}
     </select>
   );

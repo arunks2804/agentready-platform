@@ -515,6 +515,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/design-systems/product-brief": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask the agent to fill the five product brief lines from a name and a sentence (design-lead); nothing is saved
+         * @description Lines the person already wrote are kept word for word; `assumed` names the lines the agent guessed.
+         */
+        post: operations["draftProductBrief"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/design-systems/brief": {
         parameters: {
             query?: never;
@@ -834,7 +854,7 @@ export interface components {
             id: string;
             /** @description A published version of it */
             version: number;
-            families: ("core" | "charts" | "maps" | "live" | "media")[];
+            families: ("core" | "charts" | "maps" | "live" | "media" | "content" | "navigation" | "input" | "booking" | "account" | "commerce" | "social" | "ai")[];
         };
         Adjustment: {
             component: string;
@@ -846,6 +866,21 @@ export interface components {
             /** Format: date-time */
             readonly at?: string;
             readonly approved_by?: string;
+        };
+        /** @description What's being built, in five short lines; agents work to it instead of the company's other goals. */
+        ProductBrief: {
+            /** @description Who it's for */
+            who?: string;
+            /** @description The one thing it promises them */
+            promise?: string;
+            /** @description How it should feel */
+            feel?: string;
+            /** @description The apps it covers */
+            apps?: string;
+            /** @description What matters most now: the north star */
+            focus?: string;
+            /** @description Also give agents the company's goals and products */
+            use_company?: boolean;
         };
         SavedTalk: {
             readonly key?: string;
@@ -877,6 +912,7 @@ export interface components {
             brief?: {
                 [key: string]: unknown;
             };
+            product_brief?: components["schemas"]["ProductBrief"];
         };
         BriefTurn: {
             name: string;
@@ -897,6 +933,7 @@ export interface components {
                 role?: "user" | "agent";
                 text?: string;
             }[];
+            product_brief?: components["schemas"]["ProductBrief"];
         };
         DesignBrief: {
             understanding: string;
@@ -1066,6 +1103,24 @@ export interface components {
             events: components["schemas"]["StageEvent"][];
             /** @description Newest first */
             approvals: components["schemas"]["Approval"][];
+            /** @description While the stage runs, what the agent is doing (best effort; absent when unknown) */
+            progress?: {
+                /** @description The platform's attempt at the stage, from 1 */
+                attempt?: number;
+                max_attempts?: number;
+                /** @description The agent's own try within this attempt, from 1 */
+                try?: number;
+                tries?: number;
+                /** @description Why the last try didn't work, in plain words */
+                note?: string;
+                /** @description Why the previous attempt failed */
+                last_failure?: string;
+                /**
+                 * Format: date-time
+                 * @description When this attempt started
+                 */
+                since?: string;
+            };
         };
         StageEventIn: {
             story_id?: string;
@@ -1953,7 +2008,7 @@ export interface operations {
                 "application/json": {
                     name: string;
                     /** @enum {string} */
-                    family: "core" | "charts" | "maps" | "live" | "media" | "other";
+                    family: "core" | "charts" | "maps" | "live" | "media" | "content" | "navigation" | "input" | "booking" | "account" | "commerce" | "social" | "ai" | "other";
                     about: string;
                     products?: string[];
                 };
@@ -2105,6 +2160,39 @@ export interface operations {
                 content?: never;
             };
             403: components["responses"]["Problem"];
+        };
+    };
+    draftProductBrief: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    description: string;
+                    product_brief?: components["schemas"]["ProductBrief"];
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductBrief"] & {
+                        assumed?: ("who" | "promise" | "feel" | "apps" | "focus")[];
+                    };
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
         };
     };
     designBrief: {

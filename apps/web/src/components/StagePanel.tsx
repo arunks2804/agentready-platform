@@ -19,7 +19,7 @@ import type {
   VerifyOutput,
 } from "../api/outputs";
 import { foldDiff, lineDiff, mainText } from "../diff";
-import { ago, money, plural } from "../format";
+import { agentFailure, ago, money, plural } from "../format";
 import { useSession } from "../session";
 import { agentName, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
 import { useToast } from "../toast";
@@ -367,20 +367,7 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
         </div>
       );
     case "running":
-      return (
-        <div className="working" role="status">
-          <span className="orb" aria-hidden />
-          <div className="grow">
-            <b>{agent} is working</b>
-            <div className="small" style={{ color: "var(--ink-2)" }}>
-              {DOING[s.number]} This page updates on its own.
-            </div>
-          </div>
-          <span className="small" style={{ color: "var(--ink-2)" }}>
-            <Elapsed since={s.started_at} />
-          </span>
-        </div>
-      );
+      return <Working agent={agent} doing={DOING[s.number]} since={s.progress?.since ?? s.started_at} progress={s.progress} />;
     case "needs_input":
       return (
         <div className="notice t-rose">
@@ -405,7 +392,20 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
         <div className="notice t-rose">
           <TriangleAlert aria-hidden />
           <div className="grow">
-            <b>The agent failed.</b> {s.error}
+            {(() => {
+              const f = agentFailure(s.error, agentName);
+              return (
+                <>
+                  <b>{f.what}</b> {f.next}
+                  {s.error && (
+                    <details className="tiny muted" style={{ marginTop: 6 }}>
+                      <summary>Details</summary>
+                      <span className="mono" style={{ wordBreak: "break-word" }}>{s.error}</span>
+                    </details>
+                  )}
+                </>
+              );
+            })()}
           </div>
           {canChange && open?.kind === "failed" && (
             <button className="btn btn-sm btn-primary" type="button" onClick={onRetry} disabled={busy}>
@@ -554,16 +554,47 @@ function DiscussionTab({ s, asking, error }: { s: StageDetail; asking: boolean; 
   );
 }
 
-function Elapsed({ since }: { since?: string }) {
+type Progress = NonNullable<StageDetail["progress"]>;
+
+/** An agent at work: a moving indicator, how long so far, and what's really happening (tries, retries, slowness). */
+function Working({ agent, doing, since, progress: p }: { agent: string; doing?: string; since?: string; progress?: Progress }) {
+  const secs = useSeconds(since);
+  const retrying = (p?.attempt ?? 1) > 1;
+  const secondTry = (p?.try ?? 1) > 1;
+  const slow = secs > 240;
+  const status = retrying
+    ? `Trying again (attempt ${p!.attempt} of ${p!.max_attempts || 3}). Last time: ${agentFailure(p!.last_failure, agentName).what.replace(/\.$/, "")}.`
+    : secondTry
+      ? `Second try: ${p!.note || "the first answer couldn't be used"}. Asking again.`
+      : slow
+        ? "Taking longer than usual: most finish in 1 to 4 minutes. It's still working."
+        : doing;
+  return (
+    <div className={`working${retrying || secondTry || slow ? " working-warn" : ""}`} role="status" aria-live="polite">
+      <span className="orb" aria-hidden />
+      <div className="grow stack" style={{ gap: 6 }}>
+        <b>
+          {agent} is working<span className="dots" aria-hidden><i>.</i><i>.</i><i>.</i></span>
+        </b>
+        <div className="small" style={{ color: "var(--ink-2)" }}>{status} This page updates on its own.</div>
+        <div className="work-bar" aria-hidden><span /></div>
+      </div>
+      <span className="small num" style={{ color: "var(--ink-2)", alignSelf: "flex-start" }} title="Time so far">
+        <Hourglass size={14} aria-hidden className="hourglass" style={{ verticalAlign: -2 }} /> {secs < 60 ? `${secs}s` : `${Math.floor(secs / 60)}m ${secs % 60}s`}
+      </span>
+    </div>
+  );
+}
+
+function useSeconds(since?: string) {
   const [, tick] = useState(0);
   useEffect(() => {
     const t = setInterval(() => tick((x) => x + 1), 1000);
     return () => clearInterval(t);
   }, []);
-  if (!since) return null;
-  const s = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000));
-  return <span className="num">{s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`}</span>;
+  return since ? Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 1000)) : 0;
 }
+
 
 
 const EVENT_TEXT: Record<string, string> = {

@@ -160,6 +160,9 @@ type LibraryChoice struct {
 	Library string `json:"library"`
 	Status  string `json:"status"`
 	Reason  string `json:"reason"`
+	// AgentPick and AgentReason keep what the agent suggested once a person changes it.
+	AgentPick   string `json:"agent_pick,omitempty"`
+	AgentReason string `json:"agent_reason,omitempty"`
 }
 
 // Decision is a decision record. Only the fields the server acts on are typed; the rest pass through.
@@ -213,6 +216,39 @@ type DesignSystem struct {
 	Brief json.RawMessage `json:"brief,omitempty"`
 	// Job is the agent creating this design system in the background, until it finishes. Nil when there's none.
 	Job *Job `json:"job,omitempty"`
+	// ProductBrief is what the apps using this design system are for: the north star the agent works to.
+	ProductBrief *ProductBrief `json:"product_brief,omitempty"`
+	// AgentDraft is the agent's first draft as it made it, so publishing can tell its picks from people's changes.
+	AgentDraft *DSVersion `json:"agent_draft,omitempty"`
+}
+
+// ProductBrief says what's being built, in five short lines, so agents don't assume the company's other goals.
+type ProductBrief struct {
+	Who     string `json:"who"`     // who it's for
+	Promise string `json:"promise"` // the one thing it promises them (value proposition)
+	Feel    string `json:"feel"`    // how it should feel
+	Apps    string `json:"apps"`    // the apps it covers
+	Focus   string `json:"focus"`   // what matters most now (the north star)
+	// UseCompany also gives agents the company's goals and products, for a design system that serves the company.
+	UseCompany bool `json:"use_company,omitempty"`
+}
+
+// Clean trims each line and checks lengths; nil when empty.
+func (b *ProductBrief) Clean() (*ProductBrief, error) {
+	if b == nil {
+		return nil, nil
+	}
+	out := *b
+	for _, f := range []*string{&out.Who, &out.Promise, &out.Feel, &out.Apps, &out.Focus} {
+		*f = strings.TrimSpace(*f)
+		if len(*f) > 400 {
+			return nil, ErrBadRequest("keep each line of the product brief under 400 characters")
+		}
+	}
+	if out.Who+out.Promise+out.Feel+out.Apps+out.Focus == "" && !out.UseCompany {
+		return nil, nil
+	}
+	return &out, nil
 }
 
 // Job is an agent working on a design system on the server, so closing the browser doesn't stop it.

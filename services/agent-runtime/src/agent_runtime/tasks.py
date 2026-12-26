@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 
 from .gateway import GatewayClient
 from .runner import AgentResult, run_json_agent
-from .schemas import ComponentEdit, ComponentSpec, DesignBrief, DesignSystemProposal, GapCheck
+from .schemas import ComponentEdit, ComponentSpec, DesignBrief, DesignSystemProposal, GapCheck, ProductBriefDraft
 from .specs import default_dirs, load_spec
 from .stages import data
 
@@ -59,12 +59,33 @@ def _products(items: list) -> list:
     return [{k: i[k] for k in keys if k in i} for i in items if isinstance(i, dict)]
 
 
+_BRIEF_LINES = ("who", "promise", "feel", "apps", "focus")
+
+
+def _context(inp: dict, company_limit: int = 8000) -> list[str]:
+    """What's being built: the product brief, and the company and its products only when platform-api sent them."""
+    parts = []
+    pb = inp.get("product_brief") if isinstance(inp.get("product_brief"), dict) else {}
+    lines = {k: str(pb.get(k) or "")[:400] for k in _BRIEF_LINES}
+    if any(lines.values()):
+        parts.append(data("product_brief", _dump(lines, 2500)))
+    if inp.get("company"):
+        parts.append(data("company", _dump(inp["company"], company_limit)))
+        parts.append(data("products", _dump(_products(inp.get("products") or []), 6000)))
+    else:
+        missing = [k for k, v in lines.items() if not v]
+        parts.append(
+            "You get no company context: don't mention any company, its goals or its products."
+            + (f" Unknown product brief lines: {', '.join(missing)}; assume sensibly and say so." if missing else "")
+        )
+    return parts
+
+
 async def propose(inp: dict, gateway: GatewayClient) -> AgentResult:
     """A first draft of a design system from the company context, or from the company's own guidelines."""
     spec = load_spec(AGENT)
     parts = [
-        data("company", _dump(inp.get("company") or {}, 8000)),
-        data("products", _dump(_products(inp.get("products") or []), 6000)),
+        *_context(inp),
         data("catalog", _dump(_catalog(inp.get("catalog") or []), 8000)),
         data("domains", _dump(_domains(inp.get("domains") or []), 8000)),
         data("component_options", _dump(_options(_component_options()), 12000)),
@@ -85,8 +106,9 @@ async def propose(inp: dict, gateway: GatewayClient) -> AgentResult:
     if chosen := inp.get("chosen_domains"):
         parts.append(f"The design lead already chose these domain packs: {_dump(chosen, 200)}. Use exactly these.")
     parts.append(
-        "Keep it short so the design lead can review it: at most 2 decisions (the primary library, and one more only if"
-        " it really matters), 2 options each with 2 or 3 fits, one short sentence per reason, at most 8 word pairs."
+        "Return one `libraries` entry for each of the 7 kinds, each with a reason (also for `none`). Keep it short so"
+        " the design lead can review it: at most 2 decisions, and only where two options are genuinely close for these"
+        " apps; 2 options each with 2 or 3 fits; one short sentence per reason; at most 8 word pairs."
         " Return only the DesignSystemProposal JSON object."
     )
     return await run_json_agent(spec, DesignSystemProposal, "\n\n".join(parts), gateway=gateway)
@@ -128,8 +150,7 @@ async def brief(inp: dict, gateway: GatewayClient) -> AgentResult:
     chat = [m for m in (inp.get("chat") or [])[-12:] if isinstance(m, dict)]
     parts = [
         data("design_system", about),
-        data("company", _dump(inp.get("company") or {}, 8000)),
-        data("products", _dump(_products(inp.get("products") or []), 6000)),
+        *_context(inp),
         data("catalog", _dump(_catalog(inp.get("catalog") or []), 8000)),
         data("domains", _dump(_domains(inp.get("domains") or []), 6000)),
     ]
@@ -218,8 +239,7 @@ async def gap_check(inp: dict, gateway: GatewayClient) -> AgentResult:
     user = "\n\n".join(
         [
             data("design_system", _dump(inp.get("design_system") or {}, 2000)),
-            data("company", _dump(inp.get("company") or {}, 6000)),
-            data("products", _dump(_products(inp.get("products") or []), 6000)),
+            *_context(inp, 6000),
             data("has_components", _dump(have, 8000)),
             data("catalog_components", _dump(_catalog_components(), 8000)),
             "Follow 'Components: specs and gaps'. List up to 8 gaps, most needed first. Use a catalog id in"
@@ -234,10 +254,35 @@ async def gap_check(inp: dict, gateway: GatewayClient) -> AgentResult:
     return result
 
 
+async def draft_product_brief(inp: dict, gateway: GatewayClient) -> AgentResult:
+    """The five product brief lines from a name and a sentence, for the design lead to correct; nothing is saved."""
+    name = str(inp.get("name") or "").strip()[:200]
+    about = str(inp.get("description") or "").strip()[:2000]
+    if not name or not about:
+        raise TaskError("a name and a sentence about what's being built are needed")
+    spec = load_spec(AGENT)
+    user = "\n\n".join(
+        [
+            data("design_system", f"{name}. {about}"),
+            *_context(inp, 6000),
+            "Follow 'Product brief: help me fill these'. Return only the ProductBriefDraft JSON object.",
+        ]
+    )
+    result = await run_json_agent(spec, ProductBriefDraft, user, gateway=gateway)
+    # Lines the person already wrote are theirs: keep them exactly.
+    given = inp.get("product_brief") if isinstance(inp.get("product_brief"), dict) else {}
+    for k in _BRIEF_LINES:
+        if str(given.get(k) or "").strip():
+            result.output[k] = str(given[k]).strip()
+            result.output["assumed"] = [a for a in result.output.get("assumed", []) if a != k]
+    return result
+
+
 TASKS: dict[str, Callable[[dict, GatewayClient], Awaitable[AgentResult]]] = {
     "design_system.propose": propose,
     "design_system.ask_component": ask_component,
     "design_system.brief": brief,
     "design_system.component_spec": component_spec,
     "design_system.gap_check": gap_check,
+    "design_system.draft_product_brief": draft_product_brief,
 }

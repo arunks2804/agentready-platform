@@ -75,6 +75,7 @@ func (s *Server) standardsRoutes(r chi.Router) {
 func (s *Server) agentRoutes(r chi.Router) {
 	r.Post("/design-systems", s.createDesignSystem)
 	r.Post("/design-systems/brief", s.designBrief)
+	r.Post("/design-systems/product-brief", s.draftProductBrief)
 	s.talkRoutes(r)
 	r.Post("/design-systems/{id}/components/spec", s.componentSpec)
 	r.Post("/design-systems/{id}/gap-check", s.gapCheck)
@@ -444,8 +445,14 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 		Domains     []string          `json:"domains"`
 		Brief       json.RawMessage   `json:"brief"`
 		From        string            `json:"from"` // for start "copy": the design system to copy
+		Product     *st.ProductBrief  `json:"product_brief"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	pb, err := in.Product.Clean()
+	if err != nil {
+		s.docError(w, "the product brief", err)
 		return
 	}
 	if len(in.Brief) > maxDSBrief {
@@ -485,7 +492,7 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	d := st.DesignSystem{ID: id, Name: in.Name, Description: in.Description, Owner: u.Name, Source: "manual", Decisions: []st.Decision{}}
+	d := st.DesignSystem{ID: id, Name: in.Name, Description: in.Description, Owner: u.Name, Source: "manual", Decisions: []st.Decision{}, ProductBrief: pb}
 	if in.Start == "copy" {
 		from, err := load[st.DesignSystem](r.Context(), s.Docs, st.KindDesignSystem, in.From)
 		if err != nil {
@@ -508,7 +515,7 @@ func (s *Server) createDesignSystem(w http.ResponseWriter, r *http.Request) {
 		// The agent works on the server: the design system exists at once (the platform defaults, which nobody can
 		// edit yet), and the agent's draft replaces them when it finishes. Closing the browser doesn't stop it.
 		job := createJob{Name: in.Name, Description: in.Description, Start: in.Start, Guidelines: in.Guidelines,
-			Preferences: in.Preferences, Chosen: chosen, Brief: in.Brief}
+			Preferences: in.Preferences, Chosen: chosen, Brief: in.Brief, Product: pb}
 		input, _ := json.Marshal(job)
 		v := st.Defaults()
 		v.Version, v.State, v.Changelog = 1, "draft", []string{"The agent is creating this from your brief."}
@@ -545,6 +552,7 @@ type createJob struct {
 	Preferences map[string]string `json:"preferences,omitempty"`
 	Chosen      []string          `json:"chosen,omitempty"`
 	Brief       json.RawMessage   `json:"brief,omitempty"`
+	Product     *st.ProductBrief  `json:"product_brief,omitempty"`
 }
 
 // jobStale is how long a "creating" job can run before it must have stopped (the agent's time limit, plus a margin):
@@ -583,7 +591,7 @@ func (s *Server) startCreate(id, started string, input json.RawMessage) {
 func (s *Server) runCreate(id, started string, in createJob) {
 	ctx, cancel := context.WithTimeout(context.Background(), orchestrator.TaskTimeout+time.Minute)
 	defer cancel()
-	v, decisions, err := s.propose(ctx, in.Name, in.Description, in.Start, in.Guidelines, in.Preferences, in.Chosen, in.Brief)
+	v, decisions, err := s.propose(ctx, in.Name, in.Description, in.Start, in.Guidelines, in.Preferences, in.Chosen, in.Brief, in.Product)
 	s.finishCreate(id, started, v, decisions, err)
 }
 
@@ -601,7 +609,8 @@ func (s *Server) finishCreate(id, started string, v st.DSVersion, decisions []st
 			d.Job.State, d.Job.Error = "failed", agentFailure(runErr)
 			return nil
 		}
-		d.Versions, d.Decisions, d.Job = []st.DSVersion{v}, decisions, nil
+		agent := v
+		d.Versions, d.Decisions, d.Job, d.AgentDraft = []st.DSVersion{v}, decisions, nil, &agent
 		return nil
 	})
 	if err != nil && !errors.Is(err, errSuperseded) {
@@ -654,20 +663,15 @@ func (s *Server) retryDesignSystem(w http.ResponseWriter, r *http.Request) {
 }
 
 // propose runs the Design System agent with the company context and returns its proposal as a first draft.
-func (s *Server) propose(ctx context.Context, name, description, start, guidelines string, prefs map[string]string, chosen []string, brief json.RawMessage) (st.DSVersion, []st.Decision, error) {
-	company, err := s.Docs.GetDoc(ctx, st.KindCompany, companyID)
-	if err != nil {
-		return st.DSVersion{}, nil, err
-	}
-	products, err := s.Docs.ListDocs(ctx, st.KindProduct)
-	if err != nil {
-		return st.DSVersion{}, nil, err
-	}
-	input, _ := json.Marshal(map[string]any{
+func (s *Server) propose(ctx context.Context, name, description, start, guidelines string, prefs map[string]string, chosen []string, brief json.RawMessage, pb *st.ProductBrief) (st.DSVersion, []st.Decision, error) {
+	in := map[string]any{
 		"name": name, "description": description, "start": start, "guidelines": guidelines, "preferences": prefs,
-		"chosen_domains": chosen, "company": company, "products": products, "catalog": st.LibrariesJSON, "domains": st.DomainsJSON,
-		"brief": brief,
-	})
+		"chosen_domains": chosen, "catalog": st.LibrariesJSON, "domains": st.DomainsJSON, "brief": brief,
+	}
+	if err := s.addContext(ctx, in, pb); err != nil {
+		return st.DSVersion{}, nil, err
+	}
+	input, _ := json.Marshal(in)
 	res, err := s.Orchestrator.Task(ctx, orchestrator.TaskInput{Task: "design_system.propose", Input: input})
 	if err != nil {
 		return st.DSVersion{}, nil, err
@@ -676,7 +680,7 @@ func (s *Server) propose(ctx context.Context, name, description, start, guidelin
 	if err := json.Unmarshal(res.Output, &p); err != nil {
 		return st.DSVersion{}, nil, err
 	}
-	by := "Proposed by the Design System agent from the company's goals and products"
+	by := "Proposed by the Design System agent from what you said you're building"
 	if len(brief) > 0 {
 		by = "Created by the Design System agent from the brief you agreed with it"
 	}
@@ -687,6 +691,66 @@ func (s *Server) propose(ctx context.Context, name, description, start, guidelin
 	return v, decisions, nil
 }
 
+// addContext gives an agent what's being built: the product brief, and the company's goals and products only when the
+// person asked for them. Without that, agents assumed every design system served the seeded company's business.
+func (s *Server) addContext(ctx context.Context, in map[string]any, pb *st.ProductBrief) error {
+	if pb != nil {
+		in["product_brief"] = pb
+	}
+	if pb == nil || !pb.UseCompany {
+		return nil
+	}
+	company, err := s.Docs.GetDoc(ctx, st.KindCompany, companyID)
+	if err != nil {
+		return err
+	}
+	products, err := s.Docs.ListDocs(ctx, st.KindProduct)
+	if err != nil {
+		return err
+	}
+	in["company"], in["products"] = company, products
+	return nil
+}
+
+// draftProductBrief asks the agent to fill the five lines of a product brief from a name and one sentence, for the
+// person to correct. Nothing is saved.
+func (s *Server) draftProductBrief(w http.ResponseWriter, r *http.Request) {
+	if _, ok := s.can(w, r, "creating a design system", "design-lead"); !ok {
+		return
+	}
+	var in struct {
+		Name        string           `json:"name"`
+		Description string           `json:"description"`
+		Product     *st.ProductBrief `json:"product_brief"`
+	}
+	if !decode(w, r, &in) {
+		return
+	}
+	in.Name, in.Description = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
+	if in.Name == "" || len(in.Name) > maxTitle || in.Description == "" || len(in.Description) > maxText {
+		problem(w, http.StatusBadRequest, "bad request", "give a name and a sentence about what you're building")
+		return
+	}
+	pb, err := in.Product.Clean()
+	if err != nil {
+		s.docError(w, "the product brief", err)
+		return
+	}
+	task := map[string]any{"name": in.Name, "description": in.Description}
+	if err := s.addContext(r.Context(), task, pb); err != nil {
+		s.internal(w, "company context", err)
+		return
+	}
+	input, _ := json.Marshal(task)
+	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.draft_product_brief", Input: input})
+	if err != nil {
+		s.Log.Error("draft product brief", "error", err)
+		problem(w, http.StatusBadGateway, "agent unavailable", "the agent couldn't draft it; fill the lines yourself or try again")
+		return
+	}
+	writeRaw(w, res.Output)
+}
+
 // designBrief is one turn of the conversation before a design system is created: the agent says what it understood
 // against the north star and goals, asks a designer's questions, and once answered suggests each area with reasons.
 // Nothing is saved; the page keeps the conversation and sends it back each turn.
@@ -695,13 +759,19 @@ func (s *Server) designBrief(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in struct {
-		Name        string          `json:"name"`
-		Description string          `json:"description"`
-		Answers     json.RawMessage `json:"answers"`
-		Choices     json.RawMessage `json:"choices"`
-		Chat        json.RawMessage `json:"chat"`
+		Name        string           `json:"name"`
+		Description string           `json:"description"`
+		Answers     json.RawMessage  `json:"answers"`
+		Choices     json.RawMessage  `json:"choices"`
+		Chat        json.RawMessage  `json:"chat"`
+		Product     *st.ProductBrief `json:"product_brief"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	pb, err := in.Product.Clean()
+	if err != nil {
+		s.docError(w, "the product brief", err)
 		return
 	}
 	in.Name, in.Description = strings.TrimSpace(in.Name), strings.TrimSpace(in.Description)
@@ -713,20 +783,15 @@ func (s *Server) designBrief(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "bad request", "the conversation is too long; create the design system and keep refining it there")
 		return
 	}
-	company, err := s.Docs.GetDoc(r.Context(), st.KindCompany, companyID)
-	if err != nil {
-		s.docError(w, "the company", err)
-		return
-	}
-	products, err := s.Docs.ListDocs(r.Context(), st.KindProduct)
-	if err != nil {
-		s.internal(w, "list products", err)
-		return
-	}
-	input, _ := json.Marshal(map[string]any{
+	task := map[string]any{
 		"name": in.Name, "description": in.Description, "answers": in.Answers, "choices": in.Choices, "chat": in.Chat,
-		"company": company, "products": products, "catalog": st.LibrariesJSON, "domains": st.DomainsJSON,
-	})
+		"catalog": st.LibrariesJSON, "domains": st.DomainsJSON,
+	}
+	if err := s.addContext(r.Context(), task, pb); err != nil {
+		s.internal(w, "company context", err)
+		return
+	}
+	input, _ := json.Marshal(task)
 	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.brief", Input: input})
 	if err != nil {
 		s.Log.Error("design brief", "error", err)
@@ -1226,7 +1291,7 @@ func (s *Server) mapTile(w http.ResponseWriter, r *http.Request) {
 
 const maxSpecText = 1_500
 
-var families = []string{"core", "charts", "maps", "live", "media", "other"}
+var families = []string{"core", "charts", "maps", "live", "media", "content", "navigation", "input", "booking", "account", "commerce", "social", "ai", "other"}
 
 // componentSpec asks the Design System agent to draft a spec for a component the team described. Nothing is saved:
 // the designer reviews it and adds it to the draft.
@@ -1316,20 +1381,19 @@ func (s *Server) gapCheck(w http.ResponseWriter, r *http.Request) {
 		s.docError(w, "that design system", err)
 		return
 	}
-	products, err := s.Docs.ListDocs(r.Context(), st.KindProduct)
-	if err != nil {
-		s.internal(w, "list products", err)
-		return
-	}
-	company, err := s.Docs.GetDoc(r.Context(), st.KindCompany, companyID)
-	if err != nil {
-		s.docError(w, "the company", err)
-		return
-	}
-	input, _ := json.Marshal(map[string]any{
+	task := map[string]any{
 		"design_system": map[string]any{"name": d.Name, "description": d.Description},
-		"components":    in.Components, "products": products, "company": company, "catalog": st.OptionsJSON,
-	})
+		"components":    in.Components, "catalog": st.OptionsJSON,
+	}
+	pb := d.ProductBrief
+	if pb == nil { // made before product briefs: it serves the company
+		pb = &st.ProductBrief{UseCompany: true}
+	}
+	if err := s.addContext(r.Context(), task, pb); err != nil {
+		s.internal(w, "company context", err)
+		return
+	}
+	input, _ := json.Marshal(task)
 	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.gap_check", Input: input})
 	if err != nil {
 		s.Log.Error("gap check", "error", err)

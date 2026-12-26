@@ -381,7 +381,7 @@ paths:
               required: [name, family, about]
               properties:
                 name: { type: string, maxLength: 80 }
-                family: { type: string, enum: [core, charts, maps, live, media, other] }
+                family: { type: string, enum: [core, charts, maps, live, media, content, navigation, input, booking, account, commerce, social, ai, other] }
                 about: { type: string, maxLength: 1500 }
                 products: { type: array, maxItems: 50, items: { type: string } }
       responses:
@@ -451,6 +451,37 @@ paths:
       responses:
         "204": { description: Deleted }
         "403": { $ref: "#/components/responses/Problem" }
+  /v1/design-systems/product-brief:
+    post:
+      tags: [standards]
+      operationId: draftProductBrief
+      summary: Ask the agent to fill the five product brief lines from a name and a sentence (design-lead); nothing is saved
+      description: Lines the person already wrote are kept word for word; `assumed` names the lines the agent guessed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, description]
+              properties:
+                name: { type: string, maxLength: 200 }
+                description: { type: string }
+                product_brief: { $ref: "#/components/schemas/ProductBrief" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: "#/components/schemas/ProductBrief"
+                  - type: object
+                    properties:
+                      assumed: { type: array, items: { type: string, enum: [who, promise, feel, apps, focus] } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
   /v1/design-systems/brief:
     post:
       tags: [standards]
@@ -744,7 +775,7 @@ components:
       properties:
         id: { type: string, description: Another design system }
         version: { type: integer, description: A published version of it }
-        families: { type: array, minItems: 1, items: { type: string, enum: [core, charts, maps, live, media] } }
+        families: { type: array, minItems: 1, items: { type: string, enum: [core, charts, maps, live, media, content, navigation, input, booking, account, commerce, social, ai] } }
     Adjustment:
       type: object
       required: [component, options, why]
@@ -755,6 +786,16 @@ components:
         by: { type: string, readOnly: true }
         at: { type: string, format: date-time, readOnly: true }
         approved_by: { type: string, readOnly: true }
+    ProductBrief:
+      type: object
+      description: What's being built, in five short lines; agents work to it instead of the company's other goals.
+      properties:
+        who: { type: string, maxLength: 400, description: "Who it's for" }
+        promise: { type: string, maxLength: 400, description: The one thing it promises them }
+        feel: { type: string, maxLength: 400, description: How it should feel }
+        apps: { type: string, maxLength: 400, description: The apps it covers }
+        focus: { type: string, maxLength: 400, description: "What matters most now: the north star" }
+        use_company: { type: boolean, description: "Also give agents the company's goals and products" }
     SavedTalk:
       type: object
       required: [name]
@@ -776,6 +817,7 @@ components:
         preferences: { type: object, properties: { library: { type: string }, feel: { type: string } } }
         domains: { type: array, items: { type: string }, description: 'Domain pack ids, or ["agent"] to let the agent pick' }
         brief: { type: object, additionalProperties: true, description: "The brief agreed with the agent (agent start only): understanding, fit, answers, choices per area, chat. Saved with the design system." }
+        product_brief: { $ref: "#/components/schemas/ProductBrief" }
     BriefTurn:
       type: object
       required: [name]
@@ -785,6 +827,7 @@ components:
         answers: { type: array, items: { type: object, properties: { question: { type: string }, answer: { type: string } } } }
         choices: { type: object, description: "Per area (direction, libraries, brand, forms, tables, domain, words): the label picked or custom words", additionalProperties: { type: object, properties: { label: { type: string }, custom: { type: string } } } }
         chat: { type: array, items: { type: object, properties: { role: { type: string, enum: [user, agent] }, text: { type: string } } } }
+        product_brief: { $ref: "#/components/schemas/ProductBrief" }
     DesignBrief:
       type: object
       required: [understanding, fit]
@@ -941,6 +984,17 @@ components:
             readiness: { type: array, items: { $ref: "#/components/schemas/Readiness" }, description: Newest first }
             events: { type: array, items: { $ref: "#/components/schemas/StageEvent" } }
             approvals: { type: array, items: { $ref: "#/components/schemas/Approval" }, description: Newest first }
+            progress:
+              type: object
+              description: While the stage runs, what the agent is doing (best effort; absent when unknown)
+              properties:
+                attempt: { type: integer, description: "The platform's attempt at the stage, from 1" }
+                max_attempts: { type: integer }
+                try: { type: integer, description: "The agent's own try within this attempt, from 1" }
+                tries: { type: integer }
+                note: { type: string, description: "Why the last try didn't work, in plain words" }
+                last_failure: { type: string, description: Why the previous attempt failed }
+                since: { type: string, format: date-time, description: When this attempt started }
     StageEventIn:
       type: object
       required: [kind]

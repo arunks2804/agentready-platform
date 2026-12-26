@@ -7,6 +7,7 @@ import re
 from dataclasses import dataclass, field
 
 from pydantic import BaseModel, ValidationError
+from temporalio import activity
 
 from .gateway import GatewayClient
 from .specs import Spec
@@ -31,6 +32,22 @@ class AgentResult:
     call_ids: list[str] = field(default_factory=list)
 
 
+def _report(attempt: int, tries: int, note: str) -> None:
+    """Tell Temporal which try this is and why the last one failed, so people see real progress (not inside tests)."""
+    if activity.in_activity():
+        activity.heartbeat({"try": attempt, "tries": tries, "note": note[:200]})
+
+
+def _plain(error: str) -> str:
+    """Why a try failed, in a few plain words."""
+    e = error.lower()
+    if "no json" in e or "unterminated" in e or "expecting" in e:
+        return "the answer was cut off or not in the expected shape"
+    if "validation" in e or "field required" in e:
+        return "the answer was missing some parts"
+    return "the answer couldn't be used"
+
+
 def extract_json(text: str) -> dict:
     m = _FENCE.search(text)
     candidate = m.group(1) if m else text
@@ -52,6 +69,7 @@ async def run_json_agent(
     call_ids: list[str] = []
     last_error = ""
     for attempt in (1, 2):
+        _report(attempt, 2, _plain(last_error) if last_error else "")
         res = await gateway.chat(
             agent=spec.name,
             spec_hash=spec.spec_hash,

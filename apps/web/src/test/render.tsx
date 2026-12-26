@@ -39,6 +39,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     decideDesignSystem: vi.fn(),
     askComponent: vi.fn(),
     retryDesignSystem: vi.fn(),
+    draftProductBrief: vi.fn(),
     listTalks: vi.fn().mockResolvedValue([]),
     getTalk: vi.fn(),
     saveTalk: vi.fn(),

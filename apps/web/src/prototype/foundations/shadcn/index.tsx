@@ -8,6 +8,10 @@ import * as React from "react";
 import { createRoot } from "react-dom/client";
 import * as C from "./components";
 import * as Spatial from "./spatial";
+import * as Content from "./content";
+import * as Nav from "./nav";
+import * as Inputs from "./inputs";
+import * as AppKit from "./appkit";
 
 // Agents write plain HTML attributes (class, for); React and the components expect className and htmlFor.
 function h(type: React.ElementType, props: Record<string, unknown> | null, ...children: React.ReactNode[]) {
@@ -197,6 +201,10 @@ const ui = {
   html,
   ...C,
   ...Spatial,
+  ...Content,
+  ...Nav,
+  ...Inputs,
+  ...AppKit,
   icons: Icons,
   db,
   useDb,
@@ -312,7 +320,7 @@ window.addEventListener("message", async (e) => {
     post({ type: "proto:error", message: String((err as Error)?.message || err) });
   }
 });
-styleTag("ds-spatial").textContent = Spatial.SPATIAL_CSS;
+styleTag("ds-spatial").textContent = Spatial.SPATIAL_CSS + Inputs.INPUTS_CSS;
 // Component styles come after the spatial defaults, so a style option wins.
 document.head.appendChild(styleTag("ds-components"));
 post({ type: "proto:ready" });

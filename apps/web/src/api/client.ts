@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, SavedTalk, Product, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -107,6 +107,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
     getDesignSystem: (id: string) => call<DesignSystem>("GET", `/v1/design-systems/${encodeURIComponent(id)}`),
     createDesignSystem: (body: NewDesignSystem) => call<DesignSystem>("POST", "/v1/design-systems", body),
     designBrief: (body: BriefTurn) => call<DesignBrief>("POST", "/v1/design-systems/brief", body),
+    draftProductBrief: (body: { name: string; description: string; product_brief?: ProductBrief }) => call<ProductBriefDraft>("POST", "/v1/design-systems/product-brief", body),
     retryDesignSystem: (id: string) => call<DesignSystem>("POST", `/v1/design-systems/${encodeURIComponent(id)}/retry`),
     listTalks: () => call<SavedTalk[]>("GET", "/v1/design-system-talks"),
     getTalk: (key: string) => call<SavedTalk>("GET", `/v1/design-system-talks/${encodeURIComponent(key)}`),

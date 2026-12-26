@@ -204,7 +204,7 @@ def test_component_edit_only_takes_the_components_own_options():
     with pytest.raises(ValidationError):  # not one of the option's values
         ComponentEdit(component="table", settings={"borders": "thick"}, reply="Done.")
     with pytest.raises(ValidationError):  # not a component
-        ComponentEdit(component="carousel", settings={}, reply="Done.")
+        ComponentEdit(component="spaceship", settings={}, reply="Done.")
     assert ComponentEdit(component="card", reply="Colours come from the brand.").settings == {}
     assert len(component_catalog()) >= 29
 
