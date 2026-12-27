@@ -34,6 +34,13 @@ function ChatPanelView({ page }: { page: PageChatConfig | null | "none" }) {
     window.addEventListener("keydown", esc);
     return () => window.removeEventListener("keydown", esc);
   }, [open, setOpen]);
+  // Some pages open the chat by themselves the first time (New Run: describe it and the form fills in).
+  const first = page && page !== "none" && page.openFirstTime ? page.thread : null;
+  useEffect(() => {
+    if (!first || sessionStorage.getItem(`chat-opened.${first}`)) return;
+    sessionStorage.setItem(`chat-opened.${first}`, "1");
+    setOpen(true);
+  }, [first]); // eslint-disable-line react-hooks/exhaustive-deps
   if (page === "none") return null;
   const c: PageChatConfig = page ?? {
     thread: "general",

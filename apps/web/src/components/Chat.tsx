@@ -32,6 +32,7 @@ export interface ComposerProps {
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
   label?: string;
   initial?: string; // text already in the box, such as a question passed on from a component
+  noModes?: boolean; // just type: for a page where there's nothing to change or plan yet (New Run)
 }
 
 /** The box: modes, pointed-at parts as chips, @ to point, Enter to send and Shift+Enter for a new line. */
@@ -42,7 +43,7 @@ export function ChatComposer(p: ComposerProps) {
   const id = useId();
   const local = useRef<HTMLTextAreaElement>(null);
   const ref = p.inputRef ?? local;
-  const effective = p.canChange ? mode : "ask";
+  const effective = p.noModes ? "auto" : p.canChange ? mode : "ask";
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -79,6 +80,7 @@ export function ChatComposer(p: ComposerProps) {
         </ul>
       )}
       <div className="dock-compose" role="group" aria-label="Chat">
+{!p.noModes && (
         <div className="seg seg-sm" role="group" aria-label="Chat mode">
           {MODES.filter((m) => p.canChange || m.id === "ask").map((m) => (
             <button key={m.id} type="button" aria-pressed={effective === m.id} title={m.hint} onClick={() => setMode(m.id)}>
@@ -86,6 +88,7 @@ export function ChatComposer(p: ComposerProps) {
             </button>
           ))}
         </div>
+        )}
         {p.pointed.map((x) => (
           <span key={x} className="chip section-chip">
             @{x}
@@ -125,7 +128,7 @@ export function ChatComposer(p: ComposerProps) {
         </button>
       </div>
       <div className="chat-hint tiny muted">
-        <span>{MODES.find((m) => m.id === effective)?.hint}</span>
+        <span>{p.noModes ? "Answers questions, or fills in the form for you" : MODES.find((m) => m.id === effective)?.hint}</span>
         <span className="grow" />
         {p.queued ? <span>{p.queued} waiting to send</span> : null}
         <span>
@@ -500,6 +503,7 @@ export function PageChat({
   open: startOpen = false,
   initial,
   bare = false,
+  noModes,
 }: {
   thread: string;
   title: string;
@@ -512,6 +516,7 @@ export function PageChat({
   initial?: string;
   /** in the side panel: no card, and the whole conversation */
   bare?: boolean;
+  noModes?: boolean;
 }) {
   const chat = useChat(thread);
   const [pointed, setPointed] = useState<string[]>([]);
@@ -535,7 +540,7 @@ export function PageChat({
       {entries.length === 0 && !send.pending && <p className="small muted" style={{ margin: 0 }}>{intro}</p>}
       {(shown.length > 0 || send.pending) && <ChatThreadView entries={shown} ctx={{ thread, ...ctx }} thinking={send.pending ? "…" : undefined} />}
       {send.error ? <ErrorBox error={send.error} /> : null}
-      <ChatComposer canChange={canChange} pointed={pointed} setPointed={setPointed} placeholder={placeholder} busy={send.pending} queued={send.queued} label={title} initial={initial} onSend={(message, mode, pts) => send.push({ message, mode, pointed_at: pts })} />
+      <ChatComposer canChange={canChange} pointed={pointed} setPointed={setPointed} placeholder={placeholder} busy={send.pending} queued={send.queued} label={title} initial={initial} noModes={noModes} onSend={(message, mode, pts) => send.push({ message, mode, pointed_at: pts })} />
     </section>
   );
 }

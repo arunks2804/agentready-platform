@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { usePageChat } from "../components/chatPanelContext";
-import { ArrowRight, Plus, PencilLine, X, Box, Check, Eye, FileText, Flag, Globe, Layers, Lightbulb, Link2, Package, Puzzle, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
+import { useChatPanel, usePageChat } from "../components/chatPanelContext";
+import { ArrowRight, MessageCircle, Plus, PencilLine, X, Box, Check, Eye, FileText, Flag, Globe, Layers, Lightbulb, Link2, Package, Puzzle, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CreateRun, Mode, RunKind, StartFrom } from "../api/client";
@@ -10,7 +10,6 @@ import { useSession } from "../session";
 import { STAGES } from "../stages";
 import { useToast } from "../toast";
 import { parseMarkets, readPrefill } from "../newRunLink";
-import { PageChat } from "../components/Chat";
 import type { ChatEntry } from "../api/client";
 import { GOAL_CATEGORIES, type GoalCategory } from "../api/standards";
 
@@ -48,7 +47,18 @@ const MODES: { key: Mode; title: string; text: string; Icon: typeof Eye }[] = [
 export function NewRunPage() {
   const { api, has } = useSession();
   const nav = useNavigate();
-  usePageChat("none"); // this page has its own chat box
+  const panel = useChatPanel();
+  usePageChat({
+    thread: "new-run",
+    title: "Describe what you want to build",
+    intro: "Say what you want to build, for whom and where. I'll work out what kind of run it is and fill in the form; you check it and start.",
+    placeholder: "For example: let gyms in India book trainers, for people aged 18 to 50…",
+    canChange: has("pm"),
+    ctx: { fillsForm: true },
+    noModes: true,
+    openFirstTime: true,
+    onReply: (e) => fill(e), // fill is defined below; it runs only after a reply
+  });
   const qc = useQueryClient();
   const toast = useToast();
   const [params] = useSearchParams();
@@ -192,17 +202,10 @@ export function NewRunPage() {
         </p>
       )}
 
-      <div style={{ marginTop: 22 }}>
-        <PageChat
-          thread="new-run"
-          title="Describe it in your own words"
-          intro="Say what you want to build, for whom and where. The chat works out what kind of run it is and fills in the form below; you check it and start."
-          placeholder="For example: let gyms in India book trainers, for people aged 18 to 50…"
-          canChange={has("pm")}
-          onReply={fill}
-          ctx={{ fillsForm: true }}
-        />
-      </div>
+      <p className="small muted" style={{ marginTop: 14 }}>
+        <MessageCircle size={14} aria-hidden style={{ verticalAlign: -2 }} /> Or describe it in the chat: it works out what kind of run this is and fills in the form for you to check.{" "}
+        <button type="button" className="link-btn" onClick={() => panel.setOpen(true)}>Open the chat</button>
+      </p>
 
       <div className="card card-pad stack" style={{ marginTop: 28, gap: 8 }}>
         <label className="stack" style={{ gap: 6 }} htmlFor="product">

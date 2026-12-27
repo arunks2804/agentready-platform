@@ -102,3 +102,21 @@ describe("The chat on every page", () => {
     expect(screen.queryByRole("button", { name: /Open chat/ })).toBeNull();
   });
 });
+
+describe("New Run's chat", () => {
+  it("opens by itself the first time, has no modes, and fills in the form", async () => {
+    sessionStorage.clear();
+    const { NewRunPage } = await import("../pages/NewRunPage");
+    const reply = { kind: "new_run", answer: "This reads as a feature.", changes: [], plan: false, goto: null, design: null, why: "", new_run: { kind: "feature", start: "brief", title: "Gym bookings", idea: "Let gyms take bookings", markets: [] } };
+    const api = fakeApi({
+      getChat: vi.fn().mockResolvedValue({ id: "new-run", messages: [] }),
+      sendChat: vi.fn().mockResolvedValue({ id: "m1", user: "priya", text: "Let gyms take bookings", mode: "auto", pointed_at: [], reply, at: new Date().toISOString() }),
+    });
+    renderWith(<ChatPanelProvider><NewRunPage /></ChatPanelProvider>, { api });
+    const side = await screen.findByRole("dialog", { name: "Describe what you want to build" });
+    expect(within(side).queryByRole("group", { name: "Chat mode" })).toBeNull();
+    await userEvent.type(within(side).getByRole("textbox"), "Let gyms take bookings{Enter}");
+    await waitFor(() => expect(screen.getByLabelText(/Title/)).toHaveValue("Gym bookings"));
+    expect(api.sendChat).toHaveBeenCalledWith("new-run", expect.objectContaining({ mode: "auto" }));
+  });
+});

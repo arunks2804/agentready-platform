@@ -1,5 +1,6 @@
 // Which chat the current page has, and opening the chat panel from anywhere (see ChatPanel.tsx).
-import { createContext, useContext, useEffect } from "react";
+import { createContext, useContext, useEffect, useRef } from "react";
+import type { ChatEntry } from "../api/client";
 import type { EntryContext } from "./Chat";
 
 export interface PageChatConfig {
@@ -9,6 +10,11 @@ export interface PageChatConfig {
   placeholder: string;
   canChange: boolean;
   ctx?: Partial<EntryContext>;
+  /** called with each reply, such as New Run filling in its form */
+  onReply?: (e: ChatEntry) => void;
+  noModes?: boolean;
+  /** open the panel by itself the first time someone visits the page */
+  openFirstTime?: boolean;
 }
 
 export interface Panel {
@@ -31,11 +37,16 @@ export function useChatPanel(): Panel {
 /** Say which chat this page has: a config, or "none" when the page shows its own chat box. */
 export function usePageChat(c: PageChatConfig | "none" | null) {
   const { register } = useChatPanel();
-  const key = c === null || c === "none" ? String(c) : `${c.thread}|${c.title}|${c.intro}|${c.placeholder}|${c.canChange}|${JSON.stringify(c.ctx ?? {})}`;
+  const latest = useRef(c);
   useEffect(() => {
-    register(c);
+    latest.current = c;
+  });
+  const key = c === null || c === "none" ? String(c) : `${c.thread}|${c.title}|${c.intro}|${c.placeholder}|${c.canChange}|${c.noModes}|${c.openFirstTime}|${!!c.onReply}|${JSON.stringify(c.ctx ?? {})}`;
+  useEffect(() => {
+    const cur = latest.current;
+    // The reply handler is read when called, so it always sees the page's latest state.
+    register(cur && cur !== "none" && cur.onReply ? { ...cur, onReply: (e) => (latest.current as PageChatConfig | null)?.onReply?.(e) } : cur);
     return () => register(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- re-register only when the config's values change
   }, [key, register]);
 }
-
