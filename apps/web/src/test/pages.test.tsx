@@ -1,4 +1,4 @@
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Approval, RunDetail, Stage, StageDetail } from "../api/client";
@@ -8,6 +8,8 @@ import { BacklogPage, SettingsPage } from "../pages/PlatformPages";
 import { RunDetailPage } from "../pages/RunDetailPage";
 import { RunsPage } from "../pages/RunsPage";
 import { STAGES } from "../stages";
+import { designFor, prdOutput } from "../mock/content";
+import type { TemplatedPRD } from "../api/prd";
 import { fakeApi, renderWith } from "./render";
 
 // TipTap needs a real browser; in jsdom the editor is a plain Markdown textarea with the same contract.
@@ -91,6 +93,13 @@ describe("Runs", () => {
     expect(screen.getByRole("group", { name: "Filter runs" })).toHaveTextContent("Needs a person1");
   });
 
+  it("shows what kind of run each one is", async () => {
+    const api = fakeApi({ listRuns: vi.fn().mockResolvedValue([runDetail({ scope: { kind: "change" } } as never), runDetail({ id: "r2", title: "Old run" } as never)]) });
+    renderWith(<RunsPage />, { api });
+    expect(await screen.findByText("Change")).toBeInTheDocument();
+    expect(screen.getByText("Feature")).toBeInTheDocument(); // runs from before scope read as features
+  });
+
   it("shows API errors", async () => {
     const api = fakeApi({ listRuns: vi.fn().mockRejectedValue(new Error("unauthorized")) });
     renderWith(<RunsPage />, { api });
@@ -100,8 +109,8 @@ describe("Runs", () => {
 
 describe("New run", () => {
   const GOALS = [
-    { id: "trust", title: "Merchants trust us with their money", why: "" },
-    { id: "cost", title: "Cut run cost", why: "" },
+    { id: "trust", category: "trust", title: "Merchants trust us with their money", why: "" },
+    { id: "cost", category: "engineering", title: "Cut run cost", why: "" },
   ];
   const open = (path = "/runs/new") => {
     const api = fakeApi({
@@ -132,13 +141,34 @@ describe("New run", () => {
     const research = screen.getByRole("button", { name: /Research the market first/ });
     expect(research).toHaveAttribute("aria-pressed", "true");
     expect(within(research).getByText(/Suggested for an initiative/)).toBeInTheDocument();
-    await userEvent.type(screen.getByLabelText("Title"), "Sports programmes");
+    expect(screen.getByText(/Left empty, the run is named from the idea/)).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("The idea"), "Offer sports programmes to people who play sports.");
-    await userEvent.selectOptions(await screen.findByLabelText(/Which company goal/), "trust");
+    // A company goal is one click; the first goal added is the main one. Engineering goals aren't offered: they're the bar.
+    await userEvent.click(await screen.findByRole("button", { name: /Merchants trust us with their money/ }));
+    expect(screen.queryByRole("button", { name: /Cut run cost/ })).not.toBeInTheDocument();
+    expect(screen.getByText(/Every run also meets the engineering principles/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Add a goal" }));
+    await userEvent.selectOptions(screen.getByLabelText("Goal 2 category"), "customers");
+    await userEvent.type(screen.getByLabelText("Goal 2"), "People book a second session");
     await userEvent.type(screen.getByLabelText(/Which markets/), "India, UK; india");
     expect(within(screen.getByLabelText("Markets")).getAllByText(/India|UK/)).toHaveLength(2);
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ kind: "initiative", start_from: "idea", goal_id: "trust", markets: ["India", "UK"] }));
+    const body = vi.mocked(api.createRun).mock.calls[0][0];
+    expect(body).toEqual(expect.objectContaining({ kind: "initiative", start_from: "idea", markets: ["India", "UK"] }));
+    expect(body.title).toBeUndefined(); // the server names it from the idea
+    expect(body.goals).toEqual([
+      { category: "trust", text: "Merchants trust us with their money", main: true },
+      { category: "customers", text: "People book a second session" },
+    ]);
+  });
+
+  it("changes a built feature: pick it, say what changes, no new PRD to write", async () => {
+    const api = open("/runs/new?kind=change&feature=r1");
+    expect(screen.getByRole("button", { name: /A change to a feature/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("group", { name: "How it starts" })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("What should change?"), "Show the receipt number");
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ kind: "change", feature: "r1", brief: "Show the receipt number" }));
   });
 
   it("opens filled in from a link, such as a chat suggesting a new feature", async () => {
@@ -208,11 +238,63 @@ describe("Run detail and stage page", () => {
     expect(api.stageEvent).toHaveBeenCalledWith("r1", 1, { kind: "answer", answers: [{ question: "Which formats?", answer: "PDF and email" }] });
   });
 
-  it("requests a change", async () => {
+  it("sends a chat message with Enter, and Shift+Enter adds a new line", async () => {
     const api = renderRun(stageDetail());
-    await userEvent.type(await screen.findByLabelText(/What should change/), "Drop the SMS requirement");
-    await userEvent.click(screen.getByRole("button", { name: "Send change request" }));
-    expect(api.stageEvent).toHaveBeenCalledWith("r1", 1, { kind: "change", text: "Drop the SMS requirement" });
+    const box = await screen.findByLabelText(/Message the chat about the PRD/);
+    await userEvent.type(box, "Drop the SMS requirement{Shift>}{Enter}{/Shift}and its tests{Enter}");
+    await waitFor(() =>
+      expect(api.sendChat).toHaveBeenCalledWith("run.r1", { message: "Drop the SMS requirement\nand its tests", mode: "auto", pointed_at: [], stage: 1 }),
+    );
+    expect(api.stageEvent).not.toHaveBeenCalled();
+  });
+
+  it("asks in Ask mode, and points at a part with @", async () => {
+    const d = stageDetail({ output: { ...(prdOutput("Receipts", 1, []) as TemplatedPRD), review: REVIEW } as never });
+    const api = renderRun(d);
+    await userEvent.click(await screen.findByRole("button", { name: /^Ask$/ }));
+    const box = screen.getByLabelText(/Message the chat about the PRD/);
+    await userEvent.type(box, "Why @FR-0");
+    await userEvent.click(await screen.findByRole("option", { name: "@FR-01" }));
+    await userEvent.type(box, "is it P1?{Enter}");
+    await waitFor(() => expect(api.sendChat).toHaveBeenCalledWith("run.r1", { message: "Why is it P1?", mode: "ask", pointed_at: ["FR-01"], stage: 1 }));
+  });
+
+  it("shows a proposed change, and changes nothing until you make it", async () => {
+    const entry = {
+      id: "m1", user: "priya", text: "Make FR-02 a P2", mode: "auto", pointed_at: [], stage: 1, at: now, status: "proposed",
+      reply: { kind: "change", answer: "Here's the change.", plan: false, goto: null, design: null, new_run: null, why: "",
+        changes: [{ stage: 1, name: "PRD", parts: ["FR-02"], summary: "FR-02 becomes P2", request: "Make FR-02 a P2" }] },
+    };
+    const api = renderRun(stageDetail());
+    vi.mocked(api.getChat).mockResolvedValue({ id: "run.r1", messages: [entry] } as never);
+    vi.mocked(api.sendChat).mockResolvedValue(entry as never);
+    vi.mocked(api.applyChat).mockResolvedValue({ ...entry, status: "applied" } as never);
+    await userEvent.type(await screen.findByLabelText(/Message the chat about the PRD/), "Make FR-02 a P2{Enter}");
+    expect(await screen.findByText("FR-02 becomes P2")).toBeInTheDocument();
+    expect(screen.getByText(/only FR-02; the rest is kept/)).toBeInTheDocument();
+    expect(api.stageEvent).not.toHaveBeenCalled();
+    await userEvent.click(screen.getByRole("button", { name: /Make the change/ }));
+    expect(api.applyChat).toHaveBeenCalledWith("run.r1", "m1", { choice: "all", reason: undefined });
+  });
+
+  it("offers just this run or the design system for a change to the look", async () => {
+    const entry = {
+      id: "m2", user: "tom", text: "Pill buttons everywhere", mode: "auto", pointed_at: [], stage: 2, at: now, status: "proposed",
+      reply: { kind: "change", answer: "That changes the look.", plan: false, goto: null, new_run: null, why: "",
+        design: { route: "design_system", touches: "component", what: "pill buttons", components: ["button"], everywhere: true, styles: { button: { shape: "pill" } }, brand: {} },
+        changes: [{ stage: 2, name: "Design", parts: [], summary: "Pill buttons on every screen", request: "pill" }] },
+    };
+    const d = { ...stageDetail(), number: 2, name: "Design", output: designFor("Receipts", 1) } as unknown as StageDetail;
+    const api = renderRun(d, runDetail({ product: { look: { design_system: { design_system: "nova-merchant", name: "Nova Merchant" } } } } as never), ["tech-lead"]);
+    vi.mocked(api.getChat).mockResolvedValue({ id: "run.r1", messages: [entry] } as never);
+    vi.mocked(api.applyChat).mockResolvedValue({ ...entry, status: "applied" } as never);
+    await userEvent.click(await screen.findByRole("tab", { name: /Chat/ }));
+    expect(await screen.findByText(/This changes the look for every screen/)).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Open Nova Merchant to change it" })).toHaveAttribute("href", "/design-systems/nova-merchant");
+    expect(screen.getByRole("link", { name: "Create a new design system" })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText(/Why deviate/), "older users");
+    await userEvent.click(screen.getByRole("button", { name: /just this run/ }));
+    expect(api.applyChat).toHaveBeenCalledWith("run.r1", "m2", { choice: "just_this_run", reason: "older users" });
   });
 
   it("edits the PRD as a new version", async () => {
@@ -254,14 +336,6 @@ describe("Run detail and stage page", () => {
       accepted_risks: [{ item_id: "x.other", reason: "Not needed for research" }],
     });
     expect(screen.queryByRole("button", { name: /Approve/ })).not.toBeInTheDocument();
-  });
-
-  it("asks a question about the stage", async () => {
-    const api = renderRun(stageDetail());
-    await userEvent.click(await screen.findByRole("button", { name: "Ask" }));
-    await userEvent.type(screen.getByLabelText(/Ask about this stage/), "Why is format blocking?");
-    await userEvent.click(screen.getByRole("button", { name: "Send question" }));
-    expect(api.ask).toHaveBeenCalledWith("r1", 1, "Why is format blocking?", "");
   });
 
   it("retries a failed agent", async () => {

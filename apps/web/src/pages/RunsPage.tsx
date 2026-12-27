@@ -14,6 +14,8 @@ const FILTERS = [
   { key: "done", label: "Finished", match: (s: string) => ["completed", "rejected", "failed"].includes(s) },
 ] as const;
 
+const KIND_LABEL = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change" } as const;
+
 export function RunsPage() {
   const { api, has } = useSession();
   const q = useQuery({ queryKey: ["runs"], queryFn: api.listRuns, refetchInterval: 4000 });
@@ -73,6 +75,7 @@ export function RunsPage() {
                   <span className="serif" style={{ fontSize: 20 }}>
                     {r.title}
                   </span>
+                  <span className="pill t-stone">{KIND_LABEL[r.scope?.kind ?? "feature"]}</span>
                 </div>
                 <div className="item-sub" style={{ marginTop: 2 }}>
                   {stageName(r.current_stage)} · {r.current_stage} of 13 · started {ago(r.created_at)}

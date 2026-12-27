@@ -98,6 +98,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/approvals/{approvalId}", s.decide)
 			s.standardsRoutes(r)
 			s.connectionRoutes(r)
+			s.chatRoutes(r)
 		})
 		// Agent tasks wait for a model; see orchestrator.TaskTimeout.
 		r.Group(func(r chi.Router) {
@@ -136,27 +137,48 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		// What the run is and what it serves; all optional.
 		Kind    string     `json:"kind"`
 		GoalID  string     `json:"goal_id"`
+		Goals   []runGoal  `json:"goals"`
 		Markets []string   `json:"markets"`
 		Origin  *runOrigin `json:"origin"`
+		// Feature, for kind "change": the run whose approved PRD the change revises.
+		Feature string `json:"feature"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	in.Title = strings.TrimSpace(in.Title)
+	if in.Kind == "change" {
+		// A change to a feature that's built revises its approved PRD instead of writing a new one.
+		prd, title, err := s.featurePRD(r.Context(), in.Feature)
+		if err != nil {
+			s.docError(w, "that feature", err)
+			return
+		}
+		in.StartFrom, in.PRD = "prd", prd
+		if in.Title == "" {
+			in.Title = truncate("Change to "+title, maxTitle)
+		}
+	}
 	if in.StartFrom == "" {
 		in.StartFrom = "prd"
+	}
+	if in.Title == "" {
+		in.Title = titleFrom(in.Brief, in.PRD) // the title is optional: named from the idea
 	}
 	if in.Mode == "" {
 		in.Mode = "review"
 	}
 	switch {
 	case in.Title == "" || len([]rune(in.Title)) > maxTitle:
-		problem(w, http.StatusBadRequest, "invalid title", "title must be 1 to 200 characters")
+		problem(w, http.StatusBadRequest, "invalid title", "give a title of up to 200 characters, or an idea to name the run from")
+		return
+	case in.Kind == "change" && strings.TrimSpace(in.Brief) == "":
+		problem(w, http.StatusBadRequest, "change required", "say what should change in the feature")
 		return
 	case in.StartFrom != "idea" && in.StartFrom != "brief" && in.StartFrom != "prd":
 		problem(w, http.StatusBadRequest, "invalid start", "start_from must be idea (research the market first), brief (straight to the PRD) or prd")
 		return
-	case in.StartFrom != "prd" && (len(strings.TrimSpace(in.Brief)) < 10 || len([]rune(in.Brief)) > maxBrief):
+	case in.StartFrom != "prd" && in.Kind != "change" && (len(strings.TrimSpace(in.Brief)) < 10 || len([]rune(in.Brief)) > maxBrief):
 		problem(w, http.StatusBadRequest, "invalid brief", "an idea needs a brief of 10 to 5,000 characters")
 		return
 	case in.StartFrom == "prd" && (strings.TrimSpace(in.PRD) == "" || len([]rune(in.PRD)) > maxPRD):
@@ -174,7 +196,8 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		s.docError(w, "that product", err)
 		return
 	}
-	scope, err := s.runScope(r.Context(), in.Kind, in.GoalID, in.Markets, in.Origin, snapshot)
+	scope, err := s.runScope(r.Context(), scopeIn{Kind: in.Kind, GoalID: in.GoalID, Goals: in.Goals, Markets: in.Markets,
+		Origin: in.Origin, Feature: in.Feature}, snapshot)
 	if err != nil {
 		s.docError(w, "the run's scope", err)
 		return
@@ -205,7 +228,26 @@ type runOrigin struct {
 // runScope is what a run is and what it serves. The kind defaults to "product" for a product with no code yet and to
 // "feature" otherwise. A chosen company goal is copied in (id, title and why) so later edits to the goals don't change
 // a run in flight; with none chosen, the agents pick one from the company's goals and say which.
-func (s *Server) runScope(ctx context.Context, kind, goalID string, markets []string, origin *runOrigin, product json.RawMessage) (json.RawMessage, error) {
+// runGoal is a goal people typed on New Run, in one of the goal categories; at most one is the main goal.
+type runGoal struct {
+	Category string `json:"category"`
+	Text     string `json:"text"`
+	Main     bool   `json:"main,omitempty"`
+}
+
+// GoalCategories are the kinds of goal a run can serve. "engineering" goals are the bar every run meets (the
+// engineering principles), so New Run doesn't offer them as something to pick.
+var GoalCategories = []string{"business", "customers", "operations", "trust", "engineering"}
+
+type scopeIn struct {
+	Kind, GoalID, Feature string
+	Goals                 []runGoal
+	Markets               []string
+	Origin                *runOrigin
+}
+
+func (s *Server) runScope(ctx context.Context, in scopeIn, product json.RawMessage) (json.RawMessage, error) {
+	kind, goalID, markets, origin := in.Kind, in.GoalID, in.Markets, in.Origin
 	if kind == "" {
 		var p struct {
 			Kind string `json:"kind"`
@@ -216,10 +258,13 @@ func (s *Server) runScope(ctx context.Context, kind, goalID string, markets []st
 			kind = "product"
 		}
 	}
-	if kind != "product" && kind != "initiative" && kind != "feature" {
-		return nil, st.ErrBadRequest("kind must be product, initiative or feature")
+	if kind != "product" && kind != "initiative" && kind != "feature" && kind != "change" {
+		return nil, st.ErrBadRequest("kind must be product, initiative, feature or change")
 	}
 	out := map[string]any{"kind": kind}
+	if kind == "change" {
+		out["feature"] = in.Feature
+	}
 	var clean []string
 	seen := map[string]bool{}
 	for _, m := range markets {
@@ -249,6 +294,29 @@ func (s *Server) runScope(ctx context.Context, kind, goalID string, markets []st
 	if err != nil {
 		return nil, err
 	}
+	var principles, pickable []companyGoal
+	for _, g := range goals {
+		if g.Category == "engineering" {
+			principles = append(principles, g)
+		} else {
+			pickable = append(pickable, g)
+		}
+	}
+	if len(principles) > 0 {
+		out["principles"] = principles // the bar: NFRs and tech decisions meet these
+	}
+	typed, main, err := cleanGoals(in.Goals)
+	if err != nil {
+		return nil, err
+	}
+	if len(typed) > 0 {
+		out["goals"] = typed
+		if main != nil {
+			out["goal"] = companyGoal{Title: main.Text, Category: main.Category}
+		}
+		return json.Marshal(out)
+	}
+	goals = pickable
 	if goalID != "" {
 		for _, g := range goals {
 			if g.ID == goalID {
@@ -265,9 +333,104 @@ func (s *Server) runScope(ctx context.Context, kind, goalID string, markets []st
 }
 
 type companyGoal struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Why   string `json:"why,omitempty"`
+	ID       string `json:"id,omitempty"`
+	Title    string `json:"title"`
+	Why      string `json:"why,omitempty"`
+	Category string `json:"category,omitempty"`
+	Measure  string `json:"measure,omitempty"`
+	Target   string `json:"target,omitempty"`
+}
+
+func cleanGoals(in []runGoal) ([]runGoal, *runGoal, error) {
+	if len(in) > 10 {
+		return nil, nil, st.ErrBadRequest("at most 10 goals")
+	}
+	var out []runGoal
+	var main *runGoal
+	for _, g := range in {
+		g.Text = strings.TrimSpace(g.Text)
+		if g.Text == "" {
+			continue
+		}
+		if len([]rune(g.Text)) > 200 {
+			return nil, nil, st.ErrBadRequest("a goal is at most 200 characters")
+		}
+		if !slices.Contains(GoalCategories, g.Category) {
+			return nil, nil, st.ErrBadRequest("a goal's category must be one of " + strings.Join(GoalCategories, ", "))
+		}
+		if g.Main {
+			if main != nil {
+				return nil, nil, st.ErrBadRequest("only one goal can be the main goal")
+			}
+			c := g
+			main = &c
+		}
+		out = append(out, g)
+	}
+	return out, main, nil
+}
+
+// titleFrom names a run from its idea, or from its PRD's first heading: the first sentence, cut at a word.
+func titleFrom(brief, prd string) string {
+	text := strings.TrimSpace(brief)
+	if text == "" {
+		for _, line := range strings.Split(prd, "\n") {
+			if t := strings.TrimSpace(strings.TrimLeft(line, "# ")); t != "" {
+				text = strings.TrimPrefix(t, "PRD: ")
+				break
+			}
+		}
+	}
+	if i := strings.IndexAny(text, ".!?\n"); i > 0 {
+		text = text[:i]
+	}
+	words := strings.Fields(text)
+	out := ""
+	for _, w := range words {
+		if len([]rune(out))+len([]rune(w))+1 > 60 {
+			break
+		}
+		out = strings.TrimSpace(out + " " + w)
+	}
+	if out == "" && len(words) > 0 {
+		out = truncate(words[0], 60)
+	}
+	if out != "" {
+		r := []rune(out)
+		out = strings.ToUpper(string(r[0])) + string(r[1:])
+	}
+	return out
+}
+
+// featurePRD is the approved PRD of a feature's run, as Markdown, for a run that changes it.
+func (s *Server) featurePRD(ctx context.Context, runID string) (string, string, error) {
+	if uuid.Validate(runID) != nil {
+		return "", "", st.ErrBadRequest("pick the feature to change")
+	}
+	run, err := s.Store.GetRun(ctx, runID)
+	if err != nil {
+		return "", "", err
+	}
+	for _, sg := range run.Stages {
+		if sg.Number == 1 && sg.ApprovedVersion > 0 {
+			v, err := s.Store.GetVersion(ctx, runID, "", 1, sg.ApprovedVersion)
+			if err != nil {
+				return "", "", err
+			}
+			var o struct {
+				PRD string `json:"prd"`
+			}
+			_ = json.Unmarshal(v.Output, &o)
+			if strings.TrimSpace(o.PRD) == "" {
+				o.PRD = string(v.Output) // a templated PRD: the agent reads its sections
+			}
+			return o.PRD, run.Title, nil
+		}
+	}
+	if strings.TrimSpace(run.PRD) != "" {
+		return run.PRD, run.Title, nil
+	}
+	return "", "", st.ErrBadRequest("that feature has no approved PRD to change")
 }
 
 // companyGoals are the company's goals, most important first; empty when it has none or there's no document store.
@@ -305,6 +468,12 @@ func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessag
 		return nil, err
 	}
 	snap := map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "kind": p.Kind, "repos": nonNil(p.Repos)}
+	if len(p.Markets) > 0 {
+		snap["markets"] = p.Markets
+	}
+	if len(p.Personas) > 0 {
+		snap["personas"] = p.Personas
+	}
 	if p.DesignSystem != nil {
 		get, err := s.getter(ctx)
 		if err != nil {

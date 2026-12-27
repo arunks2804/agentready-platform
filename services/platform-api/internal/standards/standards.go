@@ -23,6 +23,7 @@ const (
 	KindTechProfile  = "tech_profile"
 	KindProduct      = "product"
 	KindTalk         = "talk" // a person's unfinished talks with the Design System agent
+	KindChat         = "chat" // the chat on a page: a run stage, a product, a design system, New Run
 )
 
 // DomainAreas are the component groups a domain pack can add to.
@@ -451,6 +452,16 @@ type Product struct {
 	Adjustments []Adjustment `json:"adjustments"`
 	// Requests are components the product asked the design team for.
 	Requests []Request `json:"requests"`
+	// Markets the product serves and its personas so far: the next MRD starts from them instead of from scratch.
+	Markets  []string  `json:"markets,omitempty"`
+	Personas []Persona `json:"personas,omitempty"`
+}
+
+// Persona is one of a product's known personas, as an MRD named it.
+type Persona struct {
+	Name    string `json:"name"`
+	Segment string `json:"segment"`
+	Summary string `json:"summary,omitempty"`
 }
 
 // Seed is the demo company the server starts with (data/seed.json).

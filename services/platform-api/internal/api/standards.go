@@ -77,6 +77,7 @@ func (s *Server) agentRoutes(r chi.Router) {
 	r.Post("/design-systems/brief", s.designBrief)
 	r.Post("/design-systems/product-brief", s.draftProductBrief)
 	s.talkRoutes(r)
+	s.chatAgentRoutes(r)
 	r.Post("/design-systems/{id}/components/spec", s.componentSpec)
 	r.Post("/design-systems/{id}/gap-check", s.gapCheck)
 	r.Post("/design-systems/{id}/components/{component}/ask", s.askComponent)
@@ -1048,8 +1049,14 @@ func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
 		TechProfile  json.RawMessage  `json:"tech_profile"`
 		Addons       *[]st.Addon      `json:"addons"`
 		Adjustments  *[]st.Adjustment `json:"adjustments"`
+		Markets      *[]string        `json:"markets"`
+		Personas     *[]st.Persona    `json:"personas"`
 	}
 	if !decode(w, r, &in) {
+		return
+	}
+	if (in.Markets != nil || in.Personas != nil) && !u.Has("pm") {
+		problem(w, http.StatusForbidden, "forbidden", "changing a product's markets or personas needs the pm role")
 		return
 	}
 	if (in.DesignSystem != nil || in.TechProfile != nil) && !u.Has("pm") && !u.Has("tech-lead") {
@@ -1110,6 +1117,12 @@ func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Adjustments != nil {
 			p.Adjustments = st.MergeAdjustments(p.Adjustments, *in.Adjustments, u.Name, u.Has("design-lead"), now())
+		}
+		if in.Markets != nil {
+			p.Markets = *in.Markets
+		}
+		if in.Personas != nil {
+			p.Personas = *in.Personas
 		}
 		return st.CheckProduct(*p, get)
 	})

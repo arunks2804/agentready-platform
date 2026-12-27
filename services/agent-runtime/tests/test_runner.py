@@ -66,7 +66,7 @@ async def test_fails_after_two_bad_outputs():
     [
         ("prd-reviewer", "PRDReview"),
         ("research-agent", "MRD"),
-        ("prd-writer", "PRDDraft"),
+        ("design-planner", "DesignPlan"),
         ("research-planner", "ResearchPlan"),
         ("readiness-judge", "Judgement"),
     ],

@@ -138,7 +138,7 @@ function PersonaCard({ p, sources }: { p: Persona; sources: Sources }) {
       <div className="row" style={{ gap: 10 }}>
         <span className="item-icon t-lav">{p.type === "buyer" ? <Building2 aria-hidden /> : <User aria-hidden />}</span>
         <div className="grow">
-          <b>{p.name}</b>, {p.role}
+          <b>{p.name}</b>, {p.role} {p.reused ? <span className="pill t-stone">From the product</span> : <span className="pill t-lav">New</span>}
           <div className="tiny muted">
             {p.age_range} · {p.location} · {p.segment} · {p.type}
           </div>
@@ -272,6 +272,29 @@ export function MRDSections({ m, sources }: { m: TemplatedMRD; sources: Sources 
       <Section id="gtm" title="Go-to-market">
         <Fields rows={m.go_to_market.channels.map((c) => [c.segment, <>{c.channels.join(", ")}. First step: {c.first_step}</>] as [string, ReactNode])} />
       </Section>
+
+      {m.market_entry && m.market_entry.markets.length > 0 && (
+        <Section id="market-entry" title="Market entry by region">
+          {m.market_entry.markets.map((x) => (
+            <div key={x.market} className="stack" style={{ gap: 6, marginBottom: 14 }}>
+              <b>
+                {x.market} <Cites ids={x.sources} sources={sources} />
+              </b>
+              <Fields
+                rows={[
+                  ["Language and formats", x.localisation],
+                  ["Payments", x.payments],
+                  ["Pricing", x.pricing],
+                  ["Local rules", x.local_rules],
+                  ["Devices", x.devices],
+                  ["Local competitors", list(x.local_competitors)],
+                  ["Differences inside it", x.differences_within],
+                ]}
+              />
+            </div>
+          ))}
+        </Section>
+      )}
 
       <Section id="regulation" title="Rules and regulation">
         {m.regulation.relevant ? (

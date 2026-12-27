@@ -177,6 +177,7 @@ class Persona(BaseModel):
     quote: str = Field(min_length=10, max_length=300)
     sources: list[str] = Sources
     assumptions: list[str] = Field(default_factory=list, max_length=8)
+    reused: bool = False  # one of the product's earlier personas, kept by name
 
 
 class Personas(BaseModel):
@@ -292,6 +293,22 @@ class OpenQuestions(BaseModel):
     questions: list[OpenQuestion] = Field(min_length=2, max_length=8)
 
 
+class MarketEntryItem(BaseModel):
+    market: str = Field(min_length=2, max_length=60)
+    localisation: str = Field(min_length=10, max_length=600)
+    payments: str = Field(min_length=10, max_length=600)
+    pricing: str = Field(min_length=10, max_length=600)
+    local_rules: str = Field(min_length=10, max_length=600)
+    devices: str = Field(min_length=10, max_length=600)
+    local_competitors: list[str] = Field(default_factory=list, max_length=8)
+    differences_within: str = Field(min_length=10, max_length=600)
+    sources: list[str] = Sources
+
+
+class MarketEntry(BaseModel):
+    markets: list[MarketEntryItem] = Field(min_length=1, max_length=10)
+
+
 class Summary(BaseModel):
     text: str = Field(min_length=80, max_length=2000)
 
@@ -306,6 +323,7 @@ MODELS: dict[str, type[BaseModel]] = {
     "differentiation": Differentiation,
     "business_model": BusinessModel,
     "go_to_market": GoToMarket,
+    "market_entry": MarketEntry,
     "regulation": Regulation,
     "risks": Risks,
     "success_measures": SuccessMeasures,
@@ -314,7 +332,7 @@ MODELS: dict[str, type[BaseModel]] = {
 }
 
 # Sections whose claims should be backed by web sources when research worked.
-RESEARCHED = {"problem", "why_now", "market_size", "segments", "competitors", "regulation"}
+RESEARCHED = {"problem", "why_now", "market_size", "segments", "competitors", "regulation", "market_entry"}
 
 
 # ---------- template ----------
@@ -336,9 +354,16 @@ def load_template(name: str = "mrd") -> dict:
     return t
 
 
-def write_order(t: dict) -> list[dict]:
+def applicable(t: dict, situation: dict | None = None) -> list[dict]:
+    """The template's sections this run needs: a section marked when "markets" only when the run has target markets."""
+    sit = situation or {}
+    return [s for s in t["sections"] if s.get("when") != "markets" or sit.get("markets")]
+
+
+def write_order(t: dict, situation: dict | None = None) -> list[dict]:
     """Sections in the order they're written: those marked write_last (the summary) after the rest."""
-    return [s for s in t["sections"] if not s.get("write_last")] + [s for s in t["sections"] if s.get("write_last")]
+    secs = applicable(t, situation)
+    return [s for s in secs if not s.get("write_last")] + [s for s in secs if s.get("write_last")]
 
 
 # ---------- checks ----------
@@ -371,8 +396,10 @@ def _names(items) -> set[str]:
     return {str(x).strip().lower() for x in items}
 
 
-def check_section(key: str, raw: dict, done: dict, source_ids: set[str]) -> tuple[dict | None, list[str]]:
-    """Validates one section and checks it against the sections already written.
+def check_section(
+    key: str, raw: dict, done: dict, source_ids: set[str], situation: dict | None = None
+) -> tuple[dict | None, list[str]]:
+    """Validates one section and checks it against the sections already written and the run's situation.
 
     Returns the cleaned section and an empty list, or None and the problems to send back to the agent."""
     try:
@@ -409,6 +436,21 @@ def check_section(key: str, raw: dict, done: dict, source_ids: set[str]) -> tupl
                     problems.append(
                         f"Segment {s['name']!r} is B2B: add both the buyer and the user (or one persona of type both)."
                     )
+    sit = situation or {}
+    if key == "personas":
+        known = _names(p.get("name", "") for p in sit.get("known_personas") or [])
+        for p in sec["personas"]:
+            if p["reused"] and p["name"].strip().lower() not in known:
+                problems.append(
+                    f"Persona {p['name']} is marked reused but isn't one of the product's personas"
+                    + (f" ({', '.join(x['name'] for x in sit['known_personas'])})" if known else " (it has none yet)")
+                    + "; mark it new or use the exact name."
+                )
+    if key == "market_entry":
+        covered = _names(m["market"] for m in sec["markets"])
+        for m in sit.get("markets") or []:
+            if m.strip().lower() not in covered:
+                problems.append(f"Add the entry for the market {m!r} (use its exact name).")
     if key == "go_to_market" and segs:
         covered = _names(c["segment"] for c in sec["channels"])
         for s in segs:
@@ -430,5 +472,5 @@ def check_section(key: str, raw: dict, done: dict, source_ids: set[str]) -> tupl
     return (None, problems) if problems else (sec, [])
 
 
-def missing_sections(t: dict, done: dict) -> list[str]:
-    return [s["title"] for s in t["sections"] if s["key"] not in done]
+def missing_sections(t: dict, done: dict, situation: dict | None = None) -> list[str]:
+    return [s["title"] for s in applicable(t, situation) if s["key"] not in done]

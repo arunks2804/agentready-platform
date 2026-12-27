@@ -310,6 +310,7 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
     getProduct: async (id) => (await latency(), clone(pr(id))),
     setProductStandards: async (id, body) => {
       must("changing a product's standards", "pm", "tech-lead", "design-lead");
+      if ((body.markets || body.personas) && !can("pm")) throw fail(403, "Forbidden: changing a product's markets or personas needs the pm role.");
       if ((body.design_system !== undefined || body.tech_profile !== undefined) && !can("pm", "tech-lead"))
         throw fail(403, "Forbidden: changing a product's design system or tech profile needs the pm or tech-lead role.");
       await latency();
@@ -323,6 +324,11 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       }
       if (body.tech_profile !== undefined) next.tech_profile = body.tech_profile;
       if (body.addons) next.addons = clone(body.addons);
+      if (body.markets) {
+        if (body.markets.some((x) => !x.trim() || x.length > 60) || body.markets.length > 20) throw fail(400, "Bad request: a market name is 1 to 60 characters, up to 20.");
+        next.markets = body.markets;
+      }
+      if (body.personas) next.personas = clone(body.personas);
       if (body.adjustments) next.adjustments = mergeAdjustments(p.adjustments, clone(body.adjustments), user(), can("design-lead"), now());
       badRequest(checkProduct(next, systems));
       Object.assign(p, next);

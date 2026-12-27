@@ -27,12 +27,6 @@ MRD = {
     "risks": [],
     "open_questions": [],
 }
-DRAFT = {
-    "title": "Receipts",
-    "prd": "# PRD: Receipts\n\n## Problem\nMerchants need receipts for every payment.",
-    "assumptions": [],
-}
-
 PRD = "# PRD: Receipts\n\n## Problem\nx\n\n## Users\nMerchants\n\n## Goals\nx\n\n## Requirements\n1. x"
 
 
@@ -55,7 +49,6 @@ class Gw:
     def __init__(self, replies=None, error=None):
         self.replies = {
             "prd-reviewer": REVIEW,
-            "prd-writer": DRAFT,
             "prd-section-writer": prd_section_reply,
             "research-planner": {"queries": ["merchant payment receipts", "receipt software market"]},
             "research-agent": MRD,

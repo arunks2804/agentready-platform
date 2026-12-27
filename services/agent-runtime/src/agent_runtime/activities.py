@@ -199,6 +199,13 @@ class Activities:
             raise _app_error(e) from None
         return res.to_dict(inp.agent)
 
+    @activity.defn(name="stage_recheck")
+    async def stage_recheck(self, inp: StepInput) -> dict:
+        """A person's edit of a templated stage, with its code checks worked out again (no model call)."""
+        si = self._step_input(inp)
+        fn = STEPS[inp.template].recheck
+        return fn(si) if fn else dict(si.previous or {})
+
     @activity.defn(name="ask_stage")
     async def ask_stage(self, inp: AskInput) -> dict:
         try:

@@ -567,3 +567,16 @@ func TestProposalShowsEveryLibraryKind(t *testing.T) {
 	require.Contains(t, kinds["maps"].Reason, "didn't consider")
 	require.NotNil(t, d.AgentDraft, "the agent's own draft is kept for the changelog")
 }
+
+func TestAProductKeepsItsMarketsAndPersonasForTheNextMRD(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"markets": []string{"UK", "India"}, "personas": []map[string]any{{"name": "Kim", "segment": "Support agents"}}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "t", "prd": "x", "product_id": "ops-console"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Contains(t, string(st.created[len(st.created)-1].Product), `"markets":["UK","India"]`)
+	require.Contains(t, string(st.created[len(st.created)-1].Product), `"personas":[{"name":"Kim","segment":"Support agents"}]`)
+
+	require.Equal(t, http.StatusForbidden, do(h, "PATCH", "/v1/products/ops-console", "dl", map[string]any{"markets": []string{"UK"}}).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"markets": []string{" "}}).Code)
+}

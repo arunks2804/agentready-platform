@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, ProductPersona, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -21,6 +21,17 @@ export type Readiness = components["schemas"]["Readiness"];
 export type ReadinessItem = components["schemas"]["ReadinessItem"];
 export type StageEvent = components["schemas"]["StageEvent"];
 export type StageEventIn = components["schemas"]["StageEventIn"];
+export type ChatThread = components["schemas"]["ChatThread"];
+export type ChatEntry = components["schemas"]["ChatEntry"];
+export type ChatReply = components["schemas"]["ChatReply"];
+export type ChatMode = ChatEntry["mode"];
+export type ChatChoice = "all" | "here" | "just_this_run";
+export interface ChatSend {
+  message: string;
+  mode?: ChatMode;
+  pointed_at?: string[];
+  stage?: number;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -94,6 +105,16 @@ export function createApi(getToken: TokenSource, base = "/api") {
     stageEvent: (id: string, n: number, body: StageEventIn) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/events`, body),
     ask: (id: string, n: number, question: string, story = "") =>
       call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/ask`, story ? { question, story_id: story } : { question }),
+    // The chat on every page. thread: run.<id>, product.<id>, design-system.<id> or new-run.
+    getChat: (thread: string) => call<ChatThread>("GET", `/v1/chat/${encodeURIComponent(thread)}`),
+    sendChat: (thread: string, body: ChatSend) => call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}`, body),
+    applyChat: (thread: string, msg: string, body: { choice?: ChatChoice; reason?: string }) =>
+      call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}/${encodeURIComponent(msg)}/apply`, body),
+    declineChat: (thread: string, msg: string) => call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}/${encodeURIComponent(msg)}/decline`),
+    undoChat: (thread: string, msg: string, body: { stage?: number; part?: string }) =>
+      call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}/${encodeURIComponent(msg)}/undo`, body),
+    restoreVersion: (id: string, n: number, body: { version: number; part?: string }) =>
+      call<void>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/restore`, body),
     // Platform pages (contract to follow, from apps/web/src/api/outputs.ts).
     listStories: () => call<StoryItem[]>("GET", "/v1/stories"),
     listServices: () => call<ServiceInfo[]>("GET", "/v1/services"),
@@ -139,7 +160,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
     listProducts: () => call<Product[]>("GET", "/v1/products"),
     createProduct: (body: NewProduct) => call<Product>("POST", "/v1/products", body),
     getProduct: (id: string) => call<Product>("GET", `/v1/products/${encodeURIComponent(id)}`),
-    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[] }) =>
+    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[]; markets?: string[]; personas?: ProductPersona[] }) =>
       call<Product>("PATCH", `/v1/products/${encodeURIComponent(id)}`, body),
     productLook: (id: string) => call<Look>("GET", `/v1/products/${encodeURIComponent(id)}/look`),
     approveAdjustment: (id: string, component: string) =>

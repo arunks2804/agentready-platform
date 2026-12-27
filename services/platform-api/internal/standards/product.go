@@ -67,6 +67,19 @@ func (d *DesignSystem) VersionOf(version int) (DSVersion, bool) {
 
 // CheckProduct rejects add-ons and adjustments that can't be combined into one look.
 func CheckProduct(p Product, get Getter) error {
+	if len(p.Markets) > 20 || len(p.Personas) > 20 {
+		return ErrBadRequest("up to 20 markets and 20 personas")
+	}
+	for _, m := range p.Markets {
+		if strings.TrimSpace(m) == "" || len([]rune(m)) > 60 {
+			return ErrBadRequest("a market name is 1 to 60 characters")
+		}
+	}
+	for _, x := range p.Personas {
+		if strings.TrimSpace(x.Name) == "" || len([]rune(x.Name)) > 60 || len([]rune(x.Segment)) > 120 || len([]rune(x.Summary)) > 300 {
+			return ErrBadRequest("a persona needs a name (up to 60 characters), a segment (120) and a summary (300)")
+		}
+	}
 	if len(p.Addons) > 0 && p.DesignSystem == nil {
 		return ErrBadRequest("pick the product's main design system before adding parts of others")
 	}

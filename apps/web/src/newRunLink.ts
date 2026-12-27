@@ -10,6 +10,7 @@ export interface NewRunPrefill {
   idea?: string;
   goal?: string;
   markets?: string[];
+  feature?: string; // for a change: the run whose approved PRD it revises
   fromRun?: string; // the run it came from
   note?: string; // why, in a few words: "Suggested in a chat in Payment receipts"
 }
@@ -24,13 +25,14 @@ export function newRunLink(p: NewRunPrefill): string {
   put("idea", p.idea);
   put("goal", p.goal);
   put("markets", p.markets?.join(", "));
+  put("feature", p.feature);
   put("origin_run", p.fromRun);
   put("origin_note", p.note);
   const s = q.toString();
   return s ? `/runs/new?${s}` : "/runs/new";
 }
 
-const KINDS: RunKind[] = ["product", "initiative", "feature"];
+const KINDS: RunKind[] = ["product", "initiative", "feature", "change"];
 const STARTS: StartFrom[] = ["idea", "brief", "prd"];
 
 /** Reads a prefill back from the New Run screen's address; anything unknown is ignored. */
@@ -49,6 +51,7 @@ export function readPrefill(q: URLSearchParams): NewRunPrefill {
     idea: q.get("idea")?.slice(0, 5000) ?? undefined,
     goal: q.get("goal") ?? undefined,
     markets: markets.length ? markets.slice(0, 10) : undefined,
+    feature: q.get("feature") ?? undefined,
     fromRun: q.get("origin_run") ?? undefined,
     note: q.get("origin_note")?.slice(0, 200) ?? undefined,
   };

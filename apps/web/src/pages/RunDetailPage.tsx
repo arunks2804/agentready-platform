@@ -205,7 +205,7 @@ function RunControls({ run }: { run: RunDetail }) {
 type RunProductSnapshot = { id?: string; name?: string; look?: { design_system?: { name?: string; version?: number } } };
 
 /** The product the run is for, and the design system version its look was taken from when it started. */
-const RUN_KIND: Record<RunScope["kind"], string> = { product: "New product", initiative: "Initiative", feature: "Feature" };
+const RUN_KIND: Record<RunScope["kind"], string> = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change to a feature" };
 const START_TEXT: Record<RunDetail["start_from"], string> = { idea: "researched from an idea", brief: "straight to the PRD from an idea", prd: "from a PRD" };
 const START_ICON: Record<RunDetail["start_from"], ReactNode> = { idea: <Search aria-hidden />, brief: <Lightbulb aria-hidden />, prd: <FileText aria-hidden /> };
 

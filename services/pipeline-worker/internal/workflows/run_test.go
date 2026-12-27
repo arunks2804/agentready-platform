@@ -76,6 +76,9 @@ func harnessFor(t *testing.T) *harness {
 	h.env.RegisterActivityWithOptions(func(context.Context, StepInput) (activities.AgentResult, error) {
 		return activities.AgentResult{}, nil
 	}, activity.RegisterOptions{Name: ActStageFinish})
+	h.env.RegisterActivityWithOptions(func(_ context.Context, in StepInput) (json.RawMessage, error) {
+		return in.Previous, nil
+	}, activity.RegisterOptions{Name: ActStageRecheck})
 
 	h.env.OnActivity(a.SetStageStatus, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SetStageStatusInput) error {
 		h.mu.Lock()
@@ -438,4 +441,44 @@ func TestDesignStageRunsAfterTheApprovedPRD(t *testing.T) {
 	require.Equal(t, "ux-designer", h.agentRuns[2][0].Agent)
 	require.Len(t, h.approvals, 3)
 	require.Equal(t, "tech-lead", h.approvals[2].Role, "the tech lead approves the design")
+}
+
+func TestAChangePlanAppliesToEachStageInOrder(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.approve(0) })
+	// At stage 1's checkpoint, a chat change plan: the MRD first, then the PRD's goals only.
+	h.at(2*time.Hour, func() {
+		h.send(Event{Type: "change", Stage: 0, Text: "Add the over-60s segment", User: "priya"})
+		h.send(Event{Type: "change", Stage: 1, Text: "Add a goal for over-60s adoption", Parts: []string{"goals"}, User: "priya"})
+	})
+	h.at(3*time.Hour, func() { h.approve(0) })
+	h.at(4*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "b", Mode: "review"})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[0], 2)
+	require.Len(t, h.agentRuns[1], 2, "the PRD runs once more, not twice")
+	var reqs []Request
+	require.NoError(t, json.Unmarshal(h.agentRuns[1][1].Requests, &reqs))
+	require.Len(t, reqs, 1)
+	require.Equal(t, "Add a goal for over-60s adoption", reqs[0].Text, "the later stage's part of the plan was kept, not dropped")
+	require.Equal(t, []string{"goals"}, reqs[0].Parts)
+}
+
+func TestUndoAllRestoresLaterStagesWithoutRerunningThem(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.approve(0) })
+	h.at(2*time.Hour, func() {
+		h.send(Event{Type: "edit", Stage: 0, Output: json.RawMessage(`{"mrd":"v1"}`), Text: "Restored v1 (undo)", User: "priya"})
+		h.send(Event{Type: "edit", Stage: 1, Output: json.RawMessage(`{"prd":"v1"}`), Text: "Restored v1 (undo)", User: "priya"})
+	})
+	h.at(3*time.Hour, func() { h.approve(0) })
+	h.at(4*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "b", Mode: "review"})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[0], 1, "a restore doesn't run the agent")
+	require.Len(t, h.agentRuns[1], 1, "the PRD is restored, not redone for the restored MRD")
+	last := h.versions[len(h.versions)-1]
+	require.Equal(t, "human", last.Source)
+	require.Equal(t, "Restored v1 (undo)", last.Summary)
+	require.JSONEq(t, `{"prd":"v1"}`, string(last.Output))
 }

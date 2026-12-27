@@ -398,6 +398,15 @@ def check_section(
         for n in sec["items"]:
             if n["target"] and (w := vague(n["target"])):
                 problems.append(f"{n['category']}: {w!r} isn't measurable; give a number.")
+        # Markets the MRD planned an entry for carry into the PRD: localisation names each one.
+        entry = [
+            str(m.get("market", "")) for m in (mrd.get("market_entry") or {}).get("markets", []) if m.get("market")
+        ]
+        loc = next((n for n in sec["items"] if n["category"] == "localisation"), None)
+        loc_text = " ".join([loc["requirement"], loc["target"], loc["not_applicable_why"]]).lower() if loc else ""
+        for m in entry:
+            if m.lower() not in loc_text:
+                problems.append(f"localisation: cover the MRD's market {m!r} (languages, formats, payments there).")
         acc = next((n for n in sec["items"] if n["category"] == "accessibility"), None)
         if acc and acc["target"] and not re.search(r"\bAA\b|\bAAA\b|WCAG", acc["target"]):
             problems.append("accessibility: name the level, for example 'WCAG 2.2 AA'.")

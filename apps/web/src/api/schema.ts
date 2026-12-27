@@ -141,6 +141,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{runId}/stages/{stage}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a new version that copies an earlier one, or one part of it (an MRD or PRD section) */
+        post: operations["restoreVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+            };
+            cookie?: never;
+        };
+        /** The chat on a page */
+        get: operations["getChat"];
+        put?: never;
+        /** Send a message; the agent answers or proposes a change, and nothing changes until a person makes it */
+        post: operations["sendChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}/{msg}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a proposed change; each stage's part goes to the run's workflow, earliest first */
+        post: operations["applyChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}/{msg}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Not now; nothing changes */
+        post: operations["declineChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}/{msg}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo an applied change, one stage, one part, or all of it; writes the earlier content as a new version */
+        post: operations["undoChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbox": {
         parameters: {
             query?: never;
@@ -753,6 +854,86 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ChatThread: {
+            id: string;
+            messages: components["schemas"]["ChatEntry"][];
+        };
+        ChatEntry: {
+            id: string;
+            user: string;
+            text: string;
+            /** @enum {string} */
+            mode: "auto" | "ask" | "plan";
+            pointed_at: string[];
+            stage?: number;
+            reply: components["schemas"]["ChatReply"];
+            model?: string;
+            /** @enum {string} */
+            status?: "proposed" | "applied" | "declined" | "undone" | "partly_undone";
+            choice?: string;
+            reason?: string;
+            at: string;
+            applied?: {
+                by: string;
+                at: string;
+                stages: number[];
+                before: {
+                    [key: string]: number;
+                };
+            };
+            undone?: {
+                stage: number;
+                part?: string;
+                by: string;
+                at: string;
+            }[];
+        };
+        ChatReply: {
+            /** @enum {string} */
+            kind: "answer" | "change" | "new_run";
+            answer: string;
+            why?: string;
+            /** @description The change touches more than one stage */
+            plan: boolean;
+            /** @description The stage the change starts at, when it isn't this page */
+            goto?: number | null;
+            changes: {
+                stage: number;
+                name: string;
+                parts: string[];
+                summary: string;
+                request: string;
+            }[];
+            design?: {
+                /** @enum {string} */
+                route: "none" | "deviation" | "design_system";
+                /** @enum {string} */
+                touches: "none" | "component" | "brand";
+                what: string;
+                components?: string[];
+                everywhere?: boolean;
+                styles?: {
+                    [key: string]: {
+                        [key: string]: string;
+                    };
+                };
+                brand?: {
+                    [key: string]: string;
+                };
+            } | null;
+            new_run?: {
+                /** @enum {string} */
+                kind?: "product" | "initiative" | "feature" | "change";
+                /** @enum {string} */
+                start?: "idea" | "brief" | "prd";
+                feature?: string;
+                /** @description For a change: the run of the feature, matched from its name */
+                feature_run?: string;
+                title?: string;
+                idea?: string;
+                markets?: string[];
+            } | null;
+        };
         Connections: {
             connections: {
                 id: string;
@@ -971,7 +1152,8 @@ export interface components {
          */
         Mode: "review" | "autopilot" | "custom";
         CreateRun: {
-            title: string;
+            /** @description Optional: without one, the run is named from the idea or the PRD's first heading. */
+            title?: string;
             /**
              * @description idea: research the market first (MRD, then PRD). brief: straight to the PRD, written from the idea. prd: a PRD you supply.
              * @default prd
@@ -992,12 +1174,27 @@ export interface components {
             /** @description Target markets, such as India. Empty: the agents work them out. */
             markets?: string[];
             origin?: components["schemas"]["RunOrigin"];
+            /** @description Goals typed on New Run, by category. They replace goal_id. */
+            goals?: components["schemas"]["RunGoal"][];
+            /** @description For kind change: the run whose approved PRD the change revises. The change itself goes in brief. */
+            feature?: string;
+        };
+        RunGoal: {
+            category: components["schemas"]["GoalCategory"];
+            text: string;
+            /** @description At most one goal is the main goal. */
+            main?: boolean;
         };
         /**
-         * @description product: a new product. initiative: a bigger push toward a company goal, with several features. feature: one feature. Defaults to product for a product with no code yet, otherwise feature.
+         * @description Business growth, Customers, Operations, Trust and compliance, Engineering quality. Engineering goals are principles: the bar every run meets.
          * @enum {string}
          */
-        RunKind: "product" | "initiative" | "feature";
+        GoalCategory: "business" | "customers" | "operations" | "trust" | "engineering";
+        /**
+         * @description product: a new product. initiative: a bigger push toward a company goal, with several features. feature: one feature. change: a change to a built feature, revising its approved PRD. Defaults to product for a product with no code yet, otherwise feature.
+         * @enum {string}
+         */
+        RunKind: "product" | "initiative" | "feature" | "change";
         /** @description Where the run came from, such as a chat in another run that suggested starting it. */
         RunOrigin: {
             run_id?: string;
@@ -1006,9 +1203,10 @@ export interface components {
         /** @description What the run is and what it serves. Missing on runs started before it existed, which read as features. */
         RunScope: {
             kind: components["schemas"]["RunKind"];
-            /** @description The company goal chosen when the run started, copied so later edits to the goals don't change it. */
+            /** @description The company goal chosen when the run started (or the main typed goal), copied so later edits to the goals don't change it. */
             goal?: {
-                id: string;
+                id?: string;
+                category?: components["schemas"]["GoalCategory"];
                 title: string;
                 why?: string;
             };
@@ -1020,6 +1218,16 @@ export interface components {
             }[];
             markets?: string[];
             origin?: components["schemas"]["RunOrigin"];
+            goals?: components["schemas"]["RunGoal"][];
+            /** @description For a change, the run it changes. */
+            feature?: string;
+            /** @description The company's engineering principles, which NFRs and tech decisions must meet. */
+            principles?: {
+                title: string;
+                why?: string;
+                measure?: string;
+                target?: string;
+            }[];
         };
         Control: {
             /** @enum {string} */
@@ -1249,6 +1457,9 @@ export interface components {
     parameters: {
         RunId: string;
         Stage: number;
+        /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+        Thread: string;
+        Msg: string;
         /** @description For stages 5 to 13 */
         StoryId: string;
     };
@@ -1496,6 +1707,193 @@ export interface operations {
             403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             502: components["responses"]["Problem"];
+        };
+    };
+    restoreVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+                stage: components["parameters"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    part?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Sent to the pipeline */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    getChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatThread"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    sendChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    mode?: "auto" | "ask" | "plan";
+                    message: string;
+                    pointed_at?: string[];
+                    /** @description In a run's chat: the stage being looked at */
+                    stage?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The message and the reply */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+        };
+    };
+    applyChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    choice?: "all" | "here" | "just_this_run";
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    declineChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Declined */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    undoChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    stage?: number;
+                    part?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Undone */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listInbox: {

@@ -62,6 +62,10 @@ def requests_block(inp: StageInput) -> str:
     parts = []
     for r in inp.requests:
         line = f"- [{r.get('type')}] from {r.get('user', 'someone')}: {r.get('text', '')}".rstrip(": ")
+        if r.get("parts"):
+            line += "\n  change only: " + ", ".join(str(x) for x in r["parts"][:20]) + "; keep everything else as it is"
+        if (d := r.get("deviation")) and isinstance(d, dict):
+            line += "\n  approved deviation from the design system: " + str(d.get("what") or "")[:200]
         answers = r.get("answers")
         if answers:
             line += "\n  answers: " + json.dumps(answers)[:4000]
@@ -72,6 +76,16 @@ def requests_block(inp: StageInput) -> str:
             answers = json.dumps(r.get("answers") or "")
             parts.append(f"- [readiness answer] from {who}: {r.get('text', '')} {answers}")
     return data("requests", "\n".join(parts)) if parts else ""
+
+
+def requested_parts(inp: StageInput) -> set[str] | None:
+    """The parts the change requests name, or None if any request (or readiness answer) is for the whole stage."""
+    if inp.resolutions:
+        return None
+    asks = [r for r in inp.requests if r.get("text") and not r.get("answers")]
+    if not asks or any(not r.get("parts") for r in asks):
+        return None
+    return {str(p) for r in asks for p in r["parts"]}
 
 
 def product_of(inp: StageInput) -> dict:
@@ -101,15 +115,34 @@ KIND_TEXT = {
     "product": "a new product",
     "initiative": "an initiative: a bigger push toward a company goal, made of several features",
     "feature": "a feature of an existing product",
+    "change": "a change to a feature that's already built: revise its approved PRD (given as the pasted PRD) with the"
+    " change in the brief, keep everything the change doesn't touch, and say what changed",
+}
+
+CATEGORY_TEXT = {
+    "business": "Business growth",
+    "customers": "Customers",
+    "operations": "Operations",
+    "trust": "Trust and compliance",
+    "engineering": "Engineering quality",
 }
 
 
 def goal_titles(inp: StageInput) -> list[str]:
     """The company goal titles the PRD may name: the chosen one, or the options when none was chosen."""
     sc = scope_of(inp)
+    if typed := [g for g in sc.get("goals") or [] if isinstance(g, dict) and g.get("text")]:
+        # Goals people typed on New Run: the main one first; the PRD may name any of them.
+        typed.sort(key=lambda g: not g.get("main"))
+        return [str(g["text"]) for g in typed]
     if (g := sc.get("goal")) and g.get("title"):
         return [str(g["title"])]
     return [str(g["title"]) for g in sc.get("goal_options") or [] if isinstance(g, dict) and g.get("title")]
+
+
+def principles_of(inp: StageInput) -> list[dict]:
+    """The company's engineering principles: the bar every run's NFRs and tech decisions meet, not a goal to pick."""
+    return [p for p in scope_of(inp).get("principles") or [] if isinstance(p, dict) and p.get("title")]
 
 
 def scope_block(inp: StageInput) -> str:
@@ -118,13 +151,24 @@ def scope_block(inp: StageInput) -> str:
     if not sc:
         return ""
     lines = [f"this run is: {KIND_TEXT.get(sc.get('kind', ''), KIND_TEXT['feature'])}"]
-    if (g := sc.get("goal")) and g.get("title"):
+    typed = [g for g in sc.get("goals") or [] if isinstance(g, dict) and g.get("text")]
+    if typed:
+        lines.append("goals the person gave, by category (the main one is marked):")
+        for g in typed:
+            cat = CATEGORY_TEXT.get(str(g.get("category")), str(g.get("category")))
+            lines.append(f"- {cat}: {g['text']}" + (" (main goal)" if g.get("main") else ""))
+    elif (g := sc.get("goal")) and g.get("title"):
         lines.append(f"company goal it serves (chosen): {g['title']}" + (f" ({g['why']})" if g.get("why") else ""))
     elif opts := goal_titles(inp):
         lines.append("company goals, most important first (pick the one it serves): " + "; ".join(opts))
     if sc.get("markets"):
         lines.append("target markets: " + ", ".join(str(m) for m in sc["markets"][:10]))
-    return data("run_scope", "\n".join(lines)[:2000])
+    if prin := principles_of(inp):
+        lines.append("engineering principles (a bar to meet, not a goal; NFRs must be at least this strict):")
+        for p in prin[:10]:
+            bar = f" ({p['measure']}: {p['target']})" if p.get("measure") and p.get("target") else ""
+            lines.append(f"- {p['title']}{bar}")
+    return data("run_scope", "\n".join(lines)[:3000])
 
 
 def product_block(inp: StageInput) -> str:
@@ -150,8 +194,9 @@ def product_block(inp: StageInput) -> str:
 
 
 from .design import run_design  # noqa: E402
+from .design_steps import design_finish, design_prepare, design_section  # noqa: E402
 from .mrd import mrd_finish, mrd_prepare, mrd_section, run_mrd  # noqa: E402
-from .prd import prd_finish, prd_prepare, prd_section, run_prd  # noqa: E402
+from .prd import prd_finish, prd_prepare, prd_recheck, prd_section, run_prd  # noqa: E402
 
 HANDLERS = {"research-agent": run_mrd, "prd-reviewer": run_prd, "ux-designer": run_design}
 
@@ -163,7 +208,12 @@ class Steps:
     prepare: object
     section: object
     finish: object
+    recheck: object = None  # after a person's edit: the code checks again, no model call
 
 
 # Templates whose stage runs step by step, keyed by template id (the worker's StageDef.Template).
-STEPS = {"mrd": Steps(mrd_prepare, mrd_section, mrd_finish), "prd": Steps(prd_prepare, prd_section, prd_finish)}
+STEPS = {
+    "mrd": Steps(mrd_prepare, mrd_section, mrd_finish),
+    "prd": Steps(prd_prepare, prd_section, prd_finish, prd_recheck),
+    "design": Steps(design_prepare, design_section, design_finish),
+}

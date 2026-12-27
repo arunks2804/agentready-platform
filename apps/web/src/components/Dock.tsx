@@ -51,6 +51,10 @@ export interface DockProps {
   version: number;
   busy: boolean;
   composeRef?: React.RefObject<HTMLTextAreaElement | null>;
+  /** The chat box, in place of the Change and Ask box (MRD, PRD and Design). */
+  compose?: React.ReactNode;
+  /** Shown above the box: the chat's latest reply. */
+  tray?: React.ReactNode;
 }
 
 function useAutosize(ref: React.RefObject<HTMLTextAreaElement | null>, value: string) {
@@ -148,11 +152,12 @@ export function Dock(p: DockProps) {
   }
 
   const ApproveIcon = approval?.kind === "merge" ? GitMerge : approval?.kind === "promote" ? Rocket : Check;
-  const showCompose = p.canChange || p.canAsk;
+  const showCompose = p.canChange || p.canAsk || !!p.compose;
   if (!showCompose && !qs.length && !approval && !p.waitingOn) return null;
 
   return (
     <div className="dock" role="region" aria-label="Actions">
+      {p.tray}
       {qs.length > 0 && q && (
         <div className={`dock-tray${q.blocking ? " blocking" : ""}`}>
           <div className="tray-head">
@@ -260,6 +265,8 @@ export function Dock(p: DockProps) {
               Reject
             </button>
           </form>
+        ) : p.compose ? (
+          <div className="dock-chat">{p.compose}</div>
         ) : showCompose ? (
           <form
             className="dock-compose"

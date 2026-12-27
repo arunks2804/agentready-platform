@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 
+from .chat import chat_reply
 from .gateway import GatewayClient
 from .runner import AgentResult, run_json_agent
 from .schemas import ComponentEdit, ComponentSpec, DesignBrief, DesignSystemProposal, GapCheck, ProductBriefDraft
@@ -299,4 +300,5 @@ TASKS: dict[str, Callable[[dict, GatewayClient], Awaitable[AgentResult]]] = {
     "design_system.component_spec": component_spec,
     "design_system.gap_check": gap_check,
     "design_system.draft_product_brief": draft_product_brief,
+    "chat.reply": chat_reply,
 }

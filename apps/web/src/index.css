@@ -1060,3 +1060,24 @@ textarea.north-star-text { resize: vertical; }
 .se-remove { justify-self: start; }
 .se-row { display: flex; gap: 6px; align-items: center; }
 .se-list > .btn { justify-self: start; }
+
+/* The chat: one box with modes, @ to point at a part, proposals with their progress and undo. */
+.dock-chat { flex: 1; min-width: 0; }
+.chat-compose { position: relative; }
+.chat-compose .dock-compose { flex-wrap: wrap; }
+.chat-hint { display: flex; gap: 10px; align-items: center; padding: 6px 6px 0; }
+.chat-hint kbd { font: 500 11px/1 var(--sans); padding: 2px 4px; border-radius: 4px; background: var(--sunk); }
+.chat-at { position: absolute; bottom: calc(100% + 6px); left: 8px; z-index: 40; list-style: none; margin: 0; padding: 4px; min-width: 220px; max-height: 260px; overflow: auto; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow-1); }
+.chat-at button { width: 100%; text-align: left; border: none; background: none; padding: 7px 10px; border-radius: 8px; font: 500 13px/1.2 var(--sans); color: var(--ink); cursor: pointer; }
+.chat-at button:hover, .chat-at button[aria-selected="true"] { background: var(--lav-bg); color: var(--lav); }
+.chat-card { margin-top: 8px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); max-width: 72ch; }
+.chat-card.proposed { border-color: #d9cdf7; box-shadow: 0 0 0 3px #f4f0fe; }
+.chat-card .notice { margin: 8px 0 0; }
+.chat-changes { list-style: none; margin: 8px 0 4px; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.chat-changes li { display: flex; gap: 10px; align-items: baseline; font-size: 13.5px; }
+.chat-stage { flex: none; font: 600 11px/1 var(--sans); text-transform: uppercase; letter-spacing: 0.04em; padding: 4px 7px; border-radius: 6px; background: var(--sunk); color: var(--ink-2); }
+.chat-progress { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.chat-progress li { display: flex; gap: 8px; align-items: center; }
+.chat-undo { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line-2); }
+.chat-latest .tray-body { max-height: 36vh; }
+.chat-entry + .chat-entry { padding-top: 6px; border-top: 1px dashed var(--line-2); }

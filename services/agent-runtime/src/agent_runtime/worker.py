@@ -28,6 +28,7 @@ async def main() -> None:
             acts.stage_prepare,
             acts.stage_section,
             acts.stage_finish,
+            acts.stage_recheck,
             acts.ask_stage,
             acts.agent_task,
         ],

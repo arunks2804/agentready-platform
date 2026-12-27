@@ -24,10 +24,15 @@ import { useSession } from "../session";
 import { agentName, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
+import { ChatComposer, ChatThreadView, LatestReply, type EntryContext } from "./Chat";
+import { STAGE_LABEL, useChat, useChatSend } from "./chatHooks";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import type { ChatEntry, RunDetail } from "../api/client";
 import { MRDView, PRDView } from "./StageOutputs";
 import { isTemplatedMRD, MRD_SECTION_TITLES, type StageStep } from "../api/mrd";
 import { isTemplatedPRD, PRD_SECTION_TITLES } from "../api/prd";
 import { SectionsEditor } from "./SectionsEditor";
+import { MrdToProduct } from "./MrdToProduct";
 import { Avatar, ErrorBox, Loading, StatusPill } from "./ui";
 import { BuildView, CIView, DeployView, FixView, QAView, RepoReadinessView, SecurityView, TestsView, VerifyView } from "./views/BuildViews";
 import { TraceView } from "./views/common";
@@ -36,7 +41,21 @@ import { BreakdownView, DiscoveryView } from "./views/PlanViews";
 
 const DocEditor = lazy(() => import("./DocEditor"));
 
-type Tab = "output" | "readiness" | "trace" | "discussion" | "versions";
+type Tab = "output" | "readiness" | "trace" | "discussion" | "chat" | "versions";
+/** Stages with the chat; later ones keep the Change and Ask box until they're connected. */
+const CHAT_STAGES = new Set([0, 1, 2]);
+
+/** What @ can point at on a stage: its sections, requirement ids, or screens. */
+function partsOf(n: number, out: Record<string, unknown> | undefined): string[] {
+  if (!out) return [];
+  if (n === 0 && isTemplatedMRD(out)) return MRD_SECTION_TITLES.map(([, t]) => t);
+  if (n === 1 && isTemplatedPRD(out)) {
+    const reqs = (out.sections.requirements?.items ?? []).map((r) => r.id);
+    return [...PRD_SECTION_TITLES.map(([, t]) => t), ...reqs];
+  }
+  if (n === 2) return (((out.prototype as { screens?: { title: string }[] } | undefined)?.screens) ?? []).map((x) => x.title);
+  return [];
+}
 const ASKERS = ["pm", "tech-lead", "service-owner", "sre"];
 /** Stages whose output a person can edit here; code stages are edited in their pull request. */
 const EDITABLE = new Set([0, 1, 2, 3]);
@@ -47,6 +66,23 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const toast = useToast();
   const [tab, setTab] = useState<Tab>("output");
   const [section, setSection] = useState<string | null>(null);
+  const [pointed, setPointed] = useState<string[]>(() => new URLSearchParams(window.location.search).get("point")?.split(",").filter(Boolean) ?? []);
+  const chatHere = CHAT_STAGES.has(number) && !story;
+  const thread = `run.${runId}`;
+  const [params] = useSearchParams();
+  const navigate = useNavigate();
+  const [latestId, setLatestId] = useState<string | null>(params.get("reply"));
+  const chat = useChat(thread);
+  const runQ = useQuery({ queryKey: ["run", runId], queryFn: () => api.getRun(runId), enabled: chatHere });
+  const chatSend = useChatSend(thread, (e: ChatEntry) => {
+    const go = e.reply.goto;
+    if (go !== null && go !== undefined && go !== number) {
+      toast(`Moved you to the ${STAGE_LABEL[go]}: this change starts there`);
+      navigate(`/runs/${runId}?stage=${go}&reply=${e.id}`);
+      return;
+    }
+    setLatestId(e.id);
+  });
   const [draft, setDraft] = useState<string | BreakdownOutput | null>(null);
   // A templated MRD or PRD is edited section by section.
   const [secDraft, setSecDraft] = useState<Record<string, unknown> | null>(null);
@@ -149,10 +185,40 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
     const output = number === 0 ? { ...out, prd_draft: draft } : number === 1 ? { ...out, prd: draft } : number === 2 ? { ...out, doc: draft } : (draft as unknown as Record<string, unknown>);
     send.mutate({ kind: "edit", output: output as Record<string, unknown>, text: note || undefined });
   }
-  const onComment = canChange && !editing ? (sec: string) => {
-    setSection(sec);
+  const onComment = (chatHere ? canAsk : canChange) && !editing ? (sec: string) => {
+    if (chatHere) setPointed((p) => (p.includes(sec) ? p : [...p, sec]));
+    else setSection(sec);
     setTimeout(() => composeRef.current?.focus(), 30);
   } : undefined;
+  const entries = chat.data?.messages ?? [];
+  const ctx: EntryContext = {
+    thread,
+    run: runQ.data as RunDetail | undefined,
+    here: number,
+    onGoto: (n, parts) => navigate(`/runs/${runId}?stage=${n}${parts.length ? `&point=${encodeURIComponent(parts.join(","))}` : ""}`),
+    canChange: (n) => !finished && (has("pm") || has(stageRole(n))),
+  };
+  const latest = latestId ? entries.find((e) => e.id === latestId) : undefined;
+  const chatBox = chatHere ? (
+    <ChatComposer
+      canChange={canChange}
+      parts={partsOf(number, out)}
+      pointed={pointed}
+      setPointed={setPointed}
+      busy={chatSend.pending}
+      queued={chatSend.queued}
+      inputRef={composeRef}
+      label={`Message the chat about the ${STAGE_LABEL[number]}`}
+      onSend={(message, mode, pts) => chatSend.push({ message, mode, pointed_at: pts, stage: number })}
+      extra={
+        EDITABLE.has(number) && !!out && canChange && !["running", "checking"].includes(s.status) ? (
+          <button type="button" className="btn btn-sm btn-ghost" onClick={startEdit} title="Edit by hand">
+            Edit
+          </button>
+        ) : undefined
+      }
+    />
+  ) : undefined;
 
   const approveLabel =
     open?.kind === "merge"
@@ -224,7 +290,9 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
               ["output", "Output", null],
               ["readiness", "Readiness", report ? (report.ready ? { text: "✓", cls: "ok" } : { text: `${missing.length} missing`, cls: "warn" }) : null],
               ...(trace ? [["trace", "Trace", { text: String(trace.length), cls: "" }]] : []),
-              ["discussion", "Discussion", s.events.length ? { text: String(s.events.length), cls: "" } : null],
+              ...(chatHere
+                ? [["chat", "Chat", entries.length ? { text: String(entries.length), cls: entries.some((e) => e.status === "proposed") ? "warn" : "" } : null]]
+                : [["discussion", "Discussion", s.events.length ? { text: String(s.events.length), cls: "" } : null]]),
               ["versions", "Versions", s.versions.length ? { text: String(s.versions.length), cls: "" } : null],
             ] as [Tab, string, { text: string; cls: string } | null][]
           ).map(([t, label, badge]) => (
@@ -241,7 +309,24 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
           {tab === "readiness" && <ReadinessTab s={s} canResolve={canResolve} />}
           {tab === "trace" && trace && <TraceView steps={trace} />}
           {tab === "discussion" && <DiscussionTab s={s} asking={ask.isPending} error={ask.error} />}
-          {tab === "versions" && <VersionsTab runId={runId} s={s} />}
+          {tab === "chat" && (
+            <div style={{ maxWidth: 860 }}>
+              <ChatThreadView
+                entries={entries}
+                ctx={ctx}
+                thinking={chatSend.pending ? "…" : undefined}
+                empty={<p className="muted">No messages yet. Ask anything about the run, or say what to change: you see the change first, and nothing changes until you make it.</p>}
+              />
+              {chatSend.error ? <ErrorBox error={chatSend.error} /> : null}
+              {s.events.some((e) => ["ask", "change"].includes(e.kind)) && (
+                <details style={{ marginTop: 22 }}>
+                  <summary className="small muted">Questions and changes on this stage before the chat</summary>
+                  <DiscussionTab s={s} asking={false} error={null} />
+                </details>
+              )}
+            </div>
+          )}
+          {tab === "versions" && <VersionsTab runId={runId} s={s} canRestore={canChange && EDITABLE.has(number) && !story} />}
         </div>
       </section>
 
@@ -267,6 +352,18 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         version={s.current_version}
         busy={send.isPending || decide.isPending}
         composeRef={composeRef}
+        compose={chatBox}
+        tray={
+          chatHere && (latest || chatSend.pending) ? (
+            latest && !chatSend.pending ? (
+              <LatestReply e={latest} ctx={ctx} onClose={() => setLatestId(null)} />
+            ) : (
+              <div className="dock-tray chat-latest">
+                <div className="tray-head small muted">Thinking…</div>
+              </div>
+            )
+          ) : undefined
+        }
       />
     </>
   );
@@ -275,18 +372,20 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
 const STEP_LABEL: Record<StageStep["status"], string> = { pending: "Waiting", writing: "Writing", redoing: "Redoing", done: "Checked", kept: "Kept from the last version", failed: "Failed its checks" };
 
 /** A templated stage's steps while it runs: research, then each section written, checked and redone if needed. */
-export function StageSteps({ steps, failed }: { steps: StageStep[]; failed?: boolean }) {
+export function StageSteps({ steps, failed, design }: { steps: StageStep[]; failed?: boolean; design?: boolean }) {
   const done = steps.filter((x) => x.status === "done" || x.status === "kept").length;
   return (
     <div className="card card-pad stage-steps" aria-live="polite">
       <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
-        <div className="h2">{failed ? "A section failed its checks" : "Writing section by section"}</div>
+        <div className="h2">{failed ? (design ? "A step failed its checks" : "A section failed its checks") : design ? "Designing screen by screen" : "Writing section by section"}</div>
         <span className="tiny muted">
           {done} of {steps.length} done
         </span>
       </div>
       <p className="tiny muted" style={{ margin: "4px 0 12px" }}>
-        Each section is written on its own and checked before the next starts. A section that misses something is redone with what was missing, up to 2 times.
+        {design
+          ? "The screens are planned first, then the database, then each screen on its own, checked before the next starts. A screen that fails a check is redone with what was wrong, up to 2 times."
+          : "Each section is written on its own and checked before the next starts. A section that misses something is redone with what was missing, up to 2 times."}
       </p>
       <ol className="step-list">
         {steps.map((x) => (
@@ -341,7 +440,7 @@ function Output({
 }) {
   const steps = (s.steps ?? []) as StageStep[];
   const showSteps = steps.length > 0 && ["running", "checking", "failed"].includes(s.status);
-  if (showSteps) return <StageSteps steps={steps} failed={s.status === "failed"} />;
+  if (showSteps) return <StageSteps steps={steps} failed={s.status === "failed"} design={s.number === 2} />;
   if (!out)
     return (
       <div className="empty" style={{ textAlign: "left", display: "flex", gap: 18, alignItems: "center", padding: "36px 8px" }}>
@@ -359,7 +458,12 @@ function Output({
   const o = out as unknown;
   switch (s.number) {
     case 0:
-      return <MRDView out={o as MRDOutput} onComment={onComment} editor={editor} />;
+      return (
+        <>
+          {!editor && ["done", "waiting"].includes(s.status) && <MrdToProduct runId={runId} out={o as MRDOutput} />}
+          <MRDView out={o as MRDOutput} onComment={onComment} editor={editor} />
+        </>
+      );
     case 1:
       return (
         <PRDView
@@ -673,8 +777,18 @@ const EVENT_TEXT: Record<string, string> = {
   mode: "changed how the run proceeds",
 };
 
-function VersionsTab({ runId, s }: { runId: string; s: StageDetail }) {
+function VersionsTab({ runId, s, canRestore }: { runId: string; s: StageDetail; canRestore: boolean }) {
   const { api } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const restore = useMutation({
+    mutationFn: (version: number) => api.restoreVersion(runId, s.number, { version }),
+    onSuccess: (_r, version) => {
+      toast(`Restoring v${version} as v${latestOf(s) + 1}: later stages update to match`);
+      qc.invalidateQueries({ queryKey: ["stage", runId] });
+      qc.invalidateQueries({ queryKey: ["run", runId] });
+    },
+  });
   const latest = s.versions.length ? s.versions[s.versions.length - 1].version : 0;
   const [a, setA] = useState(Math.max(1, latest - 1));
   const [b, setB] = useState(latest);
@@ -702,9 +816,15 @@ function VersionsTab({ runId, s }: { runId: string; s: StageDetail }) {
               {v.reason && <div className="small muted">Because: “{v.reason}”</div>}
             </div>
             <span className="small muted num">{money(v.cost_usd)}</span>
+            {canRestore && v.version !== latest && (
+              <button type="button" className="btn btn-sm btn-ghost" disabled={restore.isPending} onClick={() => restore.mutate(v.version)} title={`Make a new version that copies v${v.version}; nothing is deleted`}>
+                <RotateCcw size={13} aria-hidden /> Restore v{v.version}
+              </button>
+            )}
           </li>
         ))}
       </ol>
+      {restore.isError && <ErrorBox error={restore.error} />}
       {latest > 1 && (
         <>
           <div className="row" style={{ margin: "26px 0 10px" }}>
@@ -738,6 +858,8 @@ function VersionsTab({ runId, s }: { runId: string; s: StageDetail }) {
     </div>
   );
 }
+
+const latestOf = (s: StageDetail) => (s.versions.length ? s.versions[s.versions.length - 1].version : 0);
 
 function DiffView({ a, b }: { a: string; b: string }) {
   const [all, setAll] = useState(false);

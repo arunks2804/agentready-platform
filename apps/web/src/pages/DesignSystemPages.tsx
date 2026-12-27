@@ -1,5 +1,6 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
+import { PageChat } from "../components/Chat";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Info, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Target, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -485,6 +486,16 @@ export function DesignSystemPage() {
       {tab === "maps" && <MapsTab work={work} editable={editable} onChange={change} onPreview={() => setTab("components")} />}
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} catalog={catalog} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
+
+      <div style={{ marginTop: 28 }}>
+        <PageChat
+          thread={`design-system.${d.id}`}
+          title={`Chat about ${d.name}`}
+          intro="Ask why the design system is the way it is, or what a change would affect. To change one component, open it under Components and use its Ask: you see the new settings next to the old before anything is saved."
+          placeholder={`Ask about ${d.name}…`}
+          canChange={has("design-lead")}
+        />
+      </div>
 
       {editable && (dirty || (draft && shown.state === "draft")) && tab !== "versions" && (
         <div className="save-bar" role="region" aria-label="Unsaved changes">

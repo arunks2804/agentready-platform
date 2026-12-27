@@ -64,6 +64,11 @@ export interface DesignOutput {
   /** The automatic design checks (real runs). */
   lint?: { ok: boolean; passed: string[]; issues: { rule: string; detail: string; severity: "high" | "medium" | "low" }[] };
   doc: string; // Markdown: approach, scope, risks. Edited in the WYSIWYG editor.
+  /** Design readiness, checked before any screen is written (step-by-step runs). */
+  readiness?: { verdict: "ready" | "ready_with_gaps" | "not_ready"; checks: { check: string; ok: boolean; note?: string }[] };
+  /** Which PRD requirements each screen supports; code checks every one has a screen or a reason. */
+  requirement_map?: { screen: string; id: string; covers: string[] }[];
+  not_on_screen?: { id: string; why: string }[];
   architecture: { nodes: ArchNode[]; edges: { from: string; to: string; label?: string; change?: "new" | "same" }[] };
   decisions: { id: string; title: string; status: "proposed" | "accepted"; context: string; decision: string; consequences: string[] }[];
   api_changes: { service: string; method: string; path: string; summary: string; change: "new" | "changed" | "removed" }[];

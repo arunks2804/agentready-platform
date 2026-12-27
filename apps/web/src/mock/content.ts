@@ -133,16 +133,32 @@ export function servicesInfo(): ServiceInfo[] {
 
 // ---------- 0 MRD and 1 PRD ----------
 /** The MRD as the template workflow writes it: every section, one checked step at a time. */
-export function mrdFor(title: string, brief: string): MRDOutput {
+/** A market entry for each new market, as the real MRD writes when a run enters markets the product doesn't serve. */
+const entryFor = (market: string) => ({
+  market,
+  localisation: `Receipts in the main languages of ${market}, with local date and number formats.`,
+  payments: `The payment methods most used in ${market}, shown by their local names on the receipt.`,
+  pricing: `Priced in the local currency, at or below what shops in ${market} pay for receipt tools today.`,
+  local_rules: `${market}'s record-keeping and consumer rules for receipts: what a receipt must show and how long it's kept.`,
+  devices: "Most customers open receipts on a phone; keep the email light and readable without images.",
+  local_competitors: ["Local receipt tools", "The payment terminal's own paper receipt"],
+  differences_within: `Big-city shops already send digital receipts; smaller towns in ${market} still mostly print.`,
+  sources: ["S4"],
+});
+
+export function mrdFor(title: string, brief: string, newMarkets: string[] = [], knownPersonas: string[] = []): MRDOutput {
   const legacy = legacyMrdFor(title, brief);
+  const mrd = templatedMrd(title, brief);
+  if (newMarkets.length) mrd.market_entry = { markets: newMarkets.map(entryFor) };
+  for (const p of mrd.personas.personas) p.reused = knownPersonas.includes(p.name);
   return {
     ...legacy,
     // The PRD stage writes the PRD now; the MRD no longer drafts one.
     prd_draft: undefined,
     prd_title: undefined,
     assumptions: undefined,
-    template: { id: "mrd", version: 1 },
-    mrd: templatedMrd(title, brief) as unknown as MRDOutput["mrd"],
+    template: { id: "mrd", version: 2 },
+    mrd: mrd as unknown as MRDOutput["mrd"],
     sources: [...legacy.sources, ...TEMPLATED_SOURCES_EXTRA],
     queries: [...legacy.queries, "online merchants Germany France Netherlands count", "receipt tools pricing small business", "EU e-invoicing rules 2026 merchants"],
   };

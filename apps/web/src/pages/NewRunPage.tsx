@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowRight, Box, Check, Eye, FileText, Flag, Globe, Layers, Lightbulb, Link2, Package, Puzzle, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
+import { ArrowRight, Plus, PencilLine, X, Box, Check, Eye, FileText, Flag, Globe, Layers, Lightbulb, Link2, Package, Puzzle, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CreateRun, Mode, RunKind, StartFrom } from "../api/client";
@@ -9,6 +9,9 @@ import { useSession } from "../session";
 import { STAGES } from "../stages";
 import { useToast } from "../toast";
 import { parseMarkets, readPrefill } from "../newRunLink";
+import { PageChat } from "../components/Chat";
+import type { ChatEntry } from "../api/client";
+import { GOAL_CATEGORIES, type GoalCategory } from "../api/standards";
 
 const MAX_PRD = 200_000;
 const MAX_BRIEF = 5000;
@@ -19,7 +22,10 @@ const KINDS: { key: RunKind; title: string; text: string; Icon: typeof Eye }[] =
   { key: "product", title: "A new product", text: "Something new to the company. Usually starts with market research.", Icon: Box },
   { key: "initiative", title: "An initiative", text: "A bigger push toward a company goal, made of several features.", Icon: Layers },
   { key: "feature", title: "A feature", text: "One feature of an existing product. Most go straight to the PRD.", Icon: Puzzle },
+  { key: "change", title: "A change to a feature", text: "Change something already built. Revises its approved PRD instead of writing a new one.", Icon: PencilLine },
 ];
+
+type TypedGoal = { category: GoalCategory; text: string; main: boolean };
 
 const STARTS: { key: StartFrom; title: string; text: string; Icon: typeof Eye }[] = [
   { key: "idea", title: "Research the market first", text: "The Research Agent searches the web and writes the MRD section by section (market size, segments, personas and more). Then the PRD is written from it.", Icon: Search },
@@ -53,7 +59,9 @@ export function NewRunPage() {
   const [titleTyped, setTitleTyped] = useState(false); // once people type a title, the PRD no longer fills it
   const setTitle = (t: string) => (setTitleRaw(t), setTitleTyped(true));
   const [brief, setBrief] = useState(pre.idea ?? "");
-  const [goalId, setGoalId] = useState(pre.goal ?? "");
+  const [typedGoals, setTypedGoals] = useState<TypedGoal[]>([]);
+  const [goalPrefilled, setGoalPrefilled] = useState(!pre.goal);
+  const [featureId, setFeatureId] = useState(pre.feature ?? "");
   const [marketsText, setMarketsText] = useState(pre.markets?.join(", ") ?? "");
   const [prd, setPrdRaw] = useState(PRD_TEMPLATE);
   const setPrd = (text: string) => {
@@ -66,12 +74,23 @@ export function NewRunPage() {
   const products = useQuery({ queryKey: ["products"], queryFn: api.listProducts });
   const systems = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
   const company = useQuery({ queryKey: ["company"], queryFn: api.getCompany });
-  const goals = company.data?.goals ?? [];
+  const goals = (company.data?.goals ?? []).filter((g) => g.category !== "engineering");
+  const principles = (company.data?.goals ?? []).filter((g) => g.category === "engineering");
+  // A link that names a company goal (such as from a chat) adds it as the main goal, once the goals have loaded.
+  if (!goalPrefilled && company.data) {
+    const g = company.data.goals.find((x) => x.id === pre.goal);
+    if (g) setTypedGoals([{ category: g.category && g.category !== "engineering" ? g.category : "business", text: g.title, main: true }]);
+    setGoalPrefilled(true);
+  }
+  const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.listRuns() });
   const origin = useQuery({ queryKey: ["run", pre.fromRun], queryFn: () => api.getRun(pre.fromRun!), enabled: !!pre.fromRun });
   const [productId, setProductId] = useState(pre.product ?? "");
   const product = products.data?.find((p) => p.id === productId);
   const kind: RunKind = kindPicked ?? (product?.kind === "new" ? "product" : "feature");
-  const startFrom: StartFrom = startPicked ?? suggestedStart(kind);
+  const isChange = kind === "change";
+  // Features of this product that can be changed: its runs whose PRD was approved.
+  const features = (runs.data ?? []).filter((r) => (!productId || r.product_id === productId) && (r.current_stage ?? 0) > 1);
+  const startFrom: StartFrom = isChange ? "brief" : (startPicked ?? suggestedStart(kind));
   const markets = parseMarkets(marketsText);
   const fromIdea = startFrom !== "prd";
   const productDS = product?.design_system && systems.data?.find((d) => d.id === product.design_system!.id);
@@ -94,11 +113,16 @@ export function NewRunPage() {
   function submit(e: FormEvent) {
     e.preventDefault();
     if (!ok) return;
-    const body: CreateRun = { title: title.trim(), start_from: startFrom, mode, kind };
+    const body: CreateRun = { start_from: startFrom, mode, kind };
+    if (title.trim()) body.title = title.trim(); // optional: the server names it from the idea
     if (productId) body.product_id = productId;
-    if (fromIdea) body.brief = brief.trim();
+    if (isChange) {
+      body.feature = featureId;
+      body.brief = brief.trim(); // the server starts it from the feature's approved PRD
+    } else if (fromIdea) body.brief = brief.trim();
     else body.prd = prd;
-    if (goalId) body.goal_id = goalId;
+    const filled = typedGoals.filter((g) => g.text.trim()).map((g) => ({ category: g.category, text: g.text.trim(), ...(g.main ? { main: true } : {}) }));
+    if (filled.length) body.goals = filled;
     if (markets.length) body.markets = markets;
     if (pre.fromRun || pre.note) body.origin = { ...(pre.fromRun ? { run_id: pre.fromRun } : {}), ...(pre.note ? { note: pre.note } : {}) };
     if (mode === "custom") body.pause_after = pauseAfter;
@@ -110,11 +134,44 @@ export function NewRunPage() {
   const needsProduct = (products.data?.length ?? 0) > 0 && !productId;
   const ok =
     !needsProduct &&
-    !!title.trim() &&
-    (fromIdea ? brief.trim().length >= 10 && brief.length <= MAX_BRIEF : !!prd.trim() && !untouched && prd.length <= MAX_PRD);
-  const missing = needsProduct ? "Pick the product" : !title.trim() ? "Give it a title" : fromIdea ? (brief.trim().length < 10 ? "Describe the idea" : "") : untouched ? "Fill in the PRD" : "";
+    (isChange
+      ? !!featureId && !!brief.trim() && brief.length <= MAX_BRIEF
+      : fromIdea
+        ? brief.trim().length >= 10 && brief.length <= MAX_BRIEF
+        : !!prd.trim() && !untouched && prd.length <= MAX_PRD);
+  const missing = needsProduct
+    ? "Pick the product"
+    : isChange
+      ? !featureId
+        ? "Pick the feature to change"
+        : !brief.trim()
+          ? "Say what should change"
+          : ""
+      : fromIdea
+        ? brief.trim().length < 10
+          ? "Describe the idea"
+          : ""
+        : untouched
+          ? "Fill in the PRD"
+          : "";
+  const setGoal = (i: number, patch: Partial<TypedGoal>) =>
+    setTypedGoals((gs) => gs.map((g, j) => (j === i ? { ...g, ...patch } : patch.main ? { ...g, main: false } : g)));
   const suggested = suggestedStart(kind);
 
+  // The chat fills in the form from what people type; they check it and start.
+  const fill = (e: ChatEntry) => {
+    const nr = e.reply.new_run;
+    if (!nr) return;
+    if (nr.kind === "change" && nr.feature_run) {
+      setKindPicked("change");
+      setFeatureId(nr.feature_run);
+    } else if (nr.kind && nr.kind !== "change") setKindPicked(nr.kind);
+    if (nr.start) setStartPicked(nr.start);
+    if (nr.title) setTitleRaw(nr.title);
+    if (nr.idea) setBrief(nr.idea);
+    if (nr.markets?.length) setMarketsText(nr.markets.join(", "));
+    toast("Filled in from the chat: check it, then start");
+  };
   return (
     <form onSubmit={submit} className="page-narrow" onKeyDown={(e) => e.key === "Enter" && (e.metaKey || e.ctrlKey) && submit(e)}>
       <div className="crumbs">
@@ -132,6 +189,18 @@ export function NewRunPage() {
           {pre.fromRun && <>{" · "}<Link to={`/runs/${pre.fromRun}`}>{origin.data?.title ?? "Open that run"}</Link></>}
         </p>
       )}
+
+      <div style={{ marginTop: 22 }}>
+        <PageChat
+          thread="new-run"
+          title="Describe it in your own words"
+          intro="Say what you want to build, for whom and where. The chat works out what kind of run it is and fills in the form below; you check it and start."
+          placeholder="For example: let gyms in India book trainers, for people aged 18 to 50…"
+          canChange={has("pm")}
+          onReply={fill}
+          ctx={{ fillsForm: true }}
+        />
+      </div>
 
       <div className="card card-pad stack" style={{ marginTop: 28, gap: 8 }}>
         <label className="stack" style={{ gap: 6 }} htmlFor="product">
@@ -164,6 +233,18 @@ export function NewRunPage() {
         ))}
       </div>
 
+      {isChange ? (
+        <div className="card card-pad stack" style={{ marginTop: 18, gap: 8 }}>
+          <label className="stack" style={{ gap: 6 }} htmlFor="feature">
+            <span className="small" style={{ fontWeight: 500 }}>Which feature?</span>
+            <select id="feature" className="input" value={featureId} onChange={(e) => setFeatureId(e.target.value)}>
+              <option value="" disabled>Pick a feature</option>
+              {features.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
+            </select>
+          </label>
+          <span className="tiny muted">{features.length ? "The run starts from the feature's approved PRD: the agent changes only what you ask, keeps the rest, and the run shows what changed." : "No feature of this product has an approved PRD yet."}</span>
+        </div>
+      ) : (<>
       <h2 className="h2" style={{ marginTop: 26 }}>
         How should it start?
       </h2>
@@ -180,14 +261,23 @@ export function NewRunPage() {
           </button>
         ))}
       </div>
+      </>)}
 
       <div className="card card-pad" style={{ marginTop: 18 }}>
         <label className="visually-hidden" htmlFor="title">
           Title
         </label>
-        <input id="title" className="input input-title" placeholder="Untitled run" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} autoFocus />
+        <input id="title" className="input input-title" placeholder="Title (optional)" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={200} aria-describedby="title-help" />
+        <p id="title-help" className="tiny muted" style={{ margin: "4px 0 0" }}>Left empty, the run is named from {fromIdea ? "the idea" : "the PRD's first heading"}.</p>
         <div className="divider" />
-        {fromIdea ? (
+        {isChange ? (
+          <>
+            <label className="field" htmlFor="brief" style={{ marginTop: 0 }}>
+              What should change?
+            </label>
+            <textarea id="brief" className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="For example: show the receipt number on every receipt and let merchants search by it." />
+          </>
+        ) : fromIdea ? (
           <>
             <label className="field" htmlFor="brief" style={{ marginTop: 0 }}>
               The idea
@@ -231,14 +321,37 @@ export function NewRunPage() {
       </div>
 
       <div className="card card-pad stack" style={{ marginTop: 18, gap: 14 }}>
-        <label className="stack" style={{ gap: 6 }} htmlFor="goal">
-          <span className="small" style={{ fontWeight: 500 }}><Flag size={14} aria-hidden style={{ verticalAlign: -2 }} /> Which company goal does it serve?</span>
-          <select id="goal" className="input" value={goalId} onChange={(e) => setGoalId(e.target.value)} aria-describedby="goal-help">
-            <option value="">Let the agent pick</option>
-            {goals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
-          </select>
-          <span id="goal-help" className="tiny muted">Optional. Left to the agent, it picks the goal this serves most and says which.</span>
-        </label>
+        <div className="stack" style={{ gap: 8 }} role="group" aria-labelledby="goals-label">
+          <span id="goals-label" className="small" style={{ fontWeight: 500 }}><Flag size={14} aria-hidden style={{ verticalAlign: -2 }} /> What should it achieve?</span>
+          {typedGoals.map((g, i) => (
+            <div key={i} className="row goal-row" style={{ gap: 8 }}>
+              <select className="input" style={{ width: "auto" }} aria-label={`Goal ${i + 1} category`} value={g.category} onChange={(e) => setGoal(i, { category: e.target.value as GoalCategory })}>
+                {GOAL_CATEGORIES.filter((c) => c.key !== "engineering").map((c) => <option key={c.key} value={c.key}>{c.label}</option>)}
+              </select>
+              <input className="input grow" aria-label={`Goal ${i + 1}`} value={g.text} maxLength={200} placeholder={GOAL_CATEGORIES.find((c) => c.key === g.category)!.hint} onChange={(e) => setGoal(i, { text: e.target.value })} />
+              <label className="check tiny" title="The goal the PRD measures success by">
+                <input type="radio" name="main-goal" checked={g.main} onChange={() => setGoal(i, { main: true })} /> Main
+              </label>
+              <button type="button" className="tb" aria-label={`Remove goal ${i + 1}`} onClick={() => setTypedGoals((gs) => gs.filter((_, j) => j !== i))}><X size={14} /></button>
+            </div>
+          ))}
+          <div className="row-wrap" style={{ gap: 6 }}>
+            {typedGoals.length < 10 && (
+              <button type="button" className="btn btn-sm" onClick={() => setTypedGoals((gs) => [...gs, { category: "business", text: "", main: gs.length === 0 }])}>
+                <Plus size={13} aria-hidden /> Add a goal
+              </button>
+            )}
+            {goals.filter((g) => !typedGoals.some((t) => t.text === g.title)).slice(0, 5).map((g) => (
+              <button key={g.id} type="button" className="chip" title={g.why} onClick={() => setTypedGoals((gs) => [...gs, { category: g.category ?? "business", text: g.title, main: gs.length === 0 }])}>
+                <Plus size={12} aria-hidden /> {g.title}
+              </button>
+            ))}
+          </div>
+          <span className="tiny muted">
+            Optional. Type your own or add a company goal. Left empty, the agent picks the company goal this serves most and says which.
+            {principles.length > 0 && <> Every run also meets the engineering principles ({principles.map((p) => p.title).join(", ")}): they set the bar for the NFRs.</>}
+          </span>
+        </div>
         <label className="stack" style={{ gap: 6 }} htmlFor="markets">
           <span className="small" style={{ fontWeight: 500 }}><Globe size={14} aria-hidden style={{ verticalAlign: -2 }} /> Which markets?</span>
           <input id="markets" className="input" value={marketsText} onChange={(e) => setMarketsText(e.target.value)} placeholder="For example: India, UK" aria-describedby="markets-help" />

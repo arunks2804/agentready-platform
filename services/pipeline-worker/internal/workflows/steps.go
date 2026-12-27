@@ -18,6 +18,7 @@ const (
 	ActStagePrepare = "stage_prepare"
 	ActStageSection = "stage_section"
 	ActStageFinish  = "stage_finish"
+	ActStageRecheck = "stage_recheck" // a person's edit: work out the code checks again, no model call
 	// MaxSectionAttempts is the first try plus two redos with the problems found.
 	MaxSectionAttempts = 3
 )

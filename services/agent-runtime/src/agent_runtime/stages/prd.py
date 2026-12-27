@@ -24,7 +24,7 @@ from ..prd_sections import (
 from ..runner import AgentOutputError, run_json_agent
 from ..schemas import PRDReview, PRDSection
 from ..specs import SpecError, load_spec
-from . import Deps, StageInput, StageResult, data, goal_titles, product_block, requests_block
+from . import Deps, StageInput, StageResult, data, goal_titles, product_block, requested_parts, requests_block
 from .mrd import _call
 
 MAX_PRD_CHARS = 200_000
@@ -47,6 +47,19 @@ def section_key(title: str) -> str | None:
     return None
 
 
+def part_section(part: str) -> str | None:
+    """The PRD section a pointed-at part is in: a section key or title, or an id such as FR-04 or C2."""
+    p = str(part).strip()
+    if re.fullmatch(r"NFR-?\d+", p, re.I):
+        return "nfr"
+    if re.fullmatch(r"FR-?\d+", p, re.I):
+        return "requirements"
+    if re.fullmatch(r"C\d+", p, re.I):
+        return "solution"
+    keys = {s["key"] for s in load_prd_template()["sections"]}
+    return p if p in keys else section_key(p)
+
+
 def _answers(inp: StageInput) -> list[dict]:
     out = []
     for r in inp.requests:
@@ -59,10 +72,21 @@ def _answers(inp: StageInput) -> list[dict]:
 def _redo(inp: StageInput, prev: dict) -> set[str] | None:
     """Sections a revision must rewrite, or None for all of them. Answers to review questions touch only their sections;
     a change request, a readiness answer or anything we can't place touches everything."""
-    if any(r.get("text") and not r.get("answers") for r in inp.requests) or inp.resolutions:
+    asks = [r for r in inp.requests if r.get("text") and not r.get("answers")]
+    if inp.resolutions:
         return None
-    by_q = {_norm(q.get("question", "")): q.get("section", "") for q in (prev.get("review") or {}).get("questions", [])}
     keys: set[str] = set()
+    if asks:
+        # A chat change that points at parts rewrites only those sections; any other change rewrites everything.
+        parts = requested_parts(inp)
+        if parts is None:
+            return None
+        for p in parts:
+            k = part_section(p)
+            if k is None:
+                return None
+            keys.add(k)
+    by_q = {_norm(q.get("question", "")): q.get("section", "") for q in (prev.get("review") or {}).get("questions", [])}
     for a in _answers(inp):
         k = section_key(by_q.get(_norm(a["question"]), ""))
         if k is None:
@@ -264,3 +288,25 @@ def source_prd(inp: StageInput) -> str:
     """The PRD text a later stage works from (kept for callers that want the Markdown)."""
     stages = inp.inputs.get("stages") or {}
     return prd_markdown(stages.get("1") or stages.get(1)) or str(inp.inputs.get("prd") or "")
+
+
+def prd_recheck(inp: StageInput) -> dict:
+    """A person edited the PRD: work out product readiness again from what they wrote. No model call; the reviewer's
+    questions stay as they were until the next agent revision."""
+    out = dict(inp.previous or {})
+    sections = out.get("sections")
+    if not isinstance(sections, dict) or not sections:
+        return out
+    stages = inp.inputs.get("stages") or {}
+    mrd_out = stages.get("0") or stages.get(0) or {}
+    if isinstance(mrd_out, str):
+        try:
+            mrd_out = json.loads(mrd_out)
+        except ValueError:
+            mrd_out = {}
+    try:
+        out["readiness"] = readiness(sections, mrd_of(mrd_out), out.get("review"))
+        out["assumptions"] = all_assumptions(sections)
+    except (KeyError, TypeError, ValueError):
+        return dict(inp.previous or {})  # an edit the checks can't read: keep it as written
+    return out
