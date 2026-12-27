@@ -38,6 +38,8 @@ Rules:
 - Use only facts from the brief, the MRD, the pasted PRD and the product. Where something is unknown, write a
   reasonable assumption and list it in `assumptions` (the reviewer will ask about it). Never present a guess as fact.
 - Name the company and product only as the brief or the product names them; write for that product's users.
+- `run_scope` says what the run is (a new product, an initiative or a feature), the company goal it serves (or the goals to pick from) and the target markets. Fit the section to it: a feature names the product's existing users first; target markets show up in users, requirements, non-functional needs and compliance.
+- With no MRD (the PRD comes straight from an idea), don't invent market figures. Put anything you inferred, such as personas or baselines, in `assumptions` so the PM can confirm it.
 - Requirements: one behaviour each ("The system shall ..."), and acceptance outcomes a person can observe, with
   numbers instead of words like "fast", "easy" or "appropriate". Priority is the PM's view of importance (P1 must,
   P2 should, P3 could); every requirement is designed either way.

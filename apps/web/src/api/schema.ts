@@ -973,11 +973,12 @@ export interface components {
         CreateRun: {
             title: string;
             /**
+             * @description idea: research the market first (MRD, then PRD). brief: straight to the PRD, written from the idea. prd: a PRD you supply.
              * @default prd
              * @enum {string}
              */
-            start_from: "idea" | "prd";
-            /** @description The idea, when start_from is idea */
+            start_from: "idea" | "brief" | "prd";
+            /** @description The idea, when start_from is idea or brief */
             brief?: string;
             /** @description PRD in Markdown, when start_from is prd */
             prd?: string;
@@ -985,6 +986,40 @@ export interface components {
             pause_after?: number[];
             /** @description The product it's for. The run keeps a snapshot of the product and its combined design system. */
             product_id?: string;
+            kind?: components["schemas"]["RunKind"];
+            /** @description The company goal it serves. Empty: the agents pick one and say which. */
+            goal_id?: string;
+            /** @description Target markets, such as India. Empty: the agents work them out. */
+            markets?: string[];
+            origin?: components["schemas"]["RunOrigin"];
+        };
+        /**
+         * @description product: a new product. initiative: a bigger push toward a company goal, with several features. feature: one feature. Defaults to product for a product with no code yet, otherwise feature.
+         * @enum {string}
+         */
+        RunKind: "product" | "initiative" | "feature";
+        /** @description Where the run came from, such as a chat in another run that suggested starting it. */
+        RunOrigin: {
+            run_id?: string;
+            note?: string;
+        };
+        /** @description What the run is and what it serves. Missing on runs started before it existed, which read as features. */
+        RunScope: {
+            kind: components["schemas"]["RunKind"];
+            /** @description The company goal chosen when the run started, copied so later edits to the goals don't change it. */
+            goal?: {
+                id: string;
+                title: string;
+                why?: string;
+            };
+            /** @description With no goal chosen, the company's goals (most important first) for the agents to pick from. */
+            goal_options?: {
+                id: string;
+                title: string;
+                why?: string;
+            }[];
+            markets?: string[];
+            origin?: components["schemas"]["RunOrigin"];
         };
         Control: {
             /** @enum {string} */
@@ -1001,7 +1036,7 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             current_stage: number;
             /** @enum {string} */
-            start_from: "idea" | "prd";
+            start_from: "idea" | "brief" | "prd";
             mode: components["schemas"]["Mode"];
             pause_after: number[];
             paused: boolean;
@@ -1011,6 +1046,7 @@ export interface components {
             cost_usd: number;
             /** @description Empty for a run without a product */
             product_id?: string;
+            scope?: components["schemas"]["RunScope"];
         };
         /** @enum {string} */
         StageStatus: "pending" | "checking" | "needs_input" | "running" | "waiting" | "done" | "stale" | "rejected" | "failed" | "skipped";

@@ -24,7 +24,7 @@ from ..prd_sections import (
 from ..runner import AgentOutputError, run_json_agent
 from ..schemas import PRDReview, PRDSection
 from ..specs import SpecError, load_spec
-from . import Deps, StageInput, StageResult, data, product_block, requests_block
+from . import Deps, StageInput, StageResult, data, goal_titles, product_block, requests_block
 from .mrd import _call
 
 MAX_PRD_CHARS = 200_000
@@ -88,8 +88,11 @@ async def prd_prepare(inp: StageInput, deps: Deps) -> dict:
     prev = inp.previous or {}
     prev_secs = prev.get("sections") if isinstance(prev.get("sections"), dict) else {}
     pasted = "" if mrd else str(inp.inputs.get("prd") or "")[:MAX_PRD_CHARS]
-    if not mrd and not pasted and not prev_secs:
-        raise AgentOutputError("there's no MRD or PRD to write the PRD from")
+    brief = str(inp.inputs.get("brief") or "")
+    # "Straight to the PRD": no MRD and no supplied PRD, so it's written from the idea, the product and the goal.
+    from_idea = not mrd and not pasted and bool(brief.strip())
+    if not mrd and not pasted and not from_idea and not prev_secs:
+        raise AgentOutputError("there's no MRD, PRD or idea to write the PRD from")
 
     keep: dict = {}
     if prev_secs:
@@ -100,8 +103,10 @@ async def prd_prepare(inp: StageInput, deps: Deps) -> dict:
     answered = list(prev.get("answered") or []) + _answers(inp)
     ctx = {
         "title": str(inp.inputs.get("title") or prev.get("title") or "Untitled"),
-        "brief": str(inp.inputs.get("brief") or ""),
+        "brief": brief,
         "product": product_block(inp),
+        "from_idea": from_idea,
+        "goals": goal_titles(inp),
         "mrd": mrd,
         "sources": [
             {"id": s.get("id"), "title": s.get("title", ""), "url": s.get("url", "")}
@@ -132,6 +137,11 @@ def _context_text(ctx: dict) -> str:
             body += "\n\n" + data("sources", "\n".join(f"{s['id']}: {s['title']} ({s['url']})" for s in ctx["sources"]))
     if ctx.get("pasted_prd"):
         body += "\n\n" + data("pasted_prd", ctx["pasted_prd"][:30000])
+    if ctx.get("from_idea"):
+        body += (
+            "\n\nThere is no MRD: write from the idea, the product and the company goal. Don't invent market numbers."
+            " Anything you infer that research would normally settle (personas, baselines, rules) goes in assumptions."
+        )
     return body
 
 
@@ -170,7 +180,9 @@ async def prd_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: di
             "call": None,
         }
     ids = {s["id"] for s in ctx.get("sources") or [] if s.get("id")}
-    out, probs = check_section(key, r.output, done, ctx.get("mrd") or {}, ids)
+    out, probs = check_section(
+        key, r.output, done, ctx.get("mrd") or {}, ids, goals=ctx.get("goals"), from_idea=bool(ctx.get("from_idea"))
+    )
     return {"key": key, "ok": not probs, "output": out, "problems": probs, "call": _call(r)}
 
 
@@ -211,7 +223,7 @@ async def prd_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> Stag
         "answered": ctx.get("answered") or [],
         "assumptions": all_assumptions(sections),
         "words": len(md.split()),
-        "from": "mrd" if ctx.get("mrd") else "pasted_prd",
+        "from": "mrd" if ctx.get("mrd") else ("idea" if ctx.get("from_idea") else "pasted_prd"),
     }
     qs = review.output.get("questions", [])
     blocking = sum(1 for q in qs if q.get("blocking"))

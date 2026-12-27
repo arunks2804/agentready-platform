@@ -11,6 +11,7 @@ import type {
   Readiness,
   ReadinessItem,
   RunDetail,
+  RunScope,
   Stage,
   StageDetail,
   StageEvent,
@@ -22,6 +23,7 @@ import type { Look } from "../api/standards";
 import { STAGES } from "../stages";
 import * as C from "./content";
 import { MRD_STEPS } from "./mrdTemplated";
+import type { TemplatedPRD } from "../api/prd";
 import { PRD_STEPS } from "./prdTemplated";
 import { createStandardsApi } from "./standardsApi";
 
@@ -166,8 +168,17 @@ export function createMockApi(currentUser: () => string): Api {
         const prev = ((latest(m, key)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
         const fresh = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
         const answered = [...prev.filter((p) => !fresh.some((a) => a.question === p.question)), ...fresh];
+        const out = C.prdOutput(m.run.title, v, answered);
+        const goal = m.run.scope?.goal?.title ?? m.run.scope?.goal_options?.[0]?.title;
+        if (goal && "sections" in out) (out as TemplatedPRD).sections.goals.company_goal = goal;
+        if (m.run.start_from === "brief" && "sections" in out) {
+          const t = out as TemplatedPRD;
+          t.from = "idea";
+          t.sections.users.assumptions = [...t.sections.users.assumptions, "There's no MRD: Lena, Tom and Amira are assumed from the idea and the product. Confirm them."];
+          t.assumptions = [...t.assumptions, t.sections.users.assumptions.at(-1)!];
+        }
         return {
-          output: C.prdOutput(m.run.title, v, answered),
+          output: out,
           summary:
             v > 1
               ? `PRD: revised 3 of 14 sections, 9 requirements (5 P1), 4 capabilities; readiness 100%, ready for design; 1 question (0 blocking)`
@@ -231,7 +242,7 @@ export function createMockApi(currentUser: () => string): Api {
         // The MRD and PRD run as template steps: show each section written and checked, as the workflow would.
         const done = Math.min(1, 1 - (m.sim.until - now) / RUN_MS[sn]);
         const s = st(m, m.sim.key);
-        s.steps = sn === 0 ? mrdSteps(done) : prdSteps(done, s.current_version > 0);
+        s.steps = sn === 0 ? mrdSteps(done) : prdSteps(done, s.current_version > 0, m.run.start_from);
       }
       if (!m.sim || m.run.paused || now < m.sim.until) continue;
       const { key, step, reason } = m.sim;
@@ -294,7 +305,8 @@ export function createMockApi(currentUser: () => string): Api {
 
   /** The PRD's steps at a point in its run. A revision from answers keeps the sections the answers don't touch;
    * the first version redoes Requirements once, the way a real check sends a vague requirement back. */
-  function prdSteps(progress: number, revision: boolean): Stage["steps"] {
+  function prdSteps(progress: number, revision: boolean, from: RunDetail["start_from"] = "idea"): Stage["steps"] {
+    const reading = from === "brief" ? "Reading the idea" : from === "prd" ? "Reading your PRD" : "Reading the MRD";
     const redo = new Set(["goals", "requirements", "summary"]);
     const work = PRD_STEPS.filter((x) => !revision || redo.has(x.key) || x.key === "research" || x.key === "finish");
     const slots = work.length + (revision ? 0 : 1);
@@ -310,7 +322,7 @@ export function createMockApi(currentUser: () => string): Api {
       else if (span === 2 && at >= start + 1) state.set(x.key, { key: x.key, title: x.title, status: "redoing", attempts: 2, problems: ["FR-03: 'fast' isn't testable; say how much with a number: 'Receipts arrive fast'"] });
       else state.set(x.key, { key: x.key, title: x.title, status: "writing", attempts: 1 });
     }
-    return PRD_STEPS.map((x) => state.get(x.key) ?? { key: x.key, title: x.title, status: "kept" as const });
+    return PRD_STEPS.map((x) => state.get(x.key) ?? { key: x.key, title: x.title, status: "kept" as const }).map((x) => (x.key === "research" ? { ...x, title: reading } : x));
   }
 
   function checkpoint(m: MockRun, key: string) {
@@ -375,7 +387,7 @@ export function createMockApi(currentUser: () => string): Api {
   function newRun(input: CreateRun & { created_by?: string; minsAgo?: number }): MockRun {
     const idea = input.start_from === "idea";
     const run: RunDetail = {
-      id: uid(), title: input.title, status: "running", current_stage: idea ? 0 : 1, start_from: idea ? "idea" : "prd",
+      id: uid(), title: input.title, status: "running", current_stage: idea ? 0 : 1, start_from: input.start_from ?? "prd",
       mode: input.mode ?? "review", pause_after: input.pause_after ?? [], paused: false, created_by: input.created_by ?? currentUser(),
       created_at: iso(input.minsAgo ?? 0), cost_usd: 0, prd: input.prd ?? "", brief: input.brief ?? "", stages: [],
     };
@@ -454,6 +466,29 @@ export function createMockApi(currentUser: () => string): Api {
 
   // ---------- the API ----------
   const standards = createStandardsApi(() => USER_ROLES[currentUser()] ?? [], currentUser);
+
+  /** What a new run is and serves, the way platform-api works it out: the kind follows the product unless chosen,
+   * a chosen goal is copied in, otherwise the company's goals are kept for the agent to pick from. */
+  async function scopeFor(body: CreateRun, product?: Record<string, unknown>): Promise<RunScope> {
+    const kind = body.kind ?? (product?.kind === "new" ? "product" : "feature");
+    if (!["product", "initiative", "feature"].includes(kind)) throw fail(400, "kind must be product, initiative or feature");
+    const goals = (await standards.getCompany()).goals.map(({ id, title, why }) => ({ id, title, why }));
+    const scope: RunScope = { kind };
+    if (body.goal_id) {
+      const g = goals.find((x) => x.id === body.goal_id);
+      if (!g) throw fail(400, "that company goal doesn't exist");
+      scope.goal = g;
+    } else if (goals.length) scope.goal_options = goals;
+    const markets: string[] = [];
+    for (const raw of body.markets ?? []) {
+      const t = raw.trim();
+      if (t && !markets.some((x) => x.toLowerCase() === t.toLowerCase())) markets.push(t);
+    }
+    if (markets.length > 10) throw fail(400, "at most 10 markets");
+    if (markets.length) scope.markets = markets;
+    if (body.origin?.run_id || body.origin?.note) scope.origin = body.origin;
+    return scope;
+  }
   const ok = async <T,>(v: T) => {
     await latency();
     return clone(v);
@@ -508,6 +543,7 @@ export function createMockApi(currentUser: () => string): Api {
         m.run.product_id = body.product_id;
         m.run.product = product;
       }
+      m.run.scope = await scopeFor(body, product);
       start(m);
       return ok(m.run);
     },

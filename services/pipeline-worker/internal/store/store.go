@@ -62,13 +62,16 @@ func (s *Store) SetStageSteps(ctx context.Context, in activities.SetStageStepsIn
 
 func (s *Store) LoadInputs(ctx context.Context, in activities.LoadInputsInput) (activities.Inputs, error) {
 	out := activities.Inputs{Stages: map[int]json.RawMessage{}}
-	var product []byte
-	err := s.DB.QueryRow(ctx, `SELECT title, start_from, brief, prd, product FROM runs WHERE id=$1`, in.RunID).
-		Scan(&out.Title, &out.StartFrom, &out.Brief, &out.PRD, &product)
+	var product, scope []byte
+	err := s.DB.QueryRow(ctx, `SELECT title, start_from, brief, prd, product, scope FROM runs WHERE id=$1`, in.RunID).
+		Scan(&out.Title, &out.StartFrom, &out.Brief, &out.PRD, &product, &scope)
 	if err != nil {
 		return out, fmt.Errorf("load run: %w", err)
 	}
 	out.Product = StripUploads(product)
+	if len(scope) > 0 {
+		out.Scope = scope
+	}
 	if len(in.Deps) == 0 {
 		return out, nil
 	}

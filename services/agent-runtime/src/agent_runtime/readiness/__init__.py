@@ -149,6 +149,13 @@ async def _prd_present(ctx: Context, _req: dict) -> tuple[bool, str]:
     p = ctx.prd_text().strip()
     if not p and ctx.stage == 1 and mrd_of(ctx.stage_output(0)):
         return True, "The PRD will be written from the MRD."
+    if (
+        not p
+        and ctx.stage == 1
+        and ctx.inputs.get("start_from") == "brief"
+        and str(ctx.inputs.get("brief") or "").strip()
+    ):
+        return True, "The PRD will be written straight from the idea."
     return bool(
         p
     ), f"PRD has {len(p.split())} words." if p else "There is no PRD: none was supplied and none was drafted."

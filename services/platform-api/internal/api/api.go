@@ -133,6 +133,11 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		Mode       string `json:"mode"`
 		PauseAfter []int  `json:"pause_after"`
 		ProductID  string `json:"product_id"`
+		// What the run is and what it serves; all optional.
+		Kind    string     `json:"kind"`
+		GoalID  string     `json:"goal_id"`
+		Markets []string   `json:"markets"`
+		Origin  *runOrigin `json:"origin"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -148,10 +153,10 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	case in.Title == "" || len([]rune(in.Title)) > maxTitle:
 		problem(w, http.StatusBadRequest, "invalid title", "title must be 1 to 200 characters")
 		return
-	case in.StartFrom != "idea" && in.StartFrom != "prd":
-		problem(w, http.StatusBadRequest, "invalid start", "start_from must be idea or prd")
+	case in.StartFrom != "idea" && in.StartFrom != "brief" && in.StartFrom != "prd":
+		problem(w, http.StatusBadRequest, "invalid start", "start_from must be idea (research the market first), brief (straight to the PRD) or prd")
 		return
-	case in.StartFrom == "idea" && (len(strings.TrimSpace(in.Brief)) < 10 || len([]rune(in.Brief)) > maxBrief):
+	case in.StartFrom != "prd" && (len(strings.TrimSpace(in.Brief)) < 10 || len([]rune(in.Brief)) > maxBrief):
 		problem(w, http.StatusBadRequest, "invalid brief", "an idea needs a brief of 10 to 5,000 characters")
 		return
 	case in.StartFrom == "prd" && (strings.TrimSpace(in.PRD) == "" || len([]rune(in.PRD)) > maxPRD):
@@ -169,9 +174,14 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		s.docError(w, "that product", err)
 		return
 	}
+	scope, err := s.runScope(r.Context(), in.Kind, in.GoalID, in.Markets, in.Origin, snapshot)
+	if err != nil {
+		s.docError(w, "the run's scope", err)
+		return
+	}
 	id := uuid.NewString()
 	run, err := s.Store.CreateRun(r.Context(), db.NewRun{ID: id, Title: in.Title, StartFrom: in.StartFrom, Brief: in.Brief,
-		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot})
+		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot, Scope: scope})
 	if err != nil {
 		s.internal(w, "create run", err)
 		return
@@ -184,6 +194,101 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, run)
+}
+
+// runOrigin is where a run came from, such as a chat in another run that suggested starting it.
+type runOrigin struct {
+	RunID string `json:"run_id,omitempty"`
+	Note  string `json:"note,omitempty"`
+}
+
+// runScope is what a run is and what it serves. The kind defaults to "product" for a product with no code yet and to
+// "feature" otherwise. A chosen company goal is copied in (id, title and why) so later edits to the goals don't change
+// a run in flight; with none chosen, the agents pick one from the company's goals and say which.
+func (s *Server) runScope(ctx context.Context, kind, goalID string, markets []string, origin *runOrigin, product json.RawMessage) (json.RawMessage, error) {
+	if kind == "" {
+		var p struct {
+			Kind string `json:"kind"`
+		}
+		_ = json.Unmarshal(product, &p)
+		kind = "feature"
+		if p.Kind == "new" {
+			kind = "product"
+		}
+	}
+	if kind != "product" && kind != "initiative" && kind != "feature" {
+		return nil, st.ErrBadRequest("kind must be product, initiative or feature")
+	}
+	out := map[string]any{"kind": kind}
+	var clean []string
+	seen := map[string]bool{}
+	for _, m := range markets {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[strings.ToLower(m)] {
+			continue
+		}
+		if len([]rune(m)) > 60 {
+			return nil, st.ErrBadRequest("a market name is at most 60 characters")
+		}
+		seen[strings.ToLower(m)] = true
+		clean = append(clean, m)
+	}
+	if len(clean) > 10 {
+		return nil, st.ErrBadRequest("at most 10 markets")
+	}
+	if len(clean) > 0 {
+		out["markets"] = clean
+	}
+	if origin != nil && (origin.RunID != "" || origin.Note != "") {
+		if len(origin.RunID) > 64 || len([]rune(origin.Note)) > 200 {
+			return nil, st.ErrBadRequest("origin is too long")
+		}
+		out["origin"] = origin
+	}
+	goals, err := s.companyGoals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if goalID != "" {
+		for _, g := range goals {
+			if g.ID == goalID {
+				out["goal"] = g
+			}
+		}
+		if out["goal"] == nil {
+			return nil, st.ErrBadRequest("that company goal doesn't exist")
+		}
+	} else if len(goals) > 0 {
+		out["goal_options"] = goals // the agents pick the one it serves and say which
+	}
+	return json.Marshal(out)
+}
+
+type companyGoal struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
+	Why   string `json:"why,omitempty"`
+}
+
+// companyGoals are the company's goals, most important first; empty when it has none or there's no document store.
+func (s *Server) companyGoals(ctx context.Context) ([]companyGoal, error) {
+	if s.Docs == nil {
+		return nil, nil
+	}
+	raw, err := s.Docs.GetDoc(ctx, st.KindCompany, companyID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var c struct {
+		Goals []companyGoal `json:"goals"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, err
+	}
+	return c.Goals, nil
 }
 
 // productSnapshot is what a run keeps of its product: who it's for and its combined design system at the start.

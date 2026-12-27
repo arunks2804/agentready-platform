@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, FileText, Lightbulb, Package, Pause, Play, SlidersHorizontal, Zap } from "lucide-react";
+import type { ReactNode } from "react";
+import { Eye, FileText, Flag, Globe, Lightbulb, Link2, Package, Pause, Play, Search, SlidersHorizontal, Zap } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import type { Control, Mode, RunDetail } from "../api/client";
+import type { Control, Mode, RunDetail, RunScope } from "../api/client";
 import type { BreakdownOutput, Story } from "../api/outputs";
 import { Markdown } from "../components/Markdown";
 import { StagePanel } from "../components/StagePanel";
@@ -84,9 +85,10 @@ export function RunDetailPage() {
             <StatusPill status={run.status} />
             {run.paused && <StatusPill status="paused" />}
             <span>
-              {run.start_from === "idea" ? <Lightbulb aria-hidden /> : <FileText aria-hidden />} Started from {run.start_from === "idea" ? "an idea" : "a PRD"} by {run.created_by} · {ago(run.created_at)}
+              {START_ICON[run.start_from]} {RUN_KIND[run.scope?.kind ?? "feature"]}, {START_TEXT[run.start_from]} by {run.created_by} · {ago(run.created_at)}
             </span>
             <RunProduct product={run.product} />
+            <RunScopeMeta scope={run.scope} />
             {hasStories && <span>{plural(stories.length, "story", "stories")}</span>}
             <span className="num">{money(run.cost_usd)} so far</span>
           </div>
@@ -117,8 +119,8 @@ export function RunDetailPage() {
       <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
 
       <details className="card card-pad" style={{ marginTop: 18 }}>
-        <summary style={{ cursor: "pointer", fontWeight: 500 }}>{run.start_from === "idea" ? "The idea, as written" : "The PRD, as supplied"}</summary>
-        <div style={{ marginTop: 14 }}>{run.start_from === "idea" ? <p className="lead">{run.brief}</p> : <Markdown text={run.prd} />}</div>
+        <summary style={{ cursor: "pointer", fontWeight: 500 }}>{run.start_from !== "prd" ? "The idea, as written" : "The PRD, as supplied"}</summary>
+        <div style={{ marginTop: 14 }}>{run.start_from !== "prd" ? <p className="lead">{run.brief}</p> : <Markdown text={run.prd} />}</div>
       </details>
     </div>
   );
@@ -203,6 +205,34 @@ function RunControls({ run }: { run: RunDetail }) {
 type RunProductSnapshot = { id?: string; name?: string; look?: { design_system?: { name?: string; version?: number } } };
 
 /** The product the run is for, and the design system version its look was taken from when it started. */
+const RUN_KIND: Record<RunScope["kind"], string> = { product: "New product", initiative: "Initiative", feature: "Feature" };
+const START_TEXT: Record<RunDetail["start_from"], string> = { idea: "researched from an idea", brief: "straight to the PRD from an idea", prd: "from a PRD" };
+const START_ICON: Record<RunDetail["start_from"], ReactNode> = { idea: <Search aria-hidden />, brief: <Lightbulb aria-hidden />, prd: <FileText aria-hidden /> };
+
+/** The company goal it serves, its markets, and where it came from. Nothing for older runs. */
+function RunScopeMeta({ scope }: { scope?: RunScope }) {
+  if (!scope) return null;
+  return (
+    <>
+      {scope.goal && (
+        <span title={scope.goal.why}>
+          <Flag aria-hidden /> Goal: {scope.goal.title}
+        </span>
+      )}
+      {!!scope.markets?.length && (
+        <span>
+          <Globe aria-hidden /> {scope.markets.join(", ")}
+        </span>
+      )}
+      {scope.origin?.run_id && (
+        <span>
+          <Link2 aria-hidden /> <Link to={`/runs/${scope.origin.run_id}`}>{scope.origin.note || "From another run"}</Link>
+        </span>
+      )}
+    </>
+  );
+}
+
 function RunProduct({ product }: { product?: Record<string, unknown> }) {
   const p = product as RunProductSnapshot | undefined;
   if (!p?.id) return null;

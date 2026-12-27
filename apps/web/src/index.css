@@ -340,6 +340,9 @@ a.item:hover, .item.hoverable:hover, .item.sel { background: var(--surface-2); }
 
 /* choice cards (new run) */
 .choices { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.choices-3 { grid-template-columns: repeat(3, 1fr); }
+.choice-tag { display: inline-flex; margin: 0 0 6px; font-size: 11px; }
+.origin-note { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; padding: 8px 12px; border-radius: var(--r); background: var(--grad-soft); width: fit-content; }
 .choice { position: relative; text-align: left; padding: 20px; border: 1.5px solid var(--line); border-radius: var(--r-lg); background: var(--surface); cursor: pointer; font: inherit; color: inherit; transition: border-color 0.15s, box-shadow 0.2s, transform 0.15s var(--ease); }
 .choice:hover { border-color: #d6cfc4; transform: translateY(-1px); }
 .choice[aria-pressed="true"] { border-color: transparent; background: linear-gradient(var(--surface), var(--surface)) padding-box, var(--grad) border-box; box-shadow: 0 14px 30px -20px #d6246e; }

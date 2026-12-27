@@ -11,7 +11,7 @@ export interface PRDSections {
     alternatives: { option: string; why_not: string }[];
     assumptions: string[];
   };
-  goals: { initiative: string; goals: { goal: string; metric: string; baseline: string; target: string; by: string }[]; assumptions: string[] };
+  goals: { initiative: string; company_goal?: string; goals: { goal: string; metric: string; baseline: string; target: string; by: string }[]; assumptions: string[] };
   users: {
     personas: { name: string; role: string; primary: boolean; needs: string }[];
     roles: { role: string; can: string[]; cannot: string[] }[];
@@ -57,7 +57,7 @@ export interface TemplatedPRD extends PRDOutput {
   sections: PRDSections;
   readiness: PRDReadiness;
   assumptions: string[];
-  from: "mrd" | "pasted_prd";
+  from: "mrd" | "pasted_prd" | "idea";
 }
 
 export const isTemplatedPRD = (o: unknown): o is TemplatedPRD =>

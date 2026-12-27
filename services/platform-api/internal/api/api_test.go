@@ -212,6 +212,50 @@ func TestCreateRunFromIdea(t *testing.T) {
 	require.Equal(t, "autopilot", or.started[0].Mode)
 }
 
+func TestCreateRunStraightToThePRDKeepsItsScope(t *testing.T) {
+	st, or, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "WhatsApp receipts", "start_from": "brief",
+		"brief": "Merchants want to send receipts by WhatsApp", "product_id": "merchant-dashboard", "goal_id": "trust",
+		"markets": []string{"India", " india ", "UK"}, "origin": map[string]any{"run_id": runID, "note": "Suggested in a chat"}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Equal(t, "brief", or.started[0].StartFrom)
+	var scope struct {
+		Kind string `json:"kind"`
+		Goal struct {
+			ID, Title string
+		} `json:"goal"`
+		Markets []string `json:"markets"`
+		Origin  struct {
+			RunID string `json:"run_id"`
+		} `json:"origin"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[0].Scope, &scope))
+	require.Equal(t, "feature", scope.Kind, "an existing product's run defaults to a feature")
+	require.Equal(t, "Merchants trust us with their money", scope.Goal.Title, "the goal is copied in")
+	require.Equal(t, []string{"India", "UK"}, scope.Markets, "markets are trimmed and de-duplicated")
+	require.Equal(t, runID, scope.Origin.RunID)
+}
+
+func TestARunForANewProductIsAProductByDefault(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Bloomwell", "start_from": "idea", "brief": "A wellness app for busy parents", "product_id": "bloomwell-app"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var sc struct {
+		Kind        string `json:"kind"`
+		GoalOptions []struct {
+			ID string `json:"id"`
+		} `json:"goal_options"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[0].Scope, &sc))
+	require.Equal(t, "product", sc.Kind)
+	require.Len(t, sc.GoalOptions, 4, "with no goal chosen, the agents get the company's goals to pick from")
+
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Push", "start_from": "idea", "brief": "Cut support costs by a third", "kind": "initiative"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(st.created[1].Scope, &sc))
+	require.Equal(t, "initiative", sc.Kind)
+}
+
 func TestCreateRunNeedsPMRole(t *testing.T) {
 	_, or, h := setup()
 	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs", "viewer", map[string]any{"title": "x", "prd": "y"}).Code)
@@ -221,14 +265,18 @@ func TestCreateRunNeedsPMRole(t *testing.T) {
 func TestCreateRunValidation(t *testing.T) {
 	_, or, h := setup()
 	for name, body := range map[string]any{
-		"no title":        map[string]any{"title": "", "prd": "x"},
-		"no prd":          map[string]any{"title": "t", "prd": "  "},
-		"short brief":     map[string]any{"title": "t", "start_from": "idea", "brief": "short"},
-		"bad start":       map[string]any{"title": "t", "start_from": "dream", "prd": "x"},
-		"bad mode":        map[string]any{"title": "t", "prd": "x", "mode": "yolo"},
-		"bad stage":       map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{99}},
-		"duplicate stage": map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{1, 1}},
-		"unknown field":   map[string]any{"title": "t", "prd": "x", "evil": true},
+		"no title":         map[string]any{"title": "", "prd": "x"},
+		"no prd":           map[string]any{"title": "t", "prd": "  "},
+		"short brief":      map[string]any{"title": "t", "start_from": "idea", "brief": "short"},
+		"bad start":        map[string]any{"title": "t", "start_from": "dream", "prd": "x"},
+		"brief, no idea":   map[string]any{"title": "t", "start_from": "brief", "brief": " "},
+		"bad kind":         map[string]any{"title": "t", "prd": "x", "kind": "epic"},
+		"unknown goal":     map[string]any{"title": "t", "prd": "x", "goal_id": "world-peace"},
+		"too many markets": map[string]any{"title": "t", "prd": "x", "markets": []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}},
+		"bad mode":         map[string]any{"title": "t", "prd": "x", "mode": "yolo"},
+		"bad stage":        map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{99}},
+		"duplicate stage":  map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{1, 1}},
+		"unknown field":    map[string]any{"title": "t", "prd": "x", "evil": true},
 	} {
 		require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs", "pm", body).Code, name)
 	}

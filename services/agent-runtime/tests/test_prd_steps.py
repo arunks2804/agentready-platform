@@ -6,7 +6,7 @@ import json
 
 from mrd_fixture import SECTIONS as MRD
 from prd_fixture import PRD_SECTIONS
-from test_activities import REVIEW, Gw, PreflightInput, acts, run
+from test_activities import REVIEW, Gw, PreflightInput, RunStageInput, acts, run
 
 from agent_runtime.activities import StepInput
 from agent_runtime.prd_sections import (
@@ -157,3 +157,65 @@ async def test_a_change_request_rewrites_every_section():
 async def test_preflight_passes_when_the_prd_will_be_written_from_the_mrd():
     rep = await run(acts().preflight, PreflightInput("r1", 1, "prd-reviewer", {"prd": "", "stages": {"0": MRD_OUT}}))
     assert next(i for i in rep["items"] if i["id"] == "prd.present")["status"] == "pass"
+
+
+# ---------- what the run is: straight from the idea, and the company goal ----------
+
+GOAL = "Merchants trust us with their money"
+
+
+def test_goals_must_name_the_company_goal_exactly():
+    sec = copy.deepcopy(PRD_SECTIONS["goals"])
+    p = check_section("goals", sec, done_before("goals"), MRD, IDS, goals=[GOAL])[1]
+    assert any(GOAL in x for x in p), "no company goal named"
+    sec["company_goal"] = "merchants trust us with their money"
+    assert check_section("goals", sec, done_before("goals"), MRD, IDS, goals=[GOAL])[1] == []
+    sec["company_goal"] = "Make money"
+    p = check_section("goals", sec, done_before("goals"), MRD, IDS, goals=[GOAL, "Cut run cost"])[1]
+    assert p and "'Cut run cost'" in p[0], "with options, it lists them"
+    assert check_section("goals", copy.deepcopy(PRD_SECTIONS["goals"]), done_before("goals"), MRD, IDS)[1] == []
+
+
+def test_from_an_idea_the_users_are_assumptions():
+    sec = copy.deepcopy(PRD_SECTIONS["users"])
+    p = check_section("users", sec, done_before("users"), {}, IDS, from_idea=True)[1]
+    assert p and "assumptions" in p[0]
+    sec["assumptions"] = ["Sam, Jo and Ali are assumed from the idea"]
+    assert check_section("users", sec, done_before("users"), {}, IDS, from_idea=True)[1] == []
+
+
+async def test_a_prd_can_be_written_straight_from_the_idea():
+    def reply(content: str) -> dict:
+        key = json.loads(content.split("<section>", 1)[1].split("</section>", 1)[0])["key"]
+        sec = copy.deepcopy(PRD_SECTIONS[key])
+        if key == "goals":
+            sec["company_goal"] = GOAL
+        if key == "users" and "<problems>" in content:
+            sec["assumptions"] = ["The personas are assumed from the idea"]
+        return sec
+
+    gw = Gw({"prd-section-writer": reply})
+    scope = {"kind": "feature", "goal": {"id": "trust", "title": GOAL}, "markets": ["India", "UK"]}
+    inputs = {
+        "brief": "Merchants want to send receipts by WhatsApp",
+        "start_from": "brief",
+        "title": "WhatsApp receipts",
+    }
+    out = await run(
+        acts(gw).run_stage, RunStageInput("r1", 1, "prd-reviewer", {**inputs, "stages": {}, "scope": scope})
+    )
+    o = out["output"]
+    assert o["from"] == "idea"
+    first = gw.sent["prd-section-writer"][0]
+    assert "There is no MRD" in first and "<run_scope>" in first
+    assert "a feature of an existing product" in first and "target markets: India, UK" in first and GOAL in first
+    users = [m for m in gw.sent["prd-section-writer"] if '"key": "users"' in m]
+    assert len(users) == 2 and "assumptions" in users[1], "the users are redone until they're marked as assumptions"
+    assert o["sections"]["goals"]["company_goal"] == GOAL and f"**Company goal:** {GOAL}" in o["prd"]
+
+
+async def test_preflight_lets_a_straight_to_prd_run_start():
+    inputs = {"brief": "Merchants want to send receipts by WhatsApp", "start_from": "brief", "stages": {}}
+    out = await run(acts().preflight, PreflightInput("r1", 1, "prd-reviewer", inputs))
+    present = next(i for i in out["items"] if i["id"] == "prd.present")
+    assert present["status"] == "pass" and "straight from the idea" in present["evidence"]

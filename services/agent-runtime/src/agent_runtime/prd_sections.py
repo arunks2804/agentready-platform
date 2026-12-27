@@ -66,6 +66,7 @@ class Goal(BaseModel):
 
 class Goals(Section):
     initiative: str = Field(min_length=5, max_length=400)
+    company_goal: str = Field(default="", max_length=200)
     goals: list[Goal] = Field(min_length=2, max_length=8)
 
 
@@ -324,8 +325,20 @@ def mrd_of(mrd_output: dict | None) -> dict:
     return m if isinstance(m, dict) and "personas" in m else {}
 
 
-def check_section(key: str, raw: dict, done: dict, mrd: dict, source_ids: set[str]) -> tuple[dict | None, list[str]]:
+def check_section(
+    key: str,
+    raw: dict,
+    done: dict,
+    mrd: dict,
+    source_ids: set[str],
+    *,
+    goals: list[str] | None = None,
+    from_idea: bool = False,
+) -> tuple[dict | None, list[str]]:
     """Validates one section and checks it against the sections already written and the MRD.
+
+    goals are the company goal titles the PRD may name (the chosen one, or the options); from_idea means there's no
+    MRD or supplied PRD, so the users are inferred from the idea and must be listed as assumptions.
 
     Returns the cleaned section and an empty list, or None and the problems to send back to the agent."""
     try:
@@ -345,6 +358,22 @@ def check_section(key: str, raw: dict, done: dict, mrd: dict, source_ids: set[st
                 problems.append(
                     f"Goal {g['goal']!r}: the target must be a number (for example 'under 15 minutes', '30%')."
                 )
+    if key == "goals" and goals:
+        named = _norm(sec.get("company_goal", ""))
+        if named not in {_norm(g) for g in goals}:
+            if len(goals) == 1:
+                problems.append(f"Set company_goal to the company goal this serves, exactly: {goals[0]!r}.")
+            else:
+                problems.append(
+                    "Set company_goal to the one company goal this serves most, exactly as written: "
+                    + ", ".join(repr(g) for g in goals)
+                    + "."
+                )
+    if key == "users" and from_idea and not sec.get("assumptions"):
+        problems.append(
+            "There's no MRD, so these users come from the idea: list each persona you inferred in assumptions "
+            "(for example 'Lena, a shop owner, is assumed from the idea'), so the PM can confirm them."
+        )
     if key == "users" and mrd:
         names = {_norm(p["name"]) for p in sec["personas"]}
         for p in mrd.get("personas", {}).get("personas", []):
@@ -538,6 +567,8 @@ def render_markdown(title: str, s: dict) -> str:
         out += [""]
     if g := s.get("goals"):
         out += ["## Initiative and goals", f"**Initiative:** {g['initiative']}", ""]
+        if g.get("company_goal"):
+            out += [f"**Company goal:** {g['company_goal']}", ""]
         out += [
             _table(
                 ["Goal", "Metric", "Baseline", "Target", "By"],

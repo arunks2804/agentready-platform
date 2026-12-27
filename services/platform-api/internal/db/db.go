@@ -86,6 +86,9 @@ type Run struct {
 	CreatedAt    time.Time `json:"created_at"`
 	CostUSD      float64   `json:"cost_usd"`
 	ProductID    string    `json:"product_id"`
+	// Scope is what the run is (kind), the company goal it serves, its markets and where it came from; nil for older
+	// runs, which read as features.
+	Scope json.RawMessage `json:"scope,omitempty"`
 }
 
 type Stage struct {
@@ -186,6 +189,7 @@ type NewRun struct {
 	PauseAfter                                   []int
 	ProductID                                    string
 	Product                                      json.RawMessage // snapshot; nil for a run without a product
+	Scope                                        json.RawMessage // kind, goal, markets, origin
 }
 
 // StageNames are stage 0 (MRD, optional) and the 13 stages, in order.
@@ -194,12 +198,16 @@ var StageNames = []string{"MRD", "PRD", "Design", "Breakdown", "Service discover
 
 type Store struct{ Pool *pgxpool.Pool }
 
-const runCols = `id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd, product_id`
+const runCols = `id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd, product_id, scope`
 
 func scanRun(row pgx.Row, extra ...any) (Run, error) {
 	var r Run
-	dest := append([]any{&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.StartFrom, &r.Mode, &r.PauseAfter, &r.Paused, &r.CreatedBy, &r.CreatedAt, &r.CostUSD, &r.ProductID}, extra...)
+	var scope []byte
+	dest := append([]any{&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.StartFrom, &r.Mode, &r.PauseAfter, &r.Paused, &r.CreatedBy, &r.CreatedAt, &r.CostUSD, &r.ProductID, &scope}, extra...)
 	err := row.Scan(dest...)
+	if len(scope) > 0 {
+		r.Scope = scope
+	}
 	return r, err
 }
 
@@ -213,9 +221,9 @@ func (s *Store) CreateRun(ctx context.Context, n NewRun) (Run, error) {
 		first = 0
 	}
 	return scanRun(s.Pool.QueryRow(ctx, `
-		INSERT INTO runs (id, title, prd, brief, start_from, mode, pause_after, status, current_stage, created_by, product_id, product)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10,$11) RETURNING `+runCols,
-		n.ID, n.Title, n.PRD, n.Brief, n.StartFrom, n.Mode, pa, first, n.User, n.ProductID, nullJSON(n.Product)))
+		INSERT INTO runs (id, title, prd, brief, start_from, mode, pause_after, status, current_stage, created_by, product_id, product, scope)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10,$11,$12) RETURNING `+runCols,
+		n.ID, n.Title, n.PRD, n.Brief, n.StartFrom, n.Mode, pa, first, n.User, n.ProductID, nullJSON(n.Product), nullJSON(n.Scope)))
 }
 
 // nullJSON stores an empty snapshot as SQL NULL.

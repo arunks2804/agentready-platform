@@ -57,7 +57,7 @@ var DefaultPauseAfter = []int{0, 1, 2, 3, 6, 11, 12}
 type RunInput struct {
 	RunID      string       `json:"run_id"`
 	Title      string       `json:"title"`
-	StartFrom  string       `json:"start_from"` // idea | prd
+	StartFrom  string       `json:"start_from"` // idea (MRD first) | brief (straight to the PRD) | prd
 	Brief      string       `json:"brief"`
 	PRD        string       `json:"prd"`
 	Mode       string       `json:"mode"` // review | autopilot | custom

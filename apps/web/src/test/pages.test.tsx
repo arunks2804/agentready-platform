@@ -99,26 +99,61 @@ describe("Runs", () => {
 });
 
 describe("New run", () => {
-  const open = () => {
-    const api = fakeApi({ createRun: vi.fn().mockResolvedValue({ id: "r9" }) });
-    renderWith(<NewRunPage />, { api, path: "/runs/new", route: "/runs/new" });
+  const GOALS = [
+    { id: "trust", title: "Merchants trust us with their money", why: "" },
+    { id: "cost", title: "Cut run cost", why: "" },
+  ];
+  const open = (path = "/runs/new") => {
+    const api = fakeApi({
+      createRun: vi.fn().mockResolvedValue({ id: "r9" }),
+      getCompany: vi.fn().mockResolvedValue({ name: "Nova", goals: GOALS, constraints: [], team: [], scale: "" }),
+      getRun: vi.fn().mockResolvedValue({ id: "r1", title: "Payment receipts" }),
+    });
+    renderWith(<NewRunPage />, { api, path, route: "/runs/new" });
     return api;
   };
 
-  it("starts from an idea in review mode by default", async () => {
+  it("a feature goes straight to the PRD in review mode by default", async () => {
     const api = open();
     const start = screen.getByRole("button", { name: "Start run" });
     expect(start).toBeDisabled();
+    expect(screen.getByRole("button", { name: /A feature/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Straight to the PRD/ })).toHaveAttribute("aria-pressed", "true");
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
     await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
     await userEvent.click(start);
-    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "idea", mode: "review", brief: "Merchants can't send receipts for payments." });
+    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "brief", mode: "review", kind: "feature", brief: "Merchants can't send receipts for payments." });
     expect(await screen.findByText("navigated")).toBeInTheDocument();
+  });
+
+  it("an initiative suggests market research first, with the goal and markets it serves", async () => {
+    const api = open();
+    await userEvent.click(screen.getByRole("button", { name: /An initiative/ }));
+    const research = screen.getByRole("button", { name: /Research the market first/ });
+    expect(research).toHaveAttribute("aria-pressed", "true");
+    expect(within(research).getByText(/Suggested for an initiative/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Title"), "Sports programmes");
+    await userEvent.type(screen.getByLabelText("The idea"), "Offer sports programmes to people who play sports.");
+    await userEvent.selectOptions(await screen.findByLabelText(/Which company goal/), "trust");
+    await userEvent.type(screen.getByLabelText(/Which markets/), "India, UK; india");
+    expect(within(screen.getByLabelText("Markets")).getAllByText(/India|UK/)).toHaveLength(2);
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ kind: "initiative", start_from: "idea", goal_id: "trust", markets: ["India", "UK"] }));
+  });
+
+  it("opens filled in from a link, such as a chat suggesting a new feature", async () => {
+    const api = open("/runs/new?kind=feature&from=brief&title=WhatsApp%20receipts&idea=Send%20receipts%20by%20WhatsApp%20too&markets=India&origin_run=r1&origin_note=Suggested%20in%20a%20chat");
+    expect(screen.getByLabelText("Title")).toHaveValue("WhatsApp receipts");
+    expect(screen.getByLabelText("The idea")).toHaveValue("Send receipts by WhatsApp too");
+    expect(screen.getByText(/Suggested in a chat/)).toBeInTheDocument();
+    expect(await screen.findByRole("link", { name: "Payment receipts" })).toHaveAttribute("href", "/runs/r1");
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ start_from: "brief", markets: ["India"], origin: { run_id: "r1", note: "Suggested in a chat" } }));
   });
 
   it("starts from a PRD; the untouched template is refused", async () => {
     const api = open();
-    await userEvent.click(screen.getByRole("button", { name: /A PRD/ }));
+    await userEvent.click(screen.getByRole("button", { name: /I have a PRD/ }));
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
     const prd = screen.getByLabelText("PRD (Markdown)") as HTMLTextAreaElement;
     expect(prd.value).toContain("## Requirements");
@@ -127,13 +162,14 @@ describe("New run", () => {
     await userEvent.type(prd, "# PRD: Receipts");
     await userEvent.click(screen.getByRole("button", { name: /Autopilot/ }));
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "prd", mode: "autopilot", prd: "# PRD: Receipts" });
+    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "prd", mode: "autopilot", kind: "feature", prd: "# PRD: Receipts" });
   });
 
   it("custom mode sends the chosen pauses", async () => {
     const api = open();
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
     await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
+    await userEvent.click(screen.getByRole("button", { name: /Research the market first/ }));
     await userEvent.click(screen.getByRole("button", { name: /Custom/ }));
     const grid = screen.getByRole("group", { name: "Pause after these stages" });
     await userEvent.click(within(grid).getByLabelText("0 · MRD"));

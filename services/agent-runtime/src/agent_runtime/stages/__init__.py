@@ -85,11 +85,55 @@ def product_of(inp: StageInput) -> dict:
     return p if isinstance(p, dict) else {}
 
 
-def product_block(inp: StageInput) -> str:
-    """What the product is, as data, so research and the PRD fit it. Empty for a run without a product."""
-    p = product_of(inp)
-    if not p.get("name"):
+def scope_of(inp: StageInput) -> dict:
+    """What the run is (kind), the company goal it serves (or the goals to pick from), its markets and its origin.
+    {} for runs started before scope existed; they read as features."""
+    sc = inp.inputs.get("scope")
+    if isinstance(sc, str):
+        try:
+            sc = json.loads(sc)
+        except ValueError:
+            return {}
+    return sc if isinstance(sc, dict) else {}
+
+
+KIND_TEXT = {
+    "product": "a new product",
+    "initiative": "an initiative: a bigger push toward a company goal, made of several features",
+    "feature": "a feature of an existing product",
+}
+
+
+def goal_titles(inp: StageInput) -> list[str]:
+    """The company goal titles the PRD may name: the chosen one, or the options when none was chosen."""
+    sc = scope_of(inp)
+    if (g := sc.get("goal")) and g.get("title"):
+        return [str(g["title"])]
+    return [str(g["title"]) for g in sc.get("goal_options") or [] if isinstance(g, dict) and g.get("title")]
+
+
+def scope_block(inp: StageInput) -> str:
+    """What this run is, as data: its kind, the company goal, and the markets. Empty for older runs."""
+    sc = scope_of(inp)
+    if not sc:
         return ""
+    lines = [f"this run is: {KIND_TEXT.get(sc.get('kind', ''), KIND_TEXT['feature'])}"]
+    if (g := sc.get("goal")) and g.get("title"):
+        lines.append(f"company goal it serves (chosen): {g['title']}" + (f" ({g['why']})" if g.get("why") else ""))
+    elif opts := goal_titles(inp):
+        lines.append("company goals, most important first (pick the one it serves): " + "; ".join(opts))
+    if sc.get("markets"):
+        lines.append("target markets: " + ", ".join(str(m) for m in sc["markets"][:10]))
+    return data("run_scope", "\n".join(lines)[:2000])
+
+
+def product_block(inp: StageInput) -> str:
+    """What the product is and what this run is, as data, so research, the PRD and design fit it. Empty for a run
+    without a product or scope."""
+    p = product_of(inp)
+    scope = scope_block(inp)
+    if not p.get("name"):
+        return scope
     look = p.get("look") or {}
     lines = [
         f"name: {p.get('name')}",
@@ -101,7 +145,8 @@ def product_block(inp: StageInput) -> str:
     if look.get("design_system"):
         ds = look["design_system"]
         lines.append(f"design system: {ds.get('name')} v{ds.get('version')}")
-    return data("product", "\n".join(lines)[:3000])
+    out = data("product", "\n".join(lines)[:3000])
+    return out + ("\n\n" + scope if scope else "")
 
 
 from .design import run_design  # noqa: E402

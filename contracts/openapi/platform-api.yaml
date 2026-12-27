@@ -854,12 +854,56 @@ components:
       required: [title]
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
-        start_from: { type: string, enum: [idea, prd], default: prd }
-        brief: { type: string, maxLength: 5000, description: "The idea, when start_from is idea" }
+        start_from:
+          type: string
+          enum: [idea, brief, prd]
+          default: prd
+          description: "idea: research the market first (MRD, then PRD). brief: straight to the PRD, written from the idea. prd: a PRD you supply."
+        brief: { type: string, maxLength: 5000, description: "The idea, when start_from is idea or brief" }
         prd: { type: string, maxLength: 200000, description: "PRD in Markdown, when start_from is prd" }
         mode: { $ref: "#/components/schemas/Mode" }
         pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
         product_id: { type: string, description: "The product it's for. The run keeps a snapshot of the product and its combined design system." }
+        kind: { $ref: "#/components/schemas/RunKind" }
+        goal_id: { type: string, maxLength: 64, description: "The company goal it serves. Empty: the agents pick one and say which." }
+        markets: { type: array, maxItems: 10, items: { type: string, maxLength: 60 }, description: "Target markets, such as India. Empty: the agents work them out." }
+        origin: { $ref: "#/components/schemas/RunOrigin" }
+    RunKind:
+      type: string
+      enum: [product, initiative, feature]
+      description: "product: a new product. initiative: a bigger push toward a company goal, with several features. feature: one feature. Defaults to product for a product with no code yet, otherwise feature."
+    RunOrigin:
+      type: object
+      description: Where the run came from, such as a chat in another run that suggested starting it.
+      properties:
+        run_id: { type: string, maxLength: 64 }
+        note: { type: string, maxLength: 200 }
+    RunScope:
+      type: object
+      required: [kind]
+      description: What the run is and what it serves. Missing on runs started before it existed, which read as features.
+      properties:
+        kind: { $ref: "#/components/schemas/RunKind" }
+        goal:
+          type: object
+          required: [id, title]
+          description: The company goal chosen when the run started, copied so later edits to the goals don't change it.
+          properties:
+            id: { type: string }
+            title: { type: string }
+            why: { type: string }
+        goal_options:
+          type: array
+          description: With no goal chosen, the company's goals (most important first) for the agents to pick from.
+          items:
+            type: object
+            required: [id, title]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              why: { type: string }
+        markets: { type: array, items: { type: string } }
+        origin: { $ref: "#/components/schemas/RunOrigin" }
     Control:
       type: object
       required: [action]
@@ -878,7 +922,7 @@ components:
         title: { type: string }
         status: { $ref: "#/components/schemas/RunStatus" }
         current_stage: { type: integer, minimum: 0, maximum: 13 }
-        start_from: { type: string, enum: [idea, prd] }
+        start_from: { type: string, enum: [idea, brief, prd] }
         mode: { $ref: "#/components/schemas/Mode" }
         pause_after: { type: array, items: { type: integer } }
         paused: { type: boolean }
@@ -886,6 +930,7 @@ components:
         created_at: { type: string, format: date-time }
         cost_usd: { type: number }
         product_id: { type: string, description: Empty for a run without a product }
+        scope: { $ref: "#/components/schemas/RunScope" }
     StageStatus:
       type: string
       enum: [pending, checking, needs_input, running, waiting, done, stale, rejected, failed, skipped]

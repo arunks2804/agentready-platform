@@ -60,6 +60,8 @@ type Inputs struct {
 	// Product is the run's product and its combined design system, as snapshotted when the run started.
 	// Uploaded map images are left out: agents don't need them, and they would make the activity payload large.
 	Product json.RawMessage `json:"product,omitempty"`
+	// Scope is what the run is (kind), the company goal it serves, its markets and where it came from.
+	Scope json.RawMessage `json:"scope,omitempty"`
 }
 
 type LoadVersionInput struct {
