@@ -167,3 +167,37 @@ async def test_a_change_to_one_screen_redoes_only_that_screen():
     assert "design-planner" not in g.sent, "the plan is kept"
     assert set(prep["keep"]) == {"database", "screen.overview"}
     assert prep["call"] is None
+
+
+async def test_the_design_brief_and_product_decisions_reach_every_design_step():
+    g = gw()
+    a = acts(g)
+    inputs = stage_inputs()
+    product = json.loads(inputs["product"])
+    product["design_brief"] = {"feel": "Gentle, warm, encouraging", "avoid": "Red or blame for a missed day"}
+    product["decisions"] = [
+        {"question": "Which design system?", "status": "decided", "choice": "Use Nova Merchant v2", "why": "Familiar."},
+        {"question": "Offline first?", "status": "proposed", "choice": "Yes, cache a week", "why": "Patchy signal."},
+    ]
+    inputs["product"] = json.dumps(product)
+    base = {"run_id": "r1", "stage": 2, "agent": "ux-designer", "template": "design", "inputs": inputs}
+    prep = await run(a.stage_prepare, StepInput(**base))
+    sent = g.sent["design-planner"][0]
+    assert "<design_brief>\nhow they should feel: Gentle, warm, encouraging\navoid: Red or blame" in sent
+    assert "- Which design system? -> Use Nova Merchant v2 (decided); why: Familiar." in sent
+    assert "Offline first? -> Yes, cache a week (not decided yet, recommended)" in sent
+    checks = {c["check"]: c for c in prep["context"]["readiness"]["checks"]}
+    assert checks["A design brief: who the screens are for and how they should feel"]["ok"]
+    assert checks["Product decisions made"]["note"].startswith("1 not decided yet")
+    sec = prep["sections"][0]
+    await run(a.stage_section, StepInput(**base, key=sec["key"], context=prep["context"], done={}))
+    assert "<design_brief>" in g.sent["design-database-writer"][0]
+
+
+async def test_without_a_brief_readiness_says_so():
+    a = acts(gw())
+    base = {"run_id": "r1", "stage": 2, "agent": "ux-designer", "template": "design", "inputs": stage_inputs()}
+    prep = await run(a.stage_prepare, StepInput(**base))
+    checks = {c["check"]: c for c in prep["context"]["readiness"]["checks"]}
+    assert not checks["A design brief: who the screens are for and how they should feel"]["ok"]
+    assert "Product decisions made" not in checks

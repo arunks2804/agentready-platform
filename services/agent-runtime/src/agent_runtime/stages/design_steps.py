@@ -17,7 +17,16 @@ from ..runner import AgentOutputError, run_json_agent
 from ..schemas import DesignDatabase, DesignPlan, DesignScreen
 from ..specs import load_spec
 from . import Deps, StageInput, StageResult, data, product_block, product_of, requested_parts, requests_block
-from .design import MAX_PRD_CHARS, _score, apply_look, deviations_of, look_for_agent
+from .design import (
+    MAX_PRD_CHARS,
+    _score,
+    apply_look,
+    brief_and_decisions,
+    decisions_of,
+    design_brief_of,
+    deviations_of,
+    look_for_agent,
+)
 
 PLAN_TRIES = 2
 
@@ -77,8 +86,23 @@ def readiness(inp: StageInput, look: dict, reqs: list[dict]) -> dict:
             "ok": bool(look),
             "note": "" if look else "No design system: the agent follows the product's screens or the defaults.",
         },
+        {
+            "check": "A design brief: who the screens are for and how they should feel",
+            "ok": bool(design_brief_of(inp)),
+            "note": ""
+            if design_brief_of(inp)
+            else "The design system has no brief: the agent goes by the PRD's users.",
+        },
         {"check": "Company goals to weigh trade-offs", "ok": bool(product_block(inp))},
     ]
+    if open_ := [d for d in decisions_of(inp) if d.get("status") != "decided"]:
+        checks.append(
+            {
+                "check": "Product decisions made",
+                "ok": False,
+                "note": f"{len(open_)} not decided yet: the agent follows the recommendation and says so.",
+            }
+        )
     missing = [c["check"] for c in checks if not c["ok"]]
     verdict = "ready" if not missing else ("ready_with_gaps" if checks[0]["ok"] else "not_ready")
     return {"verdict": verdict, "checks": checks}
@@ -88,6 +112,8 @@ def _inputs_text(inp: StageInput, look: dict) -> str:
     body = data("prd", (prd_markdown(_prd_output(inp)) or str(inp.inputs.get("prd") or ""))[:MAX_PRD_CHARS])
     if product := product_block(inp):
         body += "\n\n" + product
+    if extra := brief_and_decisions(inp):
+        body += "\n\n" + extra
     if look:
         body += "\n\n" + data("design_system", look_for_agent(look))
     return body

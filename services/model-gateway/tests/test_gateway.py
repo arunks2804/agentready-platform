@@ -143,3 +143,17 @@ def test_slow_models_get_time_for_long_answers(client, backend):
 def test_the_callers_budget_caps_each_call(client, backend):
     client.post("/v1/chat", json={**CHAT, "max_tokens": 6000, "timeout_s": 60})
     assert backend.timeouts and backend.timeouts[0] <= 55
+
+
+def test_avoided_models_are_skipped_while_another_can_answer(client, backend):
+    names = ["nemotron-super-120b", "nemotron-lightning-30b", "gpt-oss-120b"]
+    r = client.post("/v1/chat", json={**CHAT, "avoid": names})
+    assert r.status_code == 200
+    assert r.json()["model"] == "gpt-oss-20b"
+    r = client.post("/v1/chat", json={**CHAT, "avoid": [*names, "gpt-oss-20b"]})
+    assert r.status_code == 200, "avoiding every model still answers"
+
+
+def test_an_answer_that_uses_every_token_is_marked_cut_off(client):
+    assert client.post("/v1/chat", json={**CHAT, "max_tokens": 50}).json()["cut_off"] is True
+    assert client.post("/v1/chat", json={**CHAT, "max_tokens": 51}).json()["cut_off"] is False

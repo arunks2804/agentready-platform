@@ -474,6 +474,9 @@ func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessag
 	if len(p.Personas) > 0 {
 		snap["personas"] = p.Personas
 	}
+	if decs := productDecisions(p.Decisions); len(decs) > 0 {
+		snap["decisions"] = decs
+	}
 	if p.DesignSystem != nil {
 		get, err := s.getter(ctx)
 		if err != nil {
@@ -484,8 +487,80 @@ func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessag
 			return nil, err
 		}
 		snap["look"] = look
+		ds, err := load[st.DesignSystem](ctx, s.Docs, st.KindDesignSystem, p.DesignSystem.ID)
+		if err != nil {
+			return nil, err
+		}
+		if b := designBrief(ds); len(b) > 0 {
+			snap["design_brief"] = b
+		}
 	}
 	return json.Marshal(snap)
+}
+
+// designBrief is what the design team agreed the screens should be: who they're for, how they should feel, the
+// must-haves and what to avoid, plus the agent's understanding when the design system was made. Empty lines left out.
+func designBrief(ds st.DesignSystem) map[string]string {
+	out := map[string]string{}
+	if b := ds.ProductBrief; b != nil {
+		for k, v := range map[string]string{"who": b.Who, "feel": b.Feel, "apps": b.Apps, "must": b.Must, "avoid": b.Avoid, "promise": b.Promise, "focus": b.Focus} {
+			if v != "" {
+				out[k] = v
+			}
+		}
+	}
+	var talk struct {
+		Understanding string `json:"understanding"`
+	}
+	if len(ds.Brief) > 0 && json.Unmarshal(ds.Brief, &talk) == nil && talk.Understanding != "" {
+		out["understanding"] = clip(talk.Understanding, 800)
+	}
+	return out
+}
+
+// productDecision is one of the product's decisions as a run's stages need it: what was asked and what was chosen.
+type productDecision struct {
+	Question string `json:"question"`
+	Status   string `json:"status"`           // decided, or proposed when nobody has chosen yet
+	Choice   string `json:"choice"`           // the chosen option's title, or the recommended one while proposed
+	Why      string `json:"why,omitempty"`    // the agent's reason for its recommendation
+	By       string `json:"by,omitempty"`     // who decided
+	Option   string `json:"option,omitempty"` // the option's id
+}
+
+// productDecisions keeps the product's decisions short: no option tables, just the question and the answer.
+func productDecisions(decs []st.Decision) []productDecision {
+	out := []productDecision{}
+	for _, d := range decs {
+		q, _ := d["question"].(string)
+		if q == "" {
+			continue
+		}
+		status, _ := d["status"].(string)
+		id, _ := d["chosen"].(string)
+		if status != "decided" || id == "" {
+			status = "proposed"
+			id, _ = d["recommended"].(string)
+		}
+		title := id
+		for _, k := range []string{"options", "others"} {
+			list, _ := d[k].([]any)
+			for _, o := range list {
+				if m, ok := o.(map[string]any); ok && m["id"] == id {
+					if t, _ := m["title"].(string); t != "" {
+						title = t
+					}
+				}
+			}
+		}
+		why, _ := d["why"].(string)
+		by, _ := d["decided_by"].(string)
+		out = append(out, productDecision{Question: clip(q, 200), Status: status, Choice: title, Why: clip(why, 300), By: by, Option: id})
+		if len(out) == 12 {
+			break
+		}
+	}
+	return out
 }
 
 func validMode(mode string, pauseAfter []int) bool {

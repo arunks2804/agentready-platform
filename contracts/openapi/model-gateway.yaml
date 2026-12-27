@@ -95,6 +95,7 @@ components:
         temperature: { type: number, minimum: 0, maximum: 2, default: 0.1 }
         max_tokens: { type: integer, minimum: 1, maximum: 32768, default: 2048 }
         timeout_s: { type: number, minimum: 10, maximum: 900, description: "The caller's whole time budget; each model try gets what is left. Slow models get more time for long answers." }
+        avoid: { type: array, maxItems: 10, items: { type: string }, description: "Models to skip this time when another can take the request, e.g. one whose last answer was cut off." }
         json_output: { type: boolean, default: false }
         run_id: { type: string }
     Usage:
@@ -116,6 +117,7 @@ components:
         cost_usd: { type: number, description: "Estimated at published paid-tier prices, also on free tiers" }
         latency_ms: { type: integer }
         routed: { type: boolean, description: True when the router chose the model }
+        cut_off: { type: boolean, description: "True when the answer used every token allowed, so it probably stops before the end." }
     Feedback:
       type: object
       required: [call_id, success]

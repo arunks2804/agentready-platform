@@ -64,7 +64,8 @@ Status: built (not yet committed), with the differences noted under "What was bu
   existing readiness check still asks when the idea is unclear.
 - **Product markets and personas:** stored on the product and editable there by a PM. After an MRD, an "Add to
   <product>" button copies its new markets and personas across; it isn't automatic.
-- **Design inputs:** the company goals and principles reach the Design steps through the run's scope. The design brief
-  and product decisions are not passed yet.
+- **Design inputs:** the company goals and principles reach the Design steps through the run's scope. The design
+  system's brief and the product's decisions are kept in the run's product snapshot and sent to every Design step;
+  readiness shows a missing brief and any decision not made yet.
 - **NFRs meet the engineering principles:** the agents are told to; code doesn't check it, because principle names
   can't be matched to NFR rows reliably.

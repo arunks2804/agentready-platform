@@ -125,6 +125,48 @@ def _score(issues: list[dict]) -> int:
     return max(0, 100 - sum(weight.get(i["severity"], 3) for i in issues))
 
 
+BRIEF_LINES = (
+    ("who", "who the screens are for"),
+    ("feel", "how they should feel"),
+    ("apps", "the apps it covers"),
+    ("must", "must-haves"),
+    ("avoid", "avoid"),
+    ("promise", "promise"),
+    ("focus", "focus"),
+    ("understanding", "what the design team agreed"),
+)
+
+
+def design_brief_of(inp: StageInput) -> dict:
+    b = product_of(inp).get("design_brief")
+    return b if isinstance(b, dict) else {}
+
+
+def decisions_of(inp: StageInput) -> list[dict]:
+    d = product_of(inp).get("decisions")
+    return [x for x in d if isinstance(x, dict) and x.get("question")] if isinstance(d, list) else []
+
+
+def brief_and_decisions(inp: StageInput) -> str:
+    """The design brief (who the screens are for, how they feel, must-haves, what to avoid) and the product's
+    decisions, as data. Empty when the product has neither."""
+    parts = []
+    brief = design_brief_of(inp)
+    lines = [f"{label}: {str(brief[k])[:800]}" for k, label in BRIEF_LINES if brief.get(k)]
+    if lines:
+        parts.append(data("design_brief", "\n".join(lines)))
+    rows = []
+    for d in decisions_of(inp)[:12]:
+        state = "decided" if d.get("status") == "decided" else "not decided yet, recommended"
+        row = f"- {str(d['question'])[:200]} -> {str(d.get('choice') or '')[:120]} ({state})"
+        if d.get("why"):
+            row += f"; why: {str(d['why'])[:300]}"
+        rows.append(row)
+    if rows:
+        parts.append(data("decisions", "\n".join(rows)))
+    return "\n\n".join(parts)
+
+
 async def run_design(inp: StageInput, deps: Deps) -> StageResult:
     prd = approved_prd(inp)
     look = product_of(inp).get("look") or {}
@@ -133,6 +175,8 @@ async def run_design(inp: StageInput, deps: Deps) -> StageResult:
     body = data("prd", prd)
     if product := product_block(inp):
         body += "\n\n" + product
+    if extra := brief_and_decisions(inp):
+        body += "\n\n" + extra
     if look:
         body += "\n\n" + data("design_system", look_for_agent(look))
         body += (

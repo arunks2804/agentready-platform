@@ -28,8 +28,8 @@ requires:
     check: Does this brief say who has the problem (a type of user or customer) and what the problem is, clearly enough to research the market? A one-line idea is fine if it names both.
     resolutions: [answer]
 limits:
-  max_tokens: 4096
-  timeout_s: 240
+  max_tokens: 8192
+  timeout_s: 300
 settings:
   temperature: 0.2
   json_output: true

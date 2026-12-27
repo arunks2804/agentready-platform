@@ -35,6 +35,8 @@ class ChatRequest(BaseModel):
     run_id: str | None = None
     # The caller's whole budget for this request; the gateway won't start a model call it can't finish in time.
     timeout_s: float | None = Field(None, ge=10, le=900)
+    # Models to skip this time if another can take it, e.g. one whose last answer was cut off.
+    avoid: list[str] = Field(default_factory=list, max_length=10)
 
 
 class Usage(BaseModel):
@@ -52,6 +54,8 @@ class ChatResponse(BaseModel):
     cost_usd: float
     latency_ms: int
     routed: bool
+    # True when the answer used every token allowed: it was probably cut off before the end.
+    cut_off: bool = False
 
 
 class Feedback(BaseModel):
@@ -113,6 +117,8 @@ def create_app(
         too_big = [m.name for m in pool if not m.fits(prompt_est, req.max_tokens)]
         if len(pool) > 1:
             pool = [m for m in pool if m.name not in too_big] or pool
+        if len(pool) > 1 and req.avoid:
+            pool = [m for m in pool if m.name not in req.avoid] or pool
         deadline = time.monotonic() + req.timeout_s - 5 if req.timeout_s else None
 
         def candidates():
@@ -199,6 +205,7 @@ def create_app(
                 cost_usd=cost,
                 latency_ms=latency,
                 routed=req.model is None,
+                cut_off=out.completion_tokens >= req.max_tokens,
             )
         if tried and rate_limited_only:
             raise HTTPException(429, f"all providers rate limited: {last_error}")

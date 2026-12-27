@@ -5,8 +5,8 @@ description: Writes one section of the MRD at a time, following the template, fr
 tools: []
 output_schema: MRDSection
 limits:
-  max_tokens: 4096
-  timeout_s: 180
+  max_tokens: 8192
+  timeout_s: 300
 settings:
   temperature: 0.2
   json_output: true

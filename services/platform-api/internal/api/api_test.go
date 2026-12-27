@@ -446,6 +446,37 @@ func TestCreateRunKeepsAProductSnapshot(t *testing.T) {
 	require.Nil(t, st.created[len(st.created)-1].Product)
 }
 
+func TestTheSnapshotCarriesTheDesignBriefAndDecisions(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Streaks", "prd": "# PRD", "product_id": "bloomwell-app"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var snap struct {
+		Brief map[string]string `json:"design_brief"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[len(st.created)-1].Product, &snap))
+	require.Equal(t, "Gentle, warm, encouraging", snap.Brief["feel"])
+	require.Contains(t, snap.Brief["avoid"], "diet-culture")
+
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Points", "prd": "# PRD", "product_id": "loyalty"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var snap2 struct {
+		Decisions []productDecision `json:"decisions"`
+		Brief     map[string]string `json:"design_brief"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[len(st.created)-1].Product, &snap2))
+	require.Len(t, snap2.Decisions, 1)
+	d := snap2.Decisions[0]
+	require.Equal(t, "proposed", d.Status, "nobody chose yet, so it's the recommendation, marked open")
+	require.Equal(t, "Use Nova Merchant v2", d.Choice)
+	require.Nil(t, snap2.Brief, "no design system, no brief")
+
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/products/loyalty/decisions/d-loyalty-ds", "pm", map[string]any{"option": "new"}).Code)
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Points 2", "prd": "# PRD", "product_id": "loyalty"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(st.created[len(st.created)-1].Product, &snap2))
+	require.Equal(t, productDecision{Question: d.Question, Status: "decided", Choice: "A new consumer design system", Why: d.Why, By: "priya", Option: "new"}, snap2.Decisions[0])
+}
+
 func TestRunningStageShowsWhatTheAgentIsDoing(t *testing.T) {
 	st, or, h := setup()
 	path := "/v1/runs/" + runID + "/stages/1"

@@ -24,6 +24,7 @@ class ChatResult:
     content: str
     cost_usd: float
     latency_ms: int
+    cut_off: bool = False  # the answer used every token allowed, so it probably stops before the end
 
 
 class GatewayClient:
@@ -45,6 +46,7 @@ class GatewayClient:
         json_output: bool,
         run_id: str | None,
         timeout: float,
+        avoid: list[str] | None = None,
     ) -> ChatResult:
         body = {
             "agent": agent,
@@ -57,13 +59,22 @@ class GatewayClient:
             # The gateway won't start a model call it can't finish within this budget.
             "timeout_s": max(10.0, min(900.0, timeout)),
         }
+        if avoid:
+            body["avoid"] = avoid[:10]
         async with self._client(timeout) as c:
             r = await c.post("/v1/chat", json=body)
         if r.status_code != 200:
             raise GatewayError(r.status_code, _detail(r))
         d = r.json()
         return ChatResult(
-            d["call_id"], d["model"], d["version"], d["provider"], d["content"], d["cost_usd"], d["latency_ms"]
+            d["call_id"],
+            d["model"],
+            d["version"],
+            d["provider"],
+            d["content"],
+            d["cost_usd"],
+            d["latency_ms"],
+            bool(d.get("cut_off")),
         )
 
     async def feedback(self, call_id: str, success: bool, f1: float | None = None) -> None:
