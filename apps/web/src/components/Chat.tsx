@@ -3,7 +3,7 @@
 // the change runs through the run's workflow like any other, with its progress shown here and on each stage.
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { ArrowRight, ArrowUp, Check, Compass, Loader2, MessageCircle, Palette, Plus, RotateCcw, Sparkles, Undo2, X, Zap } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import type { ChatChoice, ChatEntry, ChatMode, RunDetail } from "../api/client";
 import { ago } from "../format";
@@ -31,13 +31,15 @@ export interface ComposerProps {
   extra?: ReactNode; // buttons beside the box, such as Edit
   inputRef?: React.RefObject<HTMLTextAreaElement | null>;
   label?: string;
+  initial?: string; // text already in the box, such as a question passed on from a component
 }
 
 /** The box: modes, pointed-at parts as chips, @ to point, Enter to send and Shift+Enter for a new line. */
 export function ChatComposer(p: ComposerProps) {
   const [mode, setMode] = useState<ChatMode>(p.canChange ? "auto" : "ask");
-  const [text, setText] = useState("");
+  const [text, setText] = useState(p.initial ?? "");
   const [at, setAt] = useState<string | null>(null); // the text after @ while choosing a part
+  const id = useId();
   const local = useRef<HTMLTextAreaElement>(null);
   const ref = p.inputRef ?? local;
   const effective = p.canChange ? mode : "ask";
@@ -92,11 +94,11 @@ export function ChatComposer(p: ComposerProps) {
             </button>
           </span>
         ))}
-        <label className="visually-hidden" htmlFor="chat-text">
+        <label className="visually-hidden" htmlFor={id}>
           {p.label ?? "Message the agent"}
         </label>
         <textarea
-          id="chat-text"
+          id={id}
           ref={ref}
           className="dock-input"
           rows={1}
@@ -496,6 +498,8 @@ export function PageChat({
   ctx,
   onReply,
   open: startOpen = false,
+  initial,
+  bare = false,
 }: {
   thread: string;
   title: string;
@@ -505,28 +509,33 @@ export function PageChat({
   ctx?: Partial<EntryContext>;
   onReply?: (e: ChatEntry) => void;
   open?: boolean;
+  initial?: string;
+  /** in the side panel: no card, and the whole conversation */
+  bare?: boolean;
 }) {
   const chat = useChat(thread);
   const [pointed, setPointed] = useState<string[]>([]);
   const send = useChatSend(thread, onReply);
   const entries = chat.data?.messages ?? [];
-  const [showAll, setShowAll] = useState(startOpen);
+  const [showAll, setShowAll] = useState(startOpen || bare);
   const shown = showAll ? entries : entries.slice(-2);
   return (
-    <section className="card card-pad stack page-chat" aria-label={title}>
+    <section className={bare ? "stack page-chat page-chat-bare" : "card card-pad stack page-chat"} aria-label={title}>
+{!bare && (
       <div className="row" style={{ gap: 8 }}>
         <Sparkles size={16} aria-hidden />
         <b className="grow">{title}</b>
-        {entries.length > 2 && (
+        {entries.length > 2 && !bare && (
           <button type="button" className="btn btn-sm btn-ghost" onClick={() => setShowAll(!showAll)}>
             {showAll ? "Show the latest" : `Show all ${entries.length}`}
           </button>
         )}
       </div>
+      )}
       {entries.length === 0 && !send.pending && <p className="small muted" style={{ margin: 0 }}>{intro}</p>}
       {(shown.length > 0 || send.pending) && <ChatThreadView entries={shown} ctx={{ thread, ...ctx }} thinking={send.pending ? "…" : undefined} />}
       {send.error ? <ErrorBox error={send.error} /> : null}
-      <ChatComposer canChange={canChange} pointed={pointed} setPointed={setPointed} placeholder={placeholder} busy={send.pending} queued={send.queued} label={title} onSend={(message, mode, pts) => send.push({ message, mode, pointed_at: pts })} />
+      <ChatComposer canChange={canChange} pointed={pointed} setPointed={setPointed} placeholder={placeholder} busy={send.pending} queued={send.queued} label={title} initial={initial} onSend={(message, mode, pts) => send.push({ message, mode, pointed_at: pts })} />
     </section>
   );
 }

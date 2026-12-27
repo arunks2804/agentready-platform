@@ -513,7 +513,14 @@ export interface Look {
 export interface ComponentAnswer {
   settings: Record<string, string>;
   reply: string;
+  /** the request needs more than this component: ask in the design system chat */
+  beyond?: boolean;
   model?: string;
+}
+/** One earlier question and answer about the same component, so a follow-up ("a bit smaller") makes sense. */
+export interface ComponentTurn {
+  question: string;
+  reply: string;
 }
 
 /** What a person can change on a design system draft. */

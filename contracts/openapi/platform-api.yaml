@@ -460,9 +460,9 @@ paths:
       parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: component, in: path, required: true, schema: { type: string } } ]
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [question], properties: { question: { type: string, maxLength: 1000 }, settings: { type: object, additionalProperties: { type: string } } } } } }
+        content: { application/json: { schema: { type: object, required: [question], properties: { question: { type: string, maxLength: 1000 }, settings: { type: object, additionalProperties: { type: string } }, history: { type: array, maxItems: 20, description: "Earlier questions and answers about this component; the last 6 are used.", items: { type: object, required: [question], properties: { question: { type: string }, reply: { type: string } } } } } } } }
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, required: [settings, reply], properties: { settings: { type: object, additionalProperties: { type: string } }, reply: { type: string }, model: { type: string } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [settings, reply], properties: { settings: { type: object, additionalProperties: { type: string } }, reply: { type: string }, beyond: { type: boolean, description: "The request needs more than this component; ask in the design system chat." }, model: { type: string } } } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }

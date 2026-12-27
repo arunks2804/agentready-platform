@@ -16,6 +16,7 @@ import { RunsPage } from "./pages/RunsPage";
 import { typing } from "./keys";
 import { useSession } from "./session";
 import { ToastProvider } from "./toast";
+import { ChatPanelProvider } from "./components/ChatPanel";
 
 export function App() {
   const { api, user, roles, has, demo, logout } = useSession();
@@ -50,6 +51,7 @@ export function App() {
 
   return (
     <ToastProvider>
+      <ChatPanelProvider>
       <div className="shell">
         <aside className="side">
           <NavLink to="/" className="brand" aria-label="Shipyard home">
@@ -161,6 +163,7 @@ export function App() {
         </main>
       </div>
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      </ChatPanelProvider>
     </ToastProvider>
   );
 }

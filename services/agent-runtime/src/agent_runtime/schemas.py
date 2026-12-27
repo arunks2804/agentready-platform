@@ -309,6 +309,7 @@ class ComponentEdit(BaseModel):
     component: str = Field(pattern=r"^[a-z][a-z0-9-]{0,30}$")
     settings: dict[str, str] = Field(default_factory=dict, max_length=8)
     reply: str = Field(min_length=3, max_length=300)
+    beyond: bool = False  # the request needs more than this component: the app points to the design system chat
 
     @model_validator(mode="after")
     def _settings_belong_to_component(self) -> ComponentEdit:

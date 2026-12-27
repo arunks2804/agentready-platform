@@ -1,11 +1,20 @@
 // Edit the component selected in the preview: its options, its business-specific items, and an Ask box scoped to it.
 // Options apply straight to the draft; an Ask suggestion is previewed first and needs Accept.
-import { Check, Eye, EyeOff, MessageSquareText, MousePointerClick, Palette, RotateCcw, Sparkles, Undo2 } from "lucide-react";
+import { ArrowUp, Check, Eye, EyeOff, MessageCircle, MessageSquareText, MousePointerClick, Palette, RotateCcw, Sparkles, X } from "lucide-react";
 import { useState } from "react";
-import type { ComponentStyles, DomainEdits, DomainPack, DSDomain, Tone } from "../api/standards";
+import type { ComponentStyles, ComponentTurn, DomainEdits, DomainPack, DSDomain, Tone } from "../api/standards";
+import { useChatPanel } from "../components/chatPanelContext";
 import { BY_ID, defaultsFor, type ComponentDef } from "../prototype/componentCatalog";
 import { useSession } from "../session";
-import { changesFor, type AskResult } from "./componentAsk";
+import { changesFor, type AskResult, type StyleChange } from "./componentAsk";
+
+/** One message about a component and what came of it. Kept while the page is open, per component. */
+export interface Turn extends ComponentTurn {
+  model?: string;
+  changes?: StyleChange[];
+  outcome?: "pending" | "applied" | "not_now";
+  beyond?: boolean;
+}
 
 export interface Pending extends AskResult {
   text: string;
@@ -53,6 +62,7 @@ export function ComponentPanel({
   onShowBefore: (v: boolean) => void;
   onOpenBrand: () => void;
 }) {
+  const [talk, setTalk] = useState<Record<string, Turn[]>>({});
   const def = selected ? BY_ID[selected] : null;
   if (!def)
     return (
@@ -75,7 +85,9 @@ export function ComponentPanel({
         </div>
       </aside>
     );
-  return <Panel key={def.id} {...{ dsId, def, styles, swatch, domains, packs, editable, pending, showBefore, onSelect, onStyles, onDomains, onPending, onShowBefore }} />;
+  const turns = talk[def.id] ?? [];
+  const onTurns = (t: Turn[]) => setTalk((all) => ({ ...all, [def.id]: t }));
+  return <Panel key={def.id} {...{ dsId, def, styles, swatch, domains, packs, editable, pending, showBefore, onSelect, onStyles, onDomains, onPending, onShowBefore, turns, onTurns }} />;
 }
 
 function Panel({
@@ -93,7 +105,11 @@ function Panel({
   onDomains,
   onPending,
   onShowBefore,
+  turns,
+  onTurns,
 }: {
+  turns: Turn[];
+  onTurns: (t: Turn[]) => void;
   dsId: string;
   def: ComponentDef;
   styles: ComponentStyles;
@@ -110,33 +126,33 @@ function Panel({
   onShowBefore: (v: boolean) => void;
 }) {
   const [text, setText] = useState("");
-  const [reply, setReply] = useState<string | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
   const { api } = useSession();
+  const panel = useChatPanel();
   const values = styles[def.id] ?? {};
   const name = def.title.toLowerCase();
   const busy = !!pending || asking;
   const defaults = defaultsFor(def);
   const changed = def.opts.some((o) => (values[o.key] ?? o.default) !== o.default);
   const set = (key: string, v: string) => onStyles({ ...styles, [def.id]: { ...values, [key]: v } });
+  const settle = (outcome: "applied" | "not_now") => onTurns(turns.map((t) => (t.outcome === "pending" ? { ...t, outcome } : t)));
 
-  // The Design System agent answers on the configured models (the demo matches the options' words instead).
-  const ask = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // One box: the Design System agent answers a question, or suggests a change shown next to the current one.
+  const ask = async () => {
     const q = text.trim();
-    if (!q || asking) return;
+    if (!q || asking || pending) return;
     setAsking(true);
-    setReply(null);
+    setFailed(null);
     try {
-      const a = await api.askComponent(dsId, def.id, q, values);
+      const a = await api.askComponent(dsId, def.id, q, values, turns.map(({ question, reply }) => ({ question, reply })));
       const after = { ...values, ...a.settings };
-      const changes = changesFor(def.id, values, after);
-      if (changes.length) {
-        onPending({ styles: { ...styles, [def.id]: after }, changes, text: q, component: def.id, reply: a.reply, model: a.model });
-        setText("");
-      } else setReply(a.reply);
+      const changes = a.beyond ? [] : changesFor(def.id, values, after);
+      onTurns([...turns, { question: q, reply: a.reply, model: a.model, beyond: a.beyond, changes, outcome: changes.length ? "pending" : undefined }]);
+      if (changes.length) onPending({ styles: { ...styles, [def.id]: after }, changes, text: q, component: def.id, reply: a.reply, model: a.model });
+      setText("");
     } catch (err) {
-      setReply(err instanceof Error ? `The agent couldn't answer: ${err.message}` : "The agent couldn't answer. Try again.");
+      setFailed(err instanceof Error ? `The agent couldn't answer: ${err.message}` : "The agent couldn't answer. Try again.");
     } finally {
       setAsking(false);
     }
@@ -207,11 +223,27 @@ function Panel({
 
         <div className="cp-ask">
           <div className="cp-legend"><MessageSquareText size={14} aria-hidden /> Ask about this {name}</div>
-          {pending ? (
+          {turns.length > 0 && (
+            <ol className="cp-talk" aria-label={`Conversation about the ${name}`}>
+              {turns.map((t, i) => (
+                <li key={i}>
+                  <p className="cp-q">{t.question}</p>
+                  <p className="small cp-a">{t.reply}{t.model && <span className="tiny muted"> · {t.model}</span>}</p>
+                  {t.beyond && (
+                    <button type="button" className="link-btn tiny" onClick={() => panel.openWith(t.question)}>
+                      <MessageCircle size={12} aria-hidden /> Ask in the design system chat
+                    </button>
+                  )}
+                  {t.changes && t.changes.length > 0 && t.outcome !== "pending" && (
+                    <span className="tiny muted">{t.outcome === "applied" ? "Applied: " : "Not applied: "}{t.changes.map((c) => `${c.label.toLowerCase()} ${c.to.toLowerCase()}`).join(", ")}</span>
+                  )}
+                </li>
+              ))}
+            </ol>
+          )}
+          {pending && (
             <div className="cp-pending" role="status">
               <div className="row" style={{ gap: 6 }}><Sparkles size={14} aria-hidden /><b className="small">Suggested change</b></div>
-              <p className="tiny muted" style={{ margin: 0 }}>"{pending.text}"</p>
-              {pending.reply && <p className="small" style={{ margin: 0 }}>{pending.reply}{pending.model && <span className="tiny muted"> · {pending.model}</span>}</p>}
               <ul className="cp-changes">
                 {pending.changes.map((c) => (
                   <li key={c.key}><span>{c.label}</span><span className="muted">{c.from}</span><span aria-hidden>→</span><b>{c.to}</b></li>
@@ -219,32 +251,33 @@ function Panel({
               </ul>
               <p className="tiny muted" style={{ margin: 0 }}>{showBefore ? "The preview shows how it looks now." : "The preview shows the change."}</p>
               <div className="row-wrap" style={{ gap: 6 }}>
-                <button type="button" className="btn btn-sm btn-primary" onClick={() => (onStyles(pending.styles), onPending(null), onShowBefore(false))}><Check size={14} aria-hidden /> Accept</button>
-                <button type="button" className="btn btn-sm" onClick={() => (onPending(null), onShowBefore(false))}><Undo2 size={14} aria-hidden /> Undo</button>
+                <button type="button" className="btn btn-sm btn-primary" onClick={() => (onStyles(pending.styles), onPending(null), onShowBefore(false), settle("applied"))}><Check size={14} aria-hidden /> Apply</button>
+                <button type="button" className="btn btn-sm" onClick={() => (onPending(null), onShowBefore(false), settle("not_now"))}><X size={14} aria-hidden /> Not now</button>
                 <button type="button" className="btn btn-sm btn-ghost" aria-pressed={showBefore} onClick={() => onShowBefore(!showBefore)}>
                   {showBefore ? <><Eye size={14} aria-hidden /> Show after</> : <><EyeOff size={14} aria-hidden /> Show before</>}
                 </button>
               </div>
             </div>
-          ) : (
-            <form className="stack" style={{ gap: 6 }} onSubmit={ask}>
+          )}
+          {!pending && (
+            <div className="cp-box" role="group" aria-label={`Ask about this ${name}`}>
               <textarea
-                className="input"
+                className="cp-input"
                 rows={2}
                 value={text}
                 disabled={!editable || asking}
                 onChange={(e) => setText(e.target.value)}
-                onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), e.currentTarget.form?.requestSubmit())}
-                placeholder={`e.g. ${def.example}`}
-                aria-label={`Ask about this ${name}`}
+                onKeyDown={(e) => e.key === "Enter" && !e.shiftKey && (e.preventDefault(), void ask())}
+                placeholder={turns.length ? "Ask more, or say what else to change…" : `Ask a question, or say what to change, e.g. ${def.example}`}
+                aria-label={`Message about this ${name}`}
               />
-              <div className="row" style={{ gap: 8 }}>
-                <span className="grow tiny muted">Only changes this {name}. You'll see it before it's applied.</span>
-                <button type="submit" className="btn btn-sm" disabled={!editable || !text.trim() || asking}>{asking ? "Asking…" : "Ask"}</button>
-              </div>
-              {reply && <p className="small cp-reply" role="status" style={{ margin: 0 }}>{reply}</p>}
-            </form>
+              <button type="button" className="send-btn" aria-label="Send" disabled={!editable || !text.trim() || asking} onClick={() => void ask()}>
+                {asking ? <span className="tiny">…</span> : <ArrowUp size={16} aria-hidden />}
+              </button>
+            </div>
           )}
+          {!pending && <span className="tiny muted">{editable ? `Only this ${name}. A change shows here first; nothing is saved until you apply it.` : "A design lead can ask here."}</span>}
+          {failed && <p className="small cp-reply" role="alert" style={{ margin: 0 }}>{failed}</p>}
         </div>
       </div>
     </aside>

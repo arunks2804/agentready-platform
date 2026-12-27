@@ -13,7 +13,7 @@ import { useSession } from "../session";
 import { useToast } from "../toast";
 import { plainError } from "./DesignSystemPages";
 import { NewProduct } from "./NewProduct";
-import { PageChat } from "../components/Chat";
+import { usePageChat } from "../components/chatPanelContext";
 import { newRunLink } from "../newRunLink";
 import { ProductLook } from "./ProductLook";
 
@@ -100,6 +100,15 @@ export function ProductPage() {
     onError: (e) => toast(plainError(e)),
   });
   const decide = useMutation({ mutationFn: ({ dec, opt }: { dec: string; opt: string }) => api.decideProduct(id, dec, opt), onSuccess: (p) => done(p, "Decision saved") });
+  const pname = q.data?.name ?? "this product";
+  usePageChat({
+    thread: `product.${id}`,
+    title: `Chat about ${pname}`,
+    intro: "Ask about this product, or say what you'd like to build or change. New work gets its own run: the chat opens New Run with your words filled in.",
+    placeholder: `Ask about ${pname}, or describe a feature or a change…`,
+    canChange: has("pm") || has("tech-lead"),
+    ctx: { productId: id },
+  });
   if (q.isError) return <div className="page"><ErrorBox error={q.error} /></div>;
   const p = q.data;
   if (!p || !ds.data || !tp.data) return <Loading />;
@@ -145,16 +154,6 @@ export function ProductPage() {
       </div>
       <MarketsAndPersonas p={p} canEdit={has("pm")} />
       <ProductFeatures productId={p.id} canStart={has("pm")} />
-      <div style={{ marginTop: 20 }}>
-        <PageChat
-          thread={`product.${p.id}`}
-          title={`Chat about ${p.name}`}
-          intro="Ask about this product, or say what you'd like to build or change. New work gets its own run: the chat opens New Run with your words filled in."
-          placeholder={`Ask about ${p.name}, or describe a feature or a change…`}
-          canChange={has("pm") || has("tech-lead")}
-          ctx={{ productId: p.id }}
-        />
-      </div>
       {p.design_system && <ProductLook p={p} systems={ds.data} />}
       {p.decisions.length > 0 && (
         <section className="stack" style={{ marginTop: 28 }}>

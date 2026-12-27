@@ -1,6 +1,6 @@
 // Design systems: a company's reusable branding, component libraries, components and rules, shared by its products.
 // Products pin a published version, so publishing never changes a product until its owner upgrades.
-import { PageChat } from "../components/Chat";
+import { usePageChat } from "../components/chatPanelContext";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Blocks, BookOpen, Boxes, Check, CircleAlert, Copy, Info, Layers, ListChecks, Loader2, Lock, Map as MapIcon, MessageCircle, Palette, Plus, Rocket, RotateCcw, Shapes, Sparkles, Target, Trash2, Type, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -371,6 +371,14 @@ export function DesignSystemPage() {
   const shown = d ? (d.versions.find((v) => v.version === viewing) ?? draft ?? d.versions.find((v) => v.version === d.current)!) : undefined;
   const creatingNow = d?.job?.state === "creating";
   const editable = !!d && !!shown && !creatingNow && has("design-lead") && (shown.state === "draft" || shown.version === d.current);
+  const name = d?.name ?? "this design system";
+  usePageChat({
+    thread: `design-system.${id}`,
+    title: `Chat about ${name}`,
+    intro: "Ask why the design system is the way it is, or what a change would affect across components and products. To change one component, click it under Components and ask in its own box.",
+    placeholder: `Ask about ${name}…`,
+    canChange: has("design-lead"),
+  });
   const wasCreating = useRef(false);
   useEffect(() => {
     if (wasCreating.current && d && !d.job) {
@@ -487,15 +495,6 @@ export function DesignSystemPage() {
       {tab === "rules" && <RulesTab work={work} editable={editable} onChange={change} />}
       {tab === "versions" && <VersionsTab d={d} catalog={catalog} onPublished={onSaved} canPublish={has("design-lead") && !dirty} />}
 
-      <div style={{ marginTop: 28 }}>
-        <PageChat
-          thread={`design-system.${d.id}`}
-          title={`Chat about ${d.name}`}
-          intro="Ask why the design system is the way it is, or what a change would affect. To change one component, open it under Components and use its Ask: you see the new settings next to the old before anything is saved."
-          placeholder={`Ask about ${d.name}…`}
-          canChange={has("design-lead")}
-        />
-      </div>
 
       {editable && (dirty || (draft && shown.state === "draft")) && tab !== "versions" && (
         <div className="save-bar" role="region" aria-label="Unsaved changes">

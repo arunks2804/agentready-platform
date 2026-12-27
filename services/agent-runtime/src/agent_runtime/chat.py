@@ -279,7 +279,10 @@ async def chat_reply(inp: dict, gateway: GatewayClient) -> AgentResult:
         body.append(data("parts", _dump(parts, 3000)))
     if inp.get("look"):
         body.append(data("design_system", _dump(_look_view(inp["look"]), 5000)))
-    for key, limit in (("product", 3000), ("features", 4000), ("company_goals", 3000), ("products", 3000)):
+    elif inp.get("design_system"):  # on a design system's own page
+        body.append(data("design_system", _dump(inp["design_system"], 2000)))
+    keys = (("product", 3000), ("features", 4000), ("company_goals", 3000), ("products", 3000), ("runs", 4000))
+    for key, limit in (*keys, ("design_systems", 3000)):
         if inp.get(key):
             body.append(data(key, _dump(inp[key], limit)))
     body.append(data("history", _dump((inp.get("history") or [])[-8:], 6000)))

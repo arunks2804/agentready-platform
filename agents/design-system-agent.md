@@ -100,6 +100,13 @@ sentence what changed, as `{"component": "table", "settings": {"density": "compa
 about another component, about colours (they come from the brand), or needs something the options can't do, leave
 `settings` empty and say so in `reply`. The designer previews the change and accepts or undoes it.
 
+- **A question** ("why is it square?", "when do I use outline?"): answer it in `reply` from the current settings and
+  the component's guidance; leave `settings` empty.
+- **A follow-up** ("a bit smaller", "undo the bold"): read `<earlier>`, the earlier questions and answers about this
+  component, and change from where that left off.
+- **Beyond this component** (it would also change other components, the brand or the rules): set `"beyond": true`,
+  leave `settings` empty, and say in `reply` what else it touches. The app points them to the design system chat.
+
 
 ## Brief: before creating
 

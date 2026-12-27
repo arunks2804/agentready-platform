@@ -211,10 +211,18 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
       ds(id);
       const def = BY_ID[component] ?? (() => { throw fail(404, "Not found: that component doesn't exist."); })();
       await latency();
+      const name = def.title.toLowerCase();
+      // A question is answered from the current settings; the real agent also uses the component's guidance.
+      if (/\?\s*$/.test(question) || /^(why|what|how|which|when|where|is|are|can|does|do|should|explain)\b/i.test(question.trim())) {
+        const now = def.opts.map((o) => `${o.label.toLowerCase()} ${(o.values.find(([v]) => v === (settings[o.key] ?? o.default))?.[1] ?? "").toLowerCase()}`).join(", ");
+        return { settings: {}, reply: `This ${name} is set to ${now}. ${def.about} Say what to change and you'll see it next to the current one first.` };
+      }
       const r = askLocal(component, question, { [component]: settings });
-      const reply = r.outOfScope
-        ?? (r.unknown ? `In the demo I understand requests in the words of the options, like "${def.example}". With the backend connected, the agent understands any wording.` : r.changes.length ? "Here's the change." : `The ${def.title.toLowerCase()} already looks like that.`);
-      return { settings: r.styles[component] ?? settings, reply };
+      const beyond = (!!r.outOfScope && /sounds like the/.test(r.outOfScope)) || /\b(every|all|other)\s+(the\s+)?(components?|screens?)\b|\beverything\b/i.test(question);
+      const reply = beyond
+        ? `That touches more than the ${name}. Ask in the design system chat, which can look at every component.`
+        : (r.outOfScope ?? (r.unknown ? `In the demo I understand requests in the words of the options, like "${def.example}". With the backend connected, the agent understands any wording.` : r.changes.length ? "Here's the change." : `The ${name} already looks like that.`));
+      return { settings: r.styles[component] ?? settings, reply, beyond };
     },
     listTechProfiles: async () => (await latency(), clone(profiles)),
     getTechProfile: async (id) => (await latency(), clone(tp(id))),

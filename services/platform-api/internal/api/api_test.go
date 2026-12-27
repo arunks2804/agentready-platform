@@ -53,7 +53,13 @@ func (f *fakeStore) CreateRun(_ context.Context, n db.NewRun) (db.Run, error) {
 	return r, nil
 }
 func (f *fakeStore) MarkRunFailed(_ context.Context, id, _ string) error { f.failed = id; return nil }
-func (f *fakeStore) ListRuns(context.Context, int) ([]db.Run, error)     { return nil, nil }
+func (f *fakeStore) ListRuns(context.Context, int) ([]db.Run, error) {
+	out := []db.Run{}
+	for _, r := range f.runs {
+		out = append(out, r.Run)
+	}
+	return out, nil
+}
 func (f *fakeStore) GetRun(_ context.Context, id string) (db.RunDetail, error) {
 	r, ok := f.runs[id]
 	if !ok {

@@ -2,11 +2,12 @@
 // stages, a design-system choice, a new run), worked out from the words, the way the real agent and its code checks
 // decide. Nothing here ships in the production bundle.
 import type { ChatReply } from "../api/client";
+import { STAGES } from "../stages";
 
 export interface MockChatInput {
   message: string;
   mode: "auto" | "ask" | "plan";
-  page: "stage" | "product" | "design_system" | "new_run";
+  page: "stage" | "product" | "design_system" | "new_run" | "general";
   stage?: number;
   pointed: string[];
   have: number[]; // stages with output
@@ -16,6 +17,7 @@ export interface MockChatInput {
   dsName: string;
   hasLook: boolean; // a run without a product has no design system to deviate from
   productName?: string;
+  runs?: { id: string; title: string; status: string; stage: number }[]; // on the general chat
 }
 
 const NAME: Record<number, string> = { 0: "MRD", 1: "PRD", 2: "Design" };
@@ -48,7 +50,24 @@ export function mockReply(i: MockChatInput): ChatReply {
     return { ...base, kind: "new_run", answer: "That's new work for this product, so it's best as its own run: its own requirements, checks and release.", new_run: { kind: markets.length ? "initiative" : "feature", start: markets.length ? "idea" : "brief", title: t.slice(0, 60), idea: t, markets } };
   }
 
+  if (i.page === "general") {
+    const runs = i.runs ?? [];
+    if (has(t, "waiting", "approve", "inbox", "needs me", "my turn", "blocked")) {
+      const w = runs.filter((r) => r.status === "awaiting_approval" || r.status === "needs_input");
+      return { ...base, answer: w.length ? `${w.length} run${w.length > 1 ? "s are" : " is"} waiting for a person: ${w.slice(0, 4).map((r) => `${r.title} (${STAGES[r.stage]?.name ?? `stage ${r.stage}`})`).join(", ")}. Open the Inbox to see what each needs.` : "Nothing is waiting for a person right now." };
+    }
+    if (has(t, "running", "in progress", "how many runs", "status")) {
+      const going = runs.filter((r) => r.status === "running");
+      return { ...base, answer: `${runs.length} runs in all; ${going.length} running now${going.length ? `: ${going.slice(0, 4).map((r) => r.title).join(", ")}` : ""}. The Runs page lists them.` };
+    }
+    if (isQuestion(t)) return { ...base, answer: "I can tell you what's waiting, what's running, and how products, design systems and runs fit together. Changes are made where the thing lives: in a run, on a product or in a design system. Describe something new and I'll open New Run with it filled in." };
+    const kind = markets.length || has(t, "market", "segment", "audience") ? "initiative" : has(t, "new product", "new app") ? "product" : "feature";
+    return { ...base, kind: "new_run", answer: "That's new work, so it gets its own run. I've filled in New Run for you to check.", new_run: { kind, start: kind === "feature" ? "brief" : "idea", title: t.split(/[.!\n]/)[0].slice(0, 60), idea: t, markets } };
+  }
+
   if (i.page === "design_system") {
+    if (isQuestion(t) && has(t, "button", "table", "card", "rounded", "pill", "colour", "color", "font", "break", "affect"))
+      return { ...base, answer: `A change in ${i.dsName} reaches every product that uses it, but only after you publish a new version and each product's owner upgrades. Components follow the brand's colours and corners, so changing those moves every component together; changing one component's options changes only that one.` };
     return { ...base, answer: isQuestion(t) ? `${i.dsName} sets the brand, the words and how each component looks. Open a component to change it; the change is previewed before you keep it.` : "Pick a component on the left and say what to change: I'll show the new settings next to the old ones before anything is saved." };
   }
 

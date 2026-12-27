@@ -166,7 +166,12 @@ finished stages keep their new versions, and the rest stay as they were.
   - the design system rule above: just this run, change the design system, or create a new one (pre-filled).
 - [x] **Change log, undo and restore:** each change listed by stage with Undo per item, Undo all, and Restore any version.
 - [x] **Chat on more pages:** the product page, New Run (fills the form from what you type) and the design system.
-  - [ ] Still to do: the design system's component Ask has its own conversation; it doesn't join the page chat yet.
+- [x] **Chat on every page:** a Chat button at the bottom right opens a side panel. Products and design systems use their
+  own chat there; any other page (Home, Inbox, the lists) uses a general chat that answers about what exists and can
+  start a run. Run stages and New Run keep the chat box on the page.
+- [x] **Ask about one component:** one box with no modes. It answers a question or suggests a change shown next to the
+  current one (Apply or Not now); the conversation stays listed so follow-ups work; a request that goes beyond the
+  component links to the design system chat with the words filled in.
 
 "Start a change run" (for a shipped feature) uses the "change an existing feature" kind of run from
 [next.md](next.md): the chat matches the feature's name to its run and opens New Run with it picked.

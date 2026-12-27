@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, ProductPersona, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentTurn, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, ProductPersona, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -151,8 +151,8 @@ export function createApi(getToken: TokenSource, base = "/api") {
       call<GapCheck>("POST", `/v1/design-systems/${encodeURIComponent(id)}/gap-check`, {
         components: components.map((c) => ({ id: c.id, name: c.name, stage: c.stage ?? c.status, custom: !!c.custom, family: c.family ?? "", about: (c.about ?? "").slice(0, 300) })),
       }),
-    askComponent: (id: string, component: string, question: string, settings: Record<string, string>) =>
-      call<ComponentAnswer>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/${encodeURIComponent(component)}/ask`, { question, settings }),
+    askComponent: (id: string, component: string, question: string, settings: Record<string, string>, history: ComponentTurn[] = []) =>
+      call<ComponentAnswer>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/${encodeURIComponent(component)}/ask`, { question, settings, history: history.slice(-6) }),
     listTechProfiles: () => call<TechProfile[]>("GET", "/v1/tech-profiles"),
     getTechProfile: (id: string) => call<TechProfile>("GET", `/v1/tech-profiles/${encodeURIComponent(id)}`),
     saveTechProfileDraft: (id: string, choices: TechChoice[]) => call<TechProfile>("PATCH", `/v1/tech-profiles/${encodeURIComponent(id)}/draft`, { choices }),

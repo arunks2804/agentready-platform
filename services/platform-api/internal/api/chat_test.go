@@ -183,3 +183,22 @@ func TestChatThreadsAreOnlyForKnownPages(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code, "a run's chat needs the stage")
 	require.Equal(t, http.StatusOK, do(h, "GET", "/v1/chat/new-run", "pm", nil).Code)
 }
+
+func TestTheGeneralChatIsEachPersonsOwnAndKnowsWhatExists(t *testing.T) {
+	st, or, h := setup()
+	chatRun(st)
+	or.taskOut = json.RawMessage(`{"kind":"answer","answer":"Receipts is waiting on the Design."}`)
+	rec := do(h, "POST", "/v1/chat/general", "pm", map[string]any{"message": "What's waiting?"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var in map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(or.tasks[0].Input, &in))
+	require.JSONEq(t, `{"kind":"general","stage":0}`, string(in["page"]))
+	require.Contains(t, string(in["runs"]), `"Receipts"`)
+	require.Contains(t, string(in["design_systems"]), `"nova-merchant"`)
+	require.Contains(t, string(in["products"]), `"merchant-dashboard"`)
+
+	var th chatThread
+	rec = do(h, "GET", "/v1/chat/general", "dl", nil)
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &th))
+	require.Empty(t, th.Messages, "another person's general chat is their own")
+}

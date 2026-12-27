@@ -616,7 +616,7 @@ export function createMockApi(currentUser: () => string): Api {
   // ---------- the chat ----------
   const threads = new Map<string, ChatThread>();
   const threadOf = (id: string) => {
-    const key = id === "new-run" ? `new-run.${currentUser()}` : id;
+    const key = id === "new-run" || id === "general" ? `${id}.${currentUser()}` : id;
     if (!threads.has(key)) threads.set(key, { id: key, messages: [] });
     return threads.get(key)!;
   };
@@ -762,7 +762,7 @@ export function createMockApi(currentUser: () => string): Api {
       await sleep(1100);
       const look = (m?.run.product as { look?: Look } | undefined)?.look;
       const design = m ? (latest(m, K(2))?.output as { prototype?: { screens?: { title: string }[] } } | undefined) : undefined;
-      const page = thread.startsWith("run.") ? "stage" : thread.startsWith("product.") ? "product" : thread.startsWith("design-system.") ? "design_system" : "new_run";
+      const page = thread.startsWith("run.") ? "stage" : thread.startsWith("product.") ? "product" : thread.startsWith("design-system.") ? "design_system" : thread === "general" ? "general" : "new_run";
       const product = page === "product" ? (await standards.getProduct(thread.slice(8)).catch(() => null)) : null;
       const reply = mockReply({
         message: body.message, mode, page, stage: body.stage, pointed: body.pointed_at ?? [],
@@ -770,9 +770,10 @@ export function createMockApi(currentUser: () => string): Api {
         screens: design?.prototype?.screens?.map((x) => x.title) ?? [],
         styles: (look?.styles ?? {}) as Record<string, Record<string, string>>,
         brand: (look?.brand ?? {}) as unknown as Record<string, string>,
-        dsName: look?.design_system.name ?? "the design system",
         hasLook: !!look,
         productName: product?.name,
+        runs: page === "general" ? runs.map((x) => ({ id: x.run.id, title: x.run.title, status: x.run.status, stage: x.run.current_stage })) : undefined,
+        dsName: page === "design_system" ? ((await standards.getDesignSystem(thread.slice(14)).catch(() => null))?.name ?? "the design system") : (look?.design_system.name ?? "the design system"),
       });
       const e: ChatEntry = { id: uid(), user: currentUser(), text: body.message, mode, pointed_at: body.pointed_at ?? [], stage: m ? body.stage : undefined, reply, model: "gpt-oss-120b", at: iso(), status: reply.kind === "change" && reply.changes.length ? "proposed" : undefined };
       t.messages.push(e);

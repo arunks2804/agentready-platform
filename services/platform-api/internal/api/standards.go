@@ -828,6 +828,7 @@ func (s *Server) askComponent(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Question string            `json:"question"`
 		Settings map[string]string `json:"settings"`
+		History  []componentTurn   `json:"history"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -842,7 +843,10 @@ func (s *Server) askComponent(w http.ResponseWriter, r *http.Request) {
 		s.docError(w, "that design system", err)
 		return
 	}
-	input, _ := json.Marshal(map[string]any{"design_system": d.Name, "component": comp, "settings": st.CleanSettings(comp, in.Settings), "question": in.Question})
+	input, _ := json.Marshal(map[string]any{
+		"design_system": d.Name, "component": comp, "settings": st.CleanSettings(comp, in.Settings), "question": in.Question,
+		"history": cleanTurns(in.History),
+	})
 	res, err := s.Orchestrator.Task(r.Context(), orchestrator.TaskInput{Task: "design_system.ask_component", Input: input})
 	if err != nil {
 		s.Log.Error("ask component", "error", err)
@@ -852,12 +856,42 @@ func (s *Server) askComponent(w http.ResponseWriter, r *http.Request) {
 	var out struct {
 		Settings map[string]string `json:"settings"`
 		Reply    string            `json:"reply"`
+		Beyond   bool              `json:"beyond"`
 	}
 	if err := json.Unmarshal(res.Output, &out); err != nil {
 		s.internal(w, "ask component output", err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"settings": st.CleanSettings(comp, out.Settings), "reply": out.Reply, "model": res.Model})
+	writeJSON(w, http.StatusOK, map[string]any{"settings": st.CleanSettings(comp, out.Settings), "reply": out.Reply, "beyond": out.Beyond, "model": res.Model})
+}
+
+// componentTurn is one earlier question and answer about the same component, so "a bit smaller" makes sense.
+type componentTurn struct {
+	Question string `json:"question"`
+	Reply    string `json:"reply"`
+}
+
+// cleanTurns keeps the last 6 turns, each cut to a sensible length.
+func cleanTurns(ts []componentTurn) []componentTurn {
+	if len(ts) > 6 {
+		ts = ts[len(ts)-6:]
+	}
+	out := make([]componentTurn, 0, len(ts))
+	for _, t := range ts {
+		q, a := strings.TrimSpace(t.Question), strings.TrimSpace(t.Reply)
+		if q == "" {
+			continue
+		}
+		out = append(out, componentTurn{Question: clip(q, maxQuestion), Reply: clip(a, 400)})
+	}
+	return out
+}
+
+func clip(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n])
+	}
+	return s
 }
 
 // ---------- tech profiles ----------

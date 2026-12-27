@@ -86,7 +86,8 @@ type chatChange struct {
 	Request string   `json:"request"`
 }
 
-// page is what a thread is about, from its id: run.<id>, product.<id>, design-system.<id> or new-run. A run has one
+// page is what a thread is about, from its id: run.<id>, product.<id>, design-system.<id>, new-run or general (every
+// other page: Home, Inbox and the lists). A run has one
 // chat for all its stages; each message says which stage the person was on.
 type page struct {
 	Kind  string `json:"kind"`
@@ -95,7 +96,7 @@ type page struct {
 	ID    string `json:"id,omitempty"`
 }
 
-var threadID = regexp.MustCompile(`^(run\.[0-9a-f-]{36}|product\.[a-z0-9-]{1,64}|design-system\.[a-z0-9-]{1,64}|new-run)$`)
+var threadID = regexp.MustCompile(`^(run\.[0-9a-f-]{36}|product\.[a-z0-9-]{1,64}|design-system\.[a-z0-9-]{1,64}|new-run|general)$`)
 
 func parseThread(id string) (page, bool) {
 	if !threadID.MatchString(id) {
@@ -113,6 +114,9 @@ func parseThread(id string) (page, bool) {
 	case "design-system":
 		return page{Kind: "design_system", ID: parts[1]}, true
 	}
+	if id == "general" {
+		return page{Kind: "general"}, true
+	}
 	return page{Kind: "new_run"}, true
 }
 
@@ -128,10 +132,10 @@ func (s *Server) chatAgentRoutes(r chi.Router) {
 	r.Post("/chat/{thread}", s.sendChat)
 }
 
-// threadKey is the stored id: New Run's chat is each person's own.
+// threadKey is the stored id: New Run's chat and the general chat are each person's own.
 func threadKey(id string, u auth.User) string {
-	if id == "new-run" {
-		return "new-run." + st.Slug(u.Name)
+	if id == "new-run" || id == "general" {
+		return id + "." + st.Slug(u.Name)
 	}
 	return id
 }
@@ -319,7 +323,7 @@ func (s *Server) chatContext(ctx context.Context, p page, t chatThread, mode, ms
 			return nil, err
 		}
 		in["design_system"] = map[string]any{"id": ds.ID, "name": ds.Name, "description": ds.Description, "current": ds.Current}
-	case "new_run":
+	case "new_run", "general":
 		prods, err := s.Docs.ListDocs(ctx, st.KindProduct)
 		if err != nil {
 			return nil, err
@@ -332,8 +336,36 @@ func (s *Server) chatContext(ctx context.Context, p page, t chatThread, mode, ms
 			}
 		}
 		in["products"] = list
+		if p.Kind == "general" {
+			in["runs"] = s.recentRuns(ctx)
+			systems, err := s.Docs.ListDocs(ctx, st.KindDesignSystem)
+			if err != nil {
+				return nil, err
+			}
+			ds := []map[string]any{}
+			for _, raw := range systems {
+				var x st.DesignSystem
+				if json.Unmarshal(raw, &x) == nil {
+					ds = append(ds, map[string]any{"id": x.ID, "name": x.Name, "description": truncate(x.Description, 200)})
+				}
+			}
+			in["design_systems"] = ds
+		}
 	}
 	return json.Marshal(in)
+}
+
+// recentRuns are the 20 newest runs, for questions like "what's waiting for me?" on the general chat.
+func (s *Server) recentRuns(ctx context.Context) []map[string]any {
+	runs, err := s.Store.ListRuns(ctx, 20)
+	out := []map[string]any{}
+	if err != nil {
+		return out
+	}
+	for _, r := range runs {
+		out = append(out, map[string]any{"id": r.ID, "title": r.Title, "status": r.Status, "current_stage": r.CurrentStage})
+	}
+	return out
 }
 
 // productRuns are the product's runs, newest first: what's been built or is being built.

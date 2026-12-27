@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePageChat } from "../components/chatPanelContext";
 import { ArrowRight, Plus, PencilLine, X, Box, Check, Eye, FileText, Flag, Globe, Layers, Lightbulb, Link2, Package, Puzzle, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
@@ -47,6 +48,7 @@ const MODES: { key: Mode; title: string; text: string; Icon: typeof Eye }[] = [
 export function NewRunPage() {
   const { api, has } = useSession();
   const nav = useNavigate();
+  usePageChat("none"); // this page has its own chat box
   const qc = useQueryClient();
   const toast = useToast();
   const [params] = useSearchParams();

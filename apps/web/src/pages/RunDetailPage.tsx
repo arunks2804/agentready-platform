@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { usePageChat } from "../components/chatPanelContext";
 import type { ReactNode } from "react";
 import { Eye, FileText, Flag, Globe, Lightbulb, Link2, Package, Pause, Play, Search, SlidersHorizontal, Zap } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
@@ -35,6 +36,7 @@ export function RunDetailPage() {
   const { runId = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const { api } = useSession();
+  usePageChat("none"); // this page has its own chat box
   const q = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api.getRun(runId),

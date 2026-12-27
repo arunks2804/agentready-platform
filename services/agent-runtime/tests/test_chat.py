@@ -138,3 +138,33 @@ def test_a_change_run_points_at_the_features_run():
     assert feature_run("receipts", features) == "r1"
     assert feature_run("payouts", features) == ""
     assert feature_run("", features) == ""
+
+
+async def test_the_general_chat_knows_what_exists_but_changes_nothing():
+    gw = Gw(
+        {
+            "stage-chat": {
+                "kind": "change",
+                "answer": "Done.",
+                "changes": [{"stage": 1, "summary": "Add SMS", "request": "Add SMS receipts"}],
+            }
+        }
+    )
+    body = {
+        "page": {"kind": "general"},
+        "mode": "auto",
+        "message": "What's waiting for me?",
+        "runs": [{"id": "r1", "title": "Receipts", "status": "awaiting_approval", "current_stage": 1}],
+        "design_systems": [{"id": "nova-merchant", "name": "Nova Merchant"}],
+    }
+    out = await chat(gw, body)
+    sent = gw.sent["stage-chat"][0]
+    assert "<runs>" in sent and "Receipts" in sent and "<design_systems>" in sent
+    assert out["output"]["kind"] == "answer" and out["output"]["changes"] == [], "changes are made in a run"
+
+
+async def test_a_design_systems_own_page_sends_it():
+    gw = Gw({"stage-chat": {"kind": "answer", "answer": "Teal, from the brand."}})
+    body = {"page": {"kind": "design_system", "id": "nova-merchant"}, "mode": "auto", "message": "Why teal?"}
+    await chat(gw, {**body, "design_system": {"id": "nova-merchant", "name": "Nova Merchant"}})
+    assert '"name":"Nova Merchant"' in gw.sent["stage-chat"][0]

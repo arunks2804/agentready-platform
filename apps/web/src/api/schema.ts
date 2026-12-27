@@ -2421,6 +2421,11 @@ export interface operations {
                     settings?: {
                         [key: string]: string;
                     };
+                    /** @description Earlier questions and answers about this component; the last 6 are used. */
+                    history?: {
+                        question: string;
+                        reply?: string;
+                    }[];
                 };
             };
         };
@@ -2436,6 +2441,8 @@ export interface operations {
                             [key: string]: string;
                         };
                         reply: string;
+                        /** @description The request needs more than this component; ask in the design system chat. */
+                        beyond?: boolean;
                         model?: string;
                     };
                 };
@@ -2876,6 +2883,14 @@ export interface operations {
                     tech_profile?: components["schemas"]["Pin"];
                     addons?: components["schemas"]["Addon"][];
                     adjustments?: components["schemas"]["Adjustment"][];
+                    /** @description Where it's sold today (pm only). The next MRD plans entry only for markets beyond these. */
+                    markets?: string[];
+                    /** @description Its personas so far (pm only); the next MRD reuses those that fit. */
+                    personas?: {
+                        name: string;
+                        segment: string;
+                        summary?: string;
+                    }[];
                 };
             };
         };

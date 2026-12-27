@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -271,6 +272,22 @@ func TestAskComponent(t *testing.T) {
 	require.Equal(t, map[string]string{"size": "large", "colour": "success"}, out.Settings)
 	require.Equal(t, "gpt-oss-120b", out.Model)
 	require.Equal(t, "design_system.ask_component", or.tasks[0].Task)
+}
+
+func TestAskComponentKeepsTheConversationShort(t *testing.T) {
+	_, or, h := setup()
+	or.taskOut = json.RawMessage(`{"component":"button","settings":{},"reply":"That touches the menu too.","beyond":true}`)
+	var hist []map[string]string
+	for i := range 9 {
+		hist = append(hist, map[string]string{"question": fmt.Sprintf("q%d", i), "reply": "a"})
+	}
+	rec := do(h, "POST", "/v1/design-systems/nova-merchant/components/button/ask", "dl", map[string]any{"question": "and the menu", "history": hist})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"beyond":true`)
+	var in struct{ History []map[string]string }
+	require.NoError(t, json.Unmarshal(or.tasks[0].Input, &in))
+	require.Len(t, in.History, 6, "only the last 6 turns go to the agent")
+	require.Equal(t, "q3", in.History[0]["question"])
 }
 
 func TestProductPinsNeedPublishedVersion(t *testing.T) {
