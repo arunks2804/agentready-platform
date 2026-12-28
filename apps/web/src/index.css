@@ -82,6 +82,18 @@ kbd, .kbd { font: 500 11px/1 var(--sans); color: var(--ink-3); background: var(-
 .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 14px; text-decoration: none; }
 .brand-mark { width: 28px; height: 28px; border-radius: 9px; background: var(--grad); display: grid; place-items: center; color: #fff; font: 600 15px/1 var(--serif); box-shadow: 0 6px 16px -8px #d6246e; }
 .brand-name { font: 400 21px/1 var(--serif); letter-spacing: -0.01em; }
+.side-top { position: relative; display: flex; align-items: flex-start; justify-content: space-between; gap: 6px; }
+.bell-wrap { position: relative; }
+.bell { position: relative; margin-top: 2px; }
+.bell-count { position: absolute; top: -3px; right: -4px; min-width: 17px; height: 17px; padding: 0 4px; border-radius: 9px; background: var(--grad); color: #fff; font-size: 10.5px; font-weight: 600; display: grid; place-items: center; box-shadow: 0 0 0 2px var(--surface-2); }
+.bell-pop { position: absolute; top: 38px; left: -8px; z-index: 60; width: min(420px, 86vw); max-height: 70vh; overflow: auto; padding: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; box-shadow: var(--shadow-3); animation: rise 0.2s var(--ease); }
+.bell-head { display: flex; align-items: baseline; justify-content: space-between; padding: 2px 4px 10px; }
+.bell-pop .bell-list { box-shadow: none; }
+.bell-pop .item { padding-left: 6px; padding-right: 6px; }
+.bell-pop .grow { min-width: 0; }
+.bell-pop .item-title, .bell-pop .item-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bell-pop .num, .bell-pop .btn-ghost { display: none; }
+.bell-all { display: block; padding: 10px 4px 2px; text-decoration: none; }
 .side-new { margin: 2px 0 14px; justify-content: center; }
 .nav-sec { margin: 14px 10px 4px; }
 .nav a, .nav .off { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-radius: var(--r-sm); color: var(--ink-2); text-decoration: none; font-weight: 500; transition: background 0.15s var(--ease); }

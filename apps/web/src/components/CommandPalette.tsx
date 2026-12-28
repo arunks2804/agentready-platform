@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { CornerDownLeft, Home, Inbox, Plus, Search, Workflow, type LucideIcon } from "lucide-react";
+import { CornerDownLeft, Home, Plus, Search, Workflow, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useSession } from "../session";
@@ -30,7 +30,6 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     const all: Option[] = [
       ...(has("pm") ? [{ id: "new", group: "Actions", label: "Start a new run", Icon: Plus, to: "/runs/new", hint: "C" }] : []),
       { id: "home", group: "Go to", label: "Home", Icon: Home, to: "/", hint: "G H" },
-      { id: "inbox", group: "Go to", label: "Inbox", Icon: Inbox, to: "/inbox", hint: "G I" },
       { id: "runs", group: "Go to", label: "All runs", Icon: Workflow, to: "/runs", hint: "G R" },
       ...(runs.data ?? []).map((r) => ({ id: r.id, group: "Runs", label: r.title, Icon: Workflow, to: `/runs/${r.id}`, status: r.status })),
     ];

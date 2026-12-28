@@ -54,7 +54,7 @@ export function mockReply(i: MockChatInput): ChatReply {
     const runs = i.runs ?? [];
     if (has(t, "waiting", "approve", "inbox", "needs me", "my turn", "blocked")) {
       const w = runs.filter((r) => r.status === "awaiting_approval" || r.status === "needs_input");
-      return { ...base, answer: w.length ? `${w.length} run${w.length > 1 ? "s are" : " is"} waiting for a person: ${w.slice(0, 4).map((r) => `${r.title} (${STAGES[r.stage]?.name ?? `stage ${r.stage}`})`).join(", ")}. Open the Inbox to see what each needs.` : "Nothing is waiting for a person right now." };
+      return { ...base, answer: w.length ? `${w.length} run${w.length > 1 ? "s are" : " is"} waiting for a person: ${w.slice(0, 4).map((r) => `${r.title} (${STAGES[r.stage]?.name ?? `stage ${r.stage}`})`).join(", ")}. Open the bell at the top, or Home, to see what each needs.` : "Nothing is waiting for a person right now." };
     }
     if (has(t, "running", "in progress", "how many runs", "status")) {
       const going = runs.filter((r) => r.status === "running");

@@ -20,14 +20,14 @@
 | Area | Screens | Main users |
 |---|---|---|
 | **Runs** | Runs list · New run · Run detail · Stage detail | PM, tech lead |
-| **Inbox** | Approval inbox · Approval detail | Everyone with a checkpoint |
+| **Home** | Needs you (every approval and agent question, For me / Everyone) · In flight | Everyone with a checkpoint |
 | **Backlog** | Epics and stories · Story trace | PM, tech lead, owners |
 | **Services** | Services list · Service readiness · Findings | Owners, platform team |
 | **Agents** | Agents and versions · Model registry · Evaluations | Platform team |
 | **Insights** | Metrics dashboard | Engineering manager |
 | **Settings** | Providers · Integrations · Budgets · Users and roles | Platform admin |
 
-Global elements: a top bar with search, the inbox count and the user menu; a left navigation rail with the seven areas.
+Global elements: a "waiting for you" bell with a count (opens a short list to approve or answer), search and the user menu; a left navigation rail with the seven areas.
 
 ## 3. User journeys
 

@@ -536,7 +536,7 @@ export function SettingsPage() {
                 ))}
               </div>
               <div className="tiny muted" style={{ marginTop: 8 }}>
-                Token permissions: {s.github.scopes.join(", ")}. Merges happen only after a service owner approves in the inbox.
+                Token permissions: {s.github.scopes.join(", ")}. Merges happen only after a service owner approves it.
               </div>
             </div>
           </section>

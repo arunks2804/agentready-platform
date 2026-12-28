@@ -2,7 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { Approval, RunDetail, Stage, StageDetail } from "../api/client";
-import { InboxPage } from "../pages/InboxPage";
+import { WaitingBell } from "../components/WaitingBell";
+import { HomePage } from "../pages/HomePage";
 import { NewRunPage } from "../pages/NewRunPage";
 import { BacklogPage, SettingsPage } from "../pages/PlatformPages";
 import { RunDetailPage } from "../pages/RunDetailPage";
@@ -382,45 +383,53 @@ describe("Run detail and stage page", () => {
   });
 });
 
-describe("Inbox", () => {
+describe("Needs you on Home", () => {
   it("approves", async () => {
     const api = fakeApi({ inbox: vi.fn().mockResolvedValue([approval]), decide: vi.fn().mockResolvedValue({ ...approval, status: "approved" }) });
-    renderWith(<InboxPage />, { api });
+    renderWith(<HomePage />, { api });
     await userEvent.click(await screen.findByRole("button", { name: /^Approve/ }));
     expect(api.decide).toHaveBeenCalledWith("a1", { decision: "approve" });
     expect(await screen.findByRole("status")).toHaveTextContent(/Approved PRD/);
   });
 
-  it("needs a reason to reject", async () => {
-    const api = fakeApi({ inbox: vi.fn().mockResolvedValue([approval]), decide: vi.fn().mockResolvedValue(approval) });
-    renderWith(<InboxPage />, { api });
-    await userEvent.click(await screen.findByRole("button", { name: "Reject" }));
-    const reject = screen.getByRole("button", { name: "Reject" });
-    expect(reject).toBeDisabled();
-    await userEvent.type(screen.getByLabelText(/Why are you rejecting it/), "No formats defined");
-    await userEvent.click(reject);
-    expect(api.decide).toHaveBeenCalledWith("a1", { decision: "reject", reason: "No formats defined" });
-  });
-
   it("sends needs-input items to the stage to answer", async () => {
     const api = fakeApi({ inbox: vi.fn().mockResolvedValue([{ ...approval, kind: "needs_input", stage: 0 }]) });
-    renderWith(<InboxPage />, { api });
-    expect(await screen.findByRole("link", { name: /Answer the agent/ })).toHaveAttribute("href", "/runs/r1?stage=0");
+    renderWith(<HomePage />, { api });
+    expect(await screen.findByRole("link", { name: /Answer/ })).toHaveAttribute("href", "/runs/r1?stage=0");
     expect(screen.queryByRole("button", { name: /^Approve/ })).not.toBeInTheDocument();
   });
 
-  it("shows no decision buttons without the item's role", async () => {
+  it("shows other roles' items only under Everyone, without decision buttons", async () => {
     const api = fakeApi({ inbox: vi.fn().mockResolvedValue([{ ...approval, role: "tech-lead", stage: 2 }]) });
-    renderWith(<InboxPage />, { api, roles: ["pm"] });
-    expect(await screen.findByText(/Nothing is waiting on you/)).toBeInTheDocument();
+    renderWith(<HomePage />, { api, roles: ["pm"] });
+    expect(await screen.findByText(/You're all caught up/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Everyone" }));
-    expect(await screen.findByText("Waiting on someone with the tech-lead role.")).toBeInTheDocument();
+    expect(await screen.findByText("For tech-lead")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^Approve/ })).not.toBeInTheDocument();
   });
+});
 
-  it("shows an empty inbox", async () => {
-    renderWith(<InboxPage />);
-    expect(await screen.findByText(/Nothing is waiting/)).toBeInTheDocument();
+describe("Waiting bell", () => {
+  it("counts what waits on you and lets you approve from it", async () => {
+    const api = fakeApi({
+      inbox: vi.fn().mockResolvedValue([approval, { ...approval, id: "a2", role: "tech-lead" }]),
+      decide: vi.fn().mockResolvedValue({ ...approval, status: "approved" }),
+    });
+    renderWith(<WaitingBell />, { api, roles: ["pm"] });
+    const bell = await screen.findByRole("button", { name: "1 waiting for you" });
+    await userEvent.click(bell);
+    const pop = screen.getByRole("dialog", { name: "Waiting for you" });
+    expect(within(pop).getByText("Receipts")).toBeInTheDocument();
+    await userEvent.click(within(pop).getByRole("button", { name: /^Approve/ }));
+    expect(api.decide).toHaveBeenCalledWith("a1", { decision: "approve" });
+    await userEvent.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("says when nothing is waiting", async () => {
+    renderWith(<WaitingBell />);
+    await userEvent.click(await screen.findByRole("button", { name: "Nothing waiting for you" }));
+    expect(screen.getByText(/all caught up/)).toBeInTheDocument();
   });
 });
 
