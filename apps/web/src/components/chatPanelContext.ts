@@ -15,6 +15,8 @@ export interface PageChatConfig {
   noModes?: boolean;
   /** open the panel by itself the first time someone visits the page */
   openFirstTime?: boolean;
+  /** the page fills the panel itself (a run stage: its questions, conversation and box), and has its own open button */
+  own?: boolean;
 }
 
 export interface Panel {
@@ -24,13 +26,15 @@ export interface Panel {
   /** open the panel with this text in the box, ready to send */
   openWith: (text: string) => void;
   register: (c: PageChatConfig | null | "none") => void;
+  /** where a page that fills the panel itself renders into, while the panel is open */
+  slot: HTMLElement | null;
 }
 
 export const ChatPanelCtx = createContext<Panel | null>(null);
 
 export function useChatPanel(): Panel {
   const c = useContext(ChatPanelCtx);
-  if (!c) return { open: false, setOpen: () => {}, openWith: () => {}, register: () => {} }; // outside the app (tests of one component)
+  if (!c) return { open: false, setOpen: () => {}, openWith: () => {}, register: () => {}, slot: null }; // outside the app (tests of one component)
   return c;
 }
 
@@ -41,7 +45,7 @@ export function usePageChat(c: PageChatConfig | "none" | null) {
   useEffect(() => {
     latest.current = c;
   });
-  const key = c === null || c === "none" ? String(c) : `${c.thread}|${c.title}|${c.intro}|${c.placeholder}|${c.canChange}|${c.noModes}|${c.openFirstTime}|${!!c.onReply}|${JSON.stringify(c.ctx ?? {})}`;
+  const key = c === null || c === "none" ? String(c) : `${c.thread}|${c.title}|${c.intro}|${c.placeholder}|${c.canChange}|${c.noModes}|${c.openFirstTime}|${c.own}|${!!c.onReply}|${JSON.stringify(c.ctx ?? {})}`;
   useEffect(() => {
     const cur = latest.current;
     // The reply handler is read when called, so it always sees the page's latest state.

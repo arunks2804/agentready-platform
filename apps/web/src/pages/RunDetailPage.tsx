@@ -36,7 +36,8 @@ export function RunDetailPage() {
   const { runId = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const { api } = useSession();
-  usePageChat("none"); // this page has its own chat box
+  // The run's chat opens in the side panel, which the stage fills itself (see StagePanel), from the Chat button in its bar.
+  usePageChat({ thread: `run.${runId}`, title: "Run chat", intro: "", placeholder: "", canChange: false, own: true });
   const q = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api.getRun(runId),

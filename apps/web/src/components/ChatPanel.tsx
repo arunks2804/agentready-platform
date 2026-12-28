@@ -1,6 +1,6 @@
 // The chat on every page: a button at the bottom right opens a side panel. Each page says which chat it is (a product,
 // a design system); any other page gets the general chat, which answers questions about what exists and can start a run.
-// Run stages and New Run have their own chat box on the page, so the button stays out of the way there.
+// A run stage fills the panel itself (its questions, the conversation and the box) and opens it from its own bar.
 import { MessageCircle, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useLocation } from "react-router-dom";
@@ -12,17 +12,18 @@ export function ChatPanelProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | undefined>();
   const [page, setPage] = useState<PageChatConfig | null | "none">(null);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
   const openWith = useCallback((text: string) => (setDraft(text), setOpen(true)), []);
-  const value = useMemo<Panel>(() => ({ open, draft, setOpen: (v) => (setOpen(v), v || setDraft(undefined)), openWith, register: setPage }), [open, draft, openWith]);
+  const value = useMemo<Panel>(() => ({ open, draft, setOpen: (v) => (setOpen(v), v || setDraft(undefined)), openWith, register: setPage, slot }), [open, draft, openWith, slot]);
   return (
     <ChatPanelCtx.Provider value={value}>
       {children}
-      <ChatPanelView page={page} />
+      <ChatPanelView page={page} setSlot={setSlot} />
     </ChatPanelCtx.Provider>
   );
 }
 
-function ChatPanelView({ page }: { page: PageChatConfig | null | "none" }) {
+function ChatPanelView({ page, setSlot }: { page: PageChatConfig | null | "none"; setSlot: (el: HTMLElement | null) => void }) {
   const { open, draft, setOpen } = useChatPanel();
   const { roles } = useSession();
   const { pathname } = useLocation();
@@ -51,7 +52,7 @@ function ChatPanelView({ page }: { page: PageChatConfig | null | "none" }) {
   };
   return (
     <>
-      {!open && (
+      {!open && !c.own && (
         <button type="button" className="chat-fab" onClick={() => setOpen(true)} aria-label={`Open ${c.title.toLowerCase()}`} title="Chat (Esc closes)">
           <MessageCircle size={20} aria-hidden /> <span>Chat</span>
         </button>
@@ -65,9 +66,13 @@ function ChatPanelView({ page }: { page: PageChatConfig | null | "none" }) {
               <X size={16} />
             </button>
           </header>
-          <div className="chat-side-body">
-            <PageChat key={`${c.thread}|${draft ?? ""}`} bare {...c} initial={draft} />
-          </div>
+          {c.own ? (
+            <div className="chat-side-body chat-side-own" ref={setSlot} />
+          ) : (
+            <div className="chat-side-body">
+              <PageChat key={`${c.thread}|${draft ?? ""}`} bare {...c} initial={draft} />
+            </div>
+          )}
         </aside>
       )}
     </>

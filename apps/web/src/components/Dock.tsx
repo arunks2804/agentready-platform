@@ -3,32 +3,19 @@
 import {
   ArrowUp,
   Check,
-  ChevronDown,
-  ChevronLeft,
-  ChevronRight,
-  ChevronUp,
-  CircleHelp,
   GitMerge,
   MessageCircle,
   MessageSquare,
   PenLine,
   Rocket,
-  ShieldCheck,
   X,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import type { Approval } from "../api/client";
 import { typing } from "../keys";
-import { plural } from "../format";
+import { QuestionsCard, type AgentQuestion } from "./QuestionsCard";
 
-export interface DockQuestion {
-  id: string;
-  question: string;
-  why?: string;
-  blocking: boolean;
-  tag?: string; // section or check
-  canAcceptRisk?: boolean;
-}
+export type DockQuestion = AgentQuestion;
 
 export interface DockProps {
   questions: DockQuestion[];
@@ -55,6 +42,8 @@ export interface DockProps {
   compose?: React.ReactNode;
   /** Shown above the box: the chat's latest reply. */
   tray?: React.ReactNode;
+  /** Beside Approve: the agent's questions that are still open, and a way to them. */
+  questionsNote?: React.ReactNode;
 }
 
 function useAutosize(ref: React.RefObject<HTMLTextAreaElement | null>, value: string) {
@@ -72,11 +61,6 @@ export function Dock(p: DockProps) {
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState("");
   const [note, setNote] = useState("");
-  const [qOpen, setQOpen] = useState(true);
-  const [qi, setQi] = useState(0);
-  const [answers, setAnswers] = useState<Record<string, string>>({});
-  const [risk, setRisk] = useState<Record<string, string | undefined>>({});
-  const [confirmPartial, setConfirmPartial] = useState(false); // "2 unanswered. Send anyway?"
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ref = p.composeRef ?? localRef;
   useAutosize(ref, text);
@@ -95,9 +79,7 @@ export function Dock(p: DockProps) {
   }, [approval, busy, rejecting, onApprove]);
 
   const qs = p.questions;
-  const q = qs[Math.min(qi, qs.length - 1)];
-  const filled = qs.filter((x) => answers[x.id]?.trim() || risk[x.id]?.trim());
-  const blockingLeft = qs.filter((x) => x.blocking && !answers[x.id]?.trim() && !risk[x.id]?.trim()).length;
+  const blockingLeft = qs.filter((x) => x.blocking).length;
 
   const send = () => {
     const t = text.trim();
@@ -108,27 +90,6 @@ export function Dock(p: DockProps) {
     setText("");
     p.onClearSection();
   };
-  // Sending starts the agent again, so say when some questions are still unanswered before it goes.
-  const trySendAnswers = () => {
-    if (filled.length < qs.length && !confirmPartial) return setConfirmPartial(true);
-    setConfirmPartial(false);
-    sendAnswers();
-  };
-  const firstUnanswered = () => {
-    const i = qs.findIndex((x) => !answers[x.id]?.trim() && !risk[x.id]?.trim());
-    if (i >= 0) setQi(i);
-    setConfirmPartial(false);
-  };
-  const sendAnswers = () => {
-    p.onSendAnswers?.(
-      Object.entries(answers).filter(([id, v]) => v.trim() && !risk[id]).map(([id, answer]) => ({ id, answer: answer.trim() })),
-      Object.entries(risk).filter(([, v]) => v?.trim()).map(([id, reason]) => ({ id, reason: reason!.trim() })),
-    );
-    setAnswers({});
-    setRisk({});
-    setQi(0);
-  };
-
   if (p.editing) {
     return (
       <div className="dock" role="region" aria-label="Editing">
@@ -158,88 +119,9 @@ export function Dock(p: DockProps) {
   return (
     <div className="dock" role="region" aria-label="Actions">
       {p.tray}
-      {qs.length > 0 && q && (
-        <div className={`dock-tray${q.blocking ? " blocking" : ""}`}>
-          <div className="tray-head">
-            <CircleHelp size={16} aria-hidden />
-            <b className="grow">{p.questionsTitle}</b>
-            {qs.length > 1 && qOpen && (
-              <span className="tray-nav">
-                <button type="button" className="tb" aria-label="Previous question" disabled={qi === 0} onClick={() => setQi(qi - 1)}>
-                  <ChevronLeft size={16} />
-                </button>
-                <span className="tiny num">
-                  {qi + 1} of {qs.length}
-                </span>
-                <button type="button" className="tb" aria-label="Next question" disabled={qi >= qs.length - 1} onClick={() => setQi(qi + 1)}>
-                  <ChevronRight size={16} />
-                </button>
-              </span>
-            )}
-            <button type="button" className="tb" aria-label={qOpen ? "Hide questions" : "Show questions"} aria-expanded={qOpen} onClick={() => setQOpen(!qOpen)}>
-              {qOpen ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
-            </button>
-          </div>
-          {qOpen && (
-            <div className="tray-body">
-              <div className="tray-q">
-                {q.blocking ? <span className="pill t-rose">Blocking</span> : <span className="pill t-stone">Optional</span>} {q.question}
-              </div>
-              {(q.why || q.tag) && (
-                <div className="tiny muted">
-                  {q.tag && <b style={{ fontWeight: 600 }}>{q.tag}</b>}
-                  {q.tag && q.why ? " · " : ""}
-                  {q.why}
-                </div>
-              )}
-              {risk[q.id] !== undefined ? (
-                <input className="input tray-answer" aria-label={`Why it's fine to go on without: ${q.question}`} placeholder="Why it's fine to go on without it" value={risk[q.id]} onChange={(e) => setRisk({ ...risk, [q.id]: e.target.value })} autoFocus />
-              ) : (
-                <textarea
-                  className="input tray-answer"
-                  rows={1}
-                  aria-label={`Answer: ${q.question}`}
-                  placeholder="Your answer"
-                  value={answers[q.id] ?? ""}
-                  onChange={(e) => setAnswers({ ...answers, [q.id]: e.target.value })}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
-                      e.preventDefault();
-                      if (qi < qs.length - 1) setQi(qi + 1);
-                      else if (filled.length) trySendAnswers();
-                    }
-                  }}
-                />
-              )}
-              <div className="row" style={{ marginTop: 8 }}>
-                {q.canAcceptRisk && (
-                  <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRisk({ ...risk, [q.id]: risk[q.id] === undefined ? "" : undefined })}>
-                    <ShieldCheck size={14} aria-hidden /> {risk[q.id] === undefined ? "Accept the risk instead" : "Answer instead"}
-                  </button>
-                )}
-                <span className="tiny muted grow">
-                  {filled.length} of {qs.length} answered{blockingLeft ? ` · ${blockingLeft} blocking left` : ""}
-                </span>
-                {qi < qs.length - 1 && (
-                  <button type="button" className="btn btn-sm" onClick={() => setQi(qi + 1)}>
-                    Next <ChevronRight size={14} aria-hidden />
-                  </button>
-                )}
-                <button type="button" className="btn btn-sm btn-primary" disabled={!filled.length || p.busy} onClick={trySendAnswers}>
-                  <ArrowUp size={14} aria-hidden /> Send {filled.length || ""} {filled.length === 1 ? "answer" : "answers"}
-                </button>
-              </div>
-              {confirmPartial && (
-                <div className="notice t-honey" role="alert" style={{ marginTop: 8 }}>
-                  <span className="grow small">
-                    <b>{plural(qs.length - filled.length, "question")} still unanswered.</b> Sending starts the agent again now; it may ask {qs.length - filled.length === 1 ? "it" : "them"} again afterwards.
-                  </span>
-                  <button type="button" className="btn btn-sm" onClick={firstUnanswered}>Answer {qs.length - filled.length === 1 ? "it" : "them"}</button>
-                  <button type="button" className="btn btn-sm btn-primary" onClick={trySendAnswers} disabled={p.busy}>Send anyway</button>
-                </div>
-              )}
-            </div>
-          )}
+      {qs.length > 0 && p.onSendAnswers && (
+        <div className="dock-tray">
+          <QuestionsCard title={p.questionsTitle} questions={qs} busy={p.busy} onSend={p.onSendAnswers} />
         </div>
       )}
 
@@ -331,7 +213,7 @@ export function Dock(p: DockProps) {
           <div className="dock-decide">
             {approval ? (
               <>
-                {blockingLeft > 0 && <span className="dock-who">{blockingLeft} blocking unanswered</span>}
+                {p.questionsNote ?? (blockingLeft > 0 && <span className="dock-who">{blockingLeft} blocking unanswered</span>)}
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRejecting(true)} disabled={p.busy}>
                   Reject…
                 </button>

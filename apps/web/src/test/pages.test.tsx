@@ -1,7 +1,8 @@
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Approval, RunDetail, Stage, StageDetail } from "../api/client";
+import { ChatPanelProvider } from "../components/ChatPanel";
 import { WaitingBell } from "../components/WaitingBell";
 import { HomePage } from "../pages/HomePage";
 import { NewRunPage } from "../pages/NewRunPage";
@@ -68,7 +69,7 @@ function renderRun(detail: StageDetail, run = runDetail(), roles = ["pm"]) {
     control: vi.fn().mockResolvedValue({ id: 2, kind: "pause", actor: "priya", created_at: now }),
     ask: vi.fn().mockResolvedValue({ id: 3, kind: "ask", actor: "priya", created_at: now }),
   });
-  renderWith(<RunDetailPage />, { api, roles, path: "/runs/r1", route: "/runs/:runId" });
+  renderWith(<ChatPanelProvider><RunDetailPage /></ChatPanelProvider>, { api, roles, path: "/runs/r1", route: "/runs/:runId" });
   return api;
 }
 
@@ -217,6 +218,7 @@ describe("New run", () => {
 });
 
 describe("Run detail and stage page", () => {
+  beforeEach(() => sessionStorage.clear());
   it("shows 15 stages and the PRD review", async () => {
     renderRun(stageDetail());
     const rail = await screen.findByRole("navigation", { name: "Pipeline stages" });
@@ -225,6 +227,11 @@ describe("Run detail and stage page", () => {
     expect(await screen.findByText("Which formats?")).toBeInTheDocument();
     expect(screen.getByText("Not ready yet")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /^Review/ })).toHaveAttribute("aria-pressed", "true");
+    // The chat is in the side panel, opened at the reviewer's questions; there's no Chat tab any more.
+    expect(screen.queryByRole("tab", { name: /Chat/ })).not.toBeInTheDocument();
+    const side = await screen.findByRole("dialog", { name: "Run chat" });
+    expect(within(side).getByRole("region", { name: "The agent's questions" })).toHaveTextContent("Which formats?");
+    expect(within(side).getByLabelText(/Message the chat about the PRD/)).toBeInTheDocument();
   });
 
   it("approves the open checkpoint", async () => {
@@ -280,6 +287,8 @@ describe("Run detail and stage page", () => {
   });
 
   it("offers just this run or the design system for a change to the look", async () => {
+    // The prototype measures its frame; jsdom has no ResizeObserver.
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} });
     const entry = {
       id: "m2", user: "tom", text: "Pill buttons everywhere", mode: "auto", pointed_at: [], stage: 2, at: now, status: "proposed",
       reply: { kind: "change", answer: "That changes the look.", plan: false, goto: null, new_run: null, why: "",
@@ -290,7 +299,7 @@ describe("Run detail and stage page", () => {
     const api = renderRun(d, runDetail({ product: { look: { design_system: { design_system: "nova-merchant", name: "Nova Merchant" } } } } as never), ["design-lead"]);
     vi.mocked(api.getChat).mockResolvedValue({ id: "run.r1", messages: [entry] } as never);
     vi.mocked(api.applyChat).mockResolvedValue({ ...entry, status: "applied" } as never);
-    await userEvent.click(await screen.findByRole("tab", { name: /Chat/ }));
+    await userEvent.click(await screen.findByRole("button", { name: /^Chat/ }));
     expect(await screen.findByText(/This changes the look for every screen/)).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Open Nova Merchant to change it" })).toHaveAttribute("href", "/design-systems/nova-merchant");
     expect(screen.getByRole("link", { name: "Create a new design system" })).toBeInTheDocument();
@@ -328,8 +337,7 @@ describe("Run detail and stage page", () => {
     expect(await screen.findByText(/needs information before it can start/)).toBeInTheDocument();
     expect(screen.getByText(/needs 2 answers before it can start/)).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Answer: Who has the problem?"), "Online merchants");
-    await userEvent.click(screen.getByRole("button", { name: /^Next$/ }));
-    await userEvent.click(screen.getByRole("button", { name: /Accept the risk instead/ }));
+    await userEvent.click(screen.getAllByRole("button", { name: /Accept the risk instead/ })[1]);
     await userEvent.type(screen.getByLabelText("Why it's fine to go on without: Another thing"), "Not needed for research");
     await userEvent.click(screen.getByRole("button", { name: /Send 2 answers/ }));
     expect(api.stageEvent).toHaveBeenCalledWith("r1", 0, {

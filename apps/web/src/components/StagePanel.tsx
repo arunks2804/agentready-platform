@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Bot, CircleHelp, Coins, Cpu, GitCompare, History, Hourglass, RotateCcw, ShieldCheck, Sparkles, TriangleAlert, X, Check } from "lucide-react";
+import { Bot, CircleHelp, Coins, MessageCircle, Cpu, GitCompare, History, Hourglass, RotateCcw, ShieldCheck, Sparkles, TriangleAlert, X, Check } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import type { Approval, MRDOutput, PRDOutput, StageDetail, StageEventIn } from "../api/client";
 import type {
   BreakdownOutput,
@@ -24,7 +25,9 @@ import { useSession } from "../session";
 import { agentName, COMING_SOON, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
-import { ChatComposer, ChatThreadView, LatestReply, type EntryContext } from "./Chat";
+import { ChatComposer, ChatThreadView, type EntryContext } from "./Chat";
+import { useChatPanel } from "./chatPanelContext";
+import { QuestionsCard } from "./QuestionsCard";
 import { STAGE_LABEL, useChat, useChatSend } from "./chatHooks";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { ChatEntry, RunDetail } from "../api/client";
@@ -71,7 +74,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const thread = `run.${runId}`;
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const [latestId, setLatestId] = useState<string | null>(params.get("reply"));
+  const panel = useChatPanel();
   const chat = useChat(thread);
   const runQ = useQuery({ queryKey: ["run", runId], queryFn: () => api.getRun(runId), enabled: chatHere });
   const chatSend = useChatSend(thread, (e: ChatEntry) => {
@@ -79,10 +82,13 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
     if (go !== null && go !== undefined && go !== number) {
       toast(`Moved you to the ${STAGE_LABEL[go]}: this change starts there`);
       navigate(`/runs/${runId}?stage=${go}&reply=${e.id}`);
-      return;
     }
-    setLatestId(e.id);
   });
+  // Arriving from a chat reply that moved you here: show the conversation.
+  const fromReply = params.get("reply");
+  useEffect(() => {
+    if (fromReply && chatHere) panel.setOpen(true);
+  }, [fromReply]); // eslint-disable-line react-hooks/exhaustive-deps
   const [draft, setDraft] = useState<string | BreakdownOutput | null>(null);
   // A templated MRD or PRD is edited section by section.
   const [secDraft, setSecDraft] = useState<Record<string, unknown> | null>(null);
@@ -132,6 +138,15 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
 
   const s = q.data;
   const open = s?.approvals.find((a) => a.status === "waiting");
+  // When the agent has questions, open the chat at them once for this version, so they're seen.
+  const reviewQs = ((s?.output as { review?: { questions?: unknown[] } } | undefined)?.review?.questions?.length ?? 0) > 0;
+  const asks = !!s && chatHere && !finished && (s.status === "needs_input" || (number === 1 && s.status === "waiting" && reviewQs));
+  const askKey = asks && s ? `chat-asked.${runId}.${number}.${s.current_version}` : "";
+  useEffect(() => {
+    if (!askKey || sessionStorage.getItem(askKey)) return;
+    sessionStorage.setItem(askKey, "1");
+    panel.setOpen(true);
+  }, [askKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (q.isPending)
     return (
@@ -186,9 +201,11 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
     send.mutate({ kind: "edit", output: output as Record<string, unknown>, text: note || undefined });
   }
   const onComment = (chatHere ? canAsk : canChange) && !editing ? (sec: string) => {
-    if (chatHere) setPointed((p) => (p.includes(sec) ? p : [...p, sec]));
-    else setSection(sec);
-    setTimeout(() => composeRef.current?.focus(), 30);
+    if (chatHere) {
+      setPointed((p) => (p.includes(sec) ? p : [...p, sec]));
+      panel.setOpen(true);
+    } else setSection(sec);
+    setTimeout(() => composeRef.current?.focus(), 60);
   } : undefined;
   const entries = chat.data?.messages ?? [];
   const ctx: EntryContext = {
@@ -198,7 +215,6 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
     onGoto: (n, parts) => navigate(`/runs/${runId}?stage=${n}${parts.length ? `&point=${encodeURIComponent(parts.join(","))}` : ""}`),
     canChange: (n) => !finished && (has("pm") || has(stageRole(n))),
   };
-  const latest = latestId ? entries.find((e) => e.id === latestId) : undefined;
   const chatBox = chatHere ? (
     <ChatComposer
       canChange={canChange}
@@ -210,15 +226,56 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
       inputRef={composeRef}
       label={`Message the chat about the ${STAGE_LABEL[number]}`}
       onSend={(message, mode, pts) => chatSend.push({ message, mode, pointed_at: pts, stage: number })}
-      extra={
-        EDITABLE.has(number) && !!out && canChange && !["running", "checking"].includes(s.status) ? (
-          <button type="button" className="btn btn-sm btn-ghost" onClick={startEdit} title="Edit by hand">
-            Edit
-          </button>
-        ) : undefined
-      }
     />
   ) : undefined;
+  // The run's chat lives in the side panel: the agent's questions pinned first, then the conversation, then the box.
+  const chatSide = chatHere ? (
+    <div className="run-chat">
+      <div className="run-chat-scroll">
+        {questions.length > 0 && onSendAnswers && <QuestionsCard key={`${s.current_version}:${s.status}`} title={questionsTitle} questions={questions} busy={send.isPending} onSend={onSendAnswers} />}
+        <ChatThreadView
+          entries={entries}
+          ctx={ctx}
+          thinking={chatSend.pending ? "…" : undefined}
+          empty={questions.length ? <></> : <p className="small muted">No messages yet. Ask anything about the run, or say what to change: you see the change first, and nothing changes until you make it.</p>}
+        />
+        {chatSend.error ? <ErrorBox error={chatSend.error} /> : null}
+        {s.events.some((e) => ["ask", "change"].includes(e.kind)) && (
+          <details style={{ marginTop: 18 }}>
+            <summary className="small muted">Questions and changes on this stage before the chat</summary>
+            <DiscussionTab s={s} asking={false} error={null} />
+          </details>
+        )}
+      </div>
+      <div className="run-chat-box">{chatBox}</div>
+    </div>
+  ) : null;
+  const blocking = questions.filter((x) => x.blocking).length;
+  const openQuestions = () => {
+    panel.setOpen(true);
+    setTimeout(() => document.getElementById("agent-questions")?.scrollIntoView({ behavior: "smooth", block: "start" }), 60);
+  };
+  const questionsNote = (
+    <button type="button" className="btn btn-sm btn-ghost dock-q" onClick={openQuestions}>
+      <CircleHelp size={14} aria-hidden /> {blocking ? plural(blocking, "blocking question") : plural(questions.length, "question")} · Answer
+    </button>
+  );
+  const proposed = entries.filter((e) => e.status === "proposed").length;
+  const chatBar = (
+    <div className="dock-chat-bar">
+      <button type="button" className="btn dock-chat-open" aria-expanded={panel.open} onClick={() => panel.setOpen(!panel.open)}>
+        <MessageCircle size={16} aria-hidden /> Chat
+        {entries.length > 0 && <span className={`badge${proposed ? " warn" : ""}`}>{entries.length}</span>}
+      </button>
+      {questions.length > 0 && !(open && open.kind !== "needs_input" && open.kind !== "failed" && has(open.role)) && questionsNote}
+      <span className="tiny muted grow">{canChange ? "Ask, or say what to change" : "Ask about this stage"}</span>
+      {EDITABLE.has(number) && !!out && canChange && !["running", "checking"].includes(s.status) && (
+        <button type="button" className="btn btn-sm btn-ghost" onClick={startEdit} title="Edit by hand">
+          Edit
+        </button>
+      )}
+    </div>
+  );
 
   const approveLabel =
     open?.kind === "merge"
@@ -290,9 +347,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
               ["output", "Output", null],
               ["readiness", "Readiness", report ? (report.ready ? { text: "✓", cls: "ok" } : { text: `${missing.length} missing`, cls: "warn" }) : null],
               ...(trace ? [["trace", "Trace", { text: String(trace.length), cls: "" }]] : []),
-              ...(chatHere
-                ? [["chat", "Chat", entries.length ? { text: String(entries.length), cls: entries.some((e) => e.status === "proposed") ? "warn" : "" } : null]]
-                : [["discussion", "Discussion", s.events.length ? { text: String(s.events.length), cls: "" } : null]]),
+              ...(chatHere ? [] : [["discussion", "Discussion", s.events.length ? { text: String(s.events.length), cls: "" } : null]]),
               ["versions", "Versions", s.versions.length ? { text: String(s.versions.length), cls: "" } : null],
             ] as [Tab, string, { text: string; cls: string } | null][]
           ).map(([t, label, badge]) => (
@@ -309,30 +364,15 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
           {tab === "readiness" && <ReadinessTab s={s} canResolve={canResolve} />}
           {tab === "trace" && trace && <TraceView steps={trace} />}
           {tab === "discussion" && <DiscussionTab s={s} asking={ask.isPending} error={ask.error} />}
-          {tab === "chat" && (
-            <div style={{ maxWidth: 860 }}>
-              <ChatThreadView
-                entries={entries}
-                ctx={ctx}
-                thinking={chatSend.pending ? "…" : undefined}
-                empty={<p className="muted">No messages yet. Ask anything about the run, or say what to change: you see the change first, and nothing changes until you make it.</p>}
-              />
-              {chatSend.error ? <ErrorBox error={chatSend.error} /> : null}
-              {s.events.some((e) => ["ask", "change"].includes(e.kind)) && (
-                <details style={{ marginTop: 22 }}>
-                  <summary className="small muted">Questions and changes on this stage before the chat</summary>
-                  <DiscussionTab s={s} asking={false} error={null} />
-                </details>
-              )}
-            </div>
-          )}
           {tab === "versions" && <VersionsTab runId={runId} s={s} canRestore={canChange && EDITABLE.has(number) && !story} />}
         </div>
       </section>
 
+      {chatHere && panel.open && panel.slot && createPortal(chatSide, panel.slot)}
       <Dock
         key={`${number}:${story}:${s.current_version}:${s.status}`}
-        questions={questions}
+        questions={chatHere ? [] : questions}
+        questionsNote={chatHere && questions.length ? questionsNote : undefined}
         questionsTitle={questionsTitle}
         onSendAnswers={onSendAnswers}
         canChange={canChange && !!out && !["running", "checking"].includes(s.status)}
@@ -352,18 +392,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         version={s.current_version}
         busy={send.isPending || decide.isPending}
         composeRef={composeRef}
-        compose={chatBox}
-        tray={
-          chatHere && (latest || chatSend.pending) ? (
-            latest && !chatSend.pending ? (
-              <LatestReply e={latest} ctx={ctx} onClose={() => setLatestId(null)} />
-            ) : (
-              <div className="dock-tray chat-latest">
-                <div className="tray-head small muted">Thinking…</div>
-              </div>
-            )
-          ) : undefined
-        }
+        compose={chatHere ? chatBar : undefined}
       />
     </>
   );
