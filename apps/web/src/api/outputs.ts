@@ -1,5 +1,5 @@
 import type { BrandTokens, ComponentStyles, MapSource } from "./standards";
-// Output shapes for stages 2 to 13, and the platform-wide pages (services, agents, insights, settings).
+// Output shapes for stages 2 to 14, and the platform-wide pages (services, agents, insights, settings).
 // The UI is designed first; agents/*.md schemas and contracts/openapi follow these shapes.
 
 export interface PR {

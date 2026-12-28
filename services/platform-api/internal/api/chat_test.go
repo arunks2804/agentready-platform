@@ -121,9 +121,9 @@ func TestADesignSystemChangeNeedsAChoice(t *testing.T) {
 	or.taskOut = json.RawMessage(`{"kind":"change","answer":"This changes the look.","changes":[
 	 {"stage":2,"parts":[],"summary":"New brand colour","request":"Use red"}],
 	 "design":{"route":"design_system","what":"red brand","styles":{},"brand":{"primary":"#ff0000"}}}`)
-	e := send(t, h, "tl", "make it red")
-	require.Equal(t, http.StatusConflict, do(h, "POST", runThread+"/"+e.ID+"/apply", "tl", map[string]any{}).Code)
-	rec := do(h, "POST", runThread+"/"+e.ID+"/apply", "tl", map[string]any{"choice": "just_this_run", "reason": "campaign"})
+	e := send(t, h, "dl", "make it red")
+	require.Equal(t, http.StatusConflict, do(h, "POST", runThread+"/"+e.ID+"/apply", "dl", map[string]any{}).Code)
+	rec := do(h, "POST", runThread+"/"+e.ID+"/apply", "dl", map[string]any{"choice": "just_this_run", "reason": "campaign"})
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Contains(t, string(or.signals[0].Deviation), `"primary":"#ff0000"`)
 }

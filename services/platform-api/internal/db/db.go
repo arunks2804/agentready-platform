@@ -192,9 +192,9 @@ type NewRun struct {
 	Scope                                        json.RawMessage // kind, goal, markets, origin
 }
 
-// StageNames are stage 0 (MRD, optional) and the 13 stages, in order.
-var StageNames = []string{"MRD", "PRD", "Design", "Breakdown", "Service discovery", "Readiness", "Fix gaps",
-	"Build", "Unit tests", "QA", "Security and review", "CI", "Deploy", "Verify and operate"}
+// StageNames are stage 0 (MRD, optional) and the 14 stages, in order.
+var StageNames = []string{"MRD", "PRD", "Design", "Architecture", "Breakdown", "Service discovery", "Readiness", "Fix gaps",
+	"Code", "Unit tests", "QA", "Security and review", "CI build and merge", "Deploy", "Verify and operate"}
 
 type Store struct{ Pool *pgxpool.Pool }
 
@@ -294,7 +294,7 @@ func (s *Store) GetRun(ctx context.Context, id string) (RunDetail, error) {
 	for _, st := range got {
 		byNum[st.Number] = st
 	}
-	// Always return all 14 stages so the UI can draw the strip.
+	// Always return all 15 stages so the UI can draw the strip.
 	for i, name := range StageNames {
 		if st, ok := byNum[i]; ok {
 			st.Name = name

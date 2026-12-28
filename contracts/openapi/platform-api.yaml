@@ -792,7 +792,7 @@ components:
       openIdConnectUrl: http://localhost:8080/auth/realms/agentready/.well-known/openid-configuration
   parameters:
     RunId: { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
-    Stage: { name: stage, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 13 } }
+    Stage: { name: stage, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 14 } }
     Thread:
       name: thread
       in: path
@@ -800,7 +800,7 @@ components:
       description: "run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run"
       schema: { type: string, maxLength: 120 }
     Msg: { name: msg, in: path, required: true, schema: { type: string } }
-    StoryId: { name: story_id, in: query, required: false, schema: { type: string }, description: For stages 5 to 13 }
+    StoryId: { name: story_id, in: query, required: false, schema: { type: string }, description: For stages 6 to 14 }
   responses:
     Problem:
       description: Error
@@ -1062,7 +1062,7 @@ components:
         brief: { type: string, maxLength: 5000, description: "The idea, when start_from is idea or brief" }
         prd: { type: string, maxLength: 200000, description: "PRD in Markdown, when start_from is prd" }
         mode: { $ref: "#/components/schemas/Mode" }
-        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 14 }, uniqueItems: true }
         product_id: { type: string, description: "The product it's for. The run keeps a snapshot of the product and its combined design system." }
         kind: { $ref: "#/components/schemas/RunKind" }
         goal_id: { type: string, maxLength: 64, description: "The company goal it serves. Empty: the agents pick one and say which." }
@@ -1137,7 +1137,7 @@ components:
       properties:
         action: { type: string, enum: [pause, resume, mode] }
         mode: { $ref: "#/components/schemas/Mode" }
-        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 14 }, uniqueItems: true }
     RunStatus:
       type: string
       enum: [running, waiting, needs_input, completed, rejected, failed]
@@ -1148,7 +1148,7 @@ components:
         id: { type: string, format: uuid }
         title: { type: string }
         status: { $ref: "#/components/schemas/RunStatus" }
-        current_stage: { type: integer, minimum: 0, maximum: 13 }
+        current_stage: { type: integer, minimum: 0, maximum: 14 }
         start_from: { type: string, enum: [idea, brief, prd] }
         mode: { $ref: "#/components/schemas/Mode" }
         pause_after: { type: array, items: { type: integer } }
@@ -1165,7 +1165,7 @@ components:
       type: object
       required: [number, story_id, name, status, current_version, approved_version, cost_usd]
       properties:
-        number: { type: integer, minimum: 0, maximum: 13 }
+        number: { type: integer, minimum: 0, maximum: 14 }
         story_id: { type: string }
         name: { type: string }
         status: { $ref: "#/components/schemas/StageStatus" }

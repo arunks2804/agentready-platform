@@ -185,8 +185,8 @@ textarea.input { resize: vertical; line-height: 1.55; }
 /* ---------- pipeline rail (story rings) ---------- */
 .rail-wrap { overflow-x: auto; scrollbar-width: thin; container-type: inline-size; }
 .rail-wrap > * { min-width: 520px; }
-.rail { display: grid; grid-template-columns: repeat(14, minmax(36px, 1fr)); gap: 0; padding: 18px 4px 14px; }
-.rail-groups { display: grid; grid-template-columns: repeat(14, minmax(36px, 1fr)); padding: 0 4px; margin-bottom: -6px; }
+.rail { display: grid; grid-template-columns: repeat(15, minmax(36px, 1fr)); gap: 0; padding: 18px 4px 14px; }
+.rail-groups { display: grid; grid-template-columns: repeat(15, minmax(36px, 1fr)); padding: 0 4px; margin-bottom: -6px; }
 .rail-group { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 10.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-3); border-left: 1px solid var(--line); padding: 0 8px; }
 .node { position: relative; display: flex; flex-direction: column; align-items: center; gap: 7px; background: none; border: none; padding: 4px 2px; cursor: pointer; font: inherit; color: var(--ink-2); min-width: 0; }
 .node::before { content: ""; position: absolute; top: 22px; left: calc(-50% + 20px); right: calc(50% + 20px); height: 2px; background: var(--line); border-radius: 2px; }
@@ -210,6 +210,10 @@ textarea.input { resize: vertical; line-height: 1.55; }
 .node.sel .node-name { color: var(--ink); font-weight: 600; }
 .node.sel .ring::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 1.5px solid var(--ink); }
 .node.future { opacity: 0.55; }
+.node.soon { opacity: 0.38; filter: grayscale(1); cursor: not-allowed; }
+.node.soon .ring-in { border-style: dashed; }
+.node-soon { font-size: 9.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ink-3); margin-top: -4px; }
+.rail-group.soon { opacity: 0.5; }
 .node-ver { position: absolute; top: 0; right: 10px; font-size: 9.5px; font-weight: 600; color: var(--ink-3); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
@@ -423,7 +427,7 @@ a.item:hover, .item.hoverable:hover, .item.sel { background: var(--surface-2); }
 @container (max-width: 760px) {
   .ring { width: 32px; height: 32px; }
   .node::before { top: 19px; left: calc(-50% + 17px); right: calc(50% + 17px); }
-  .node.future .node-name { display: none; }
+  .node.future .node-name, .node-soon { display: none; }
   .node-name { font-size: 10.5px; white-space: nowrap; }
 }
 

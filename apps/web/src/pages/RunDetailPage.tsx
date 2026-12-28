@@ -9,7 +9,7 @@ import { Markdown } from "../components/Markdown";
 import { StagePanel } from "../components/StagePanel";
 import { ErrorBox, Loading, Rail, StatusDot, StatusPill } from "../components/ui";
 import { ago, money, plural } from "../format";
-import { isPerStory, STAGES } from "../stages";
+import { isLive, isPerStory, LAST_LIVE, STAGE_INFO, STAGES, stageName } from "../stages";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -44,8 +44,8 @@ export function RunDetailPage() {
   });
   const hasStories = !!q.data?.stages.some((s) => s.story_id);
   const breakdown = useQuery({
-    queryKey: ["stage", runId, 3, ""],
-    queryFn: () => api.getStage(runId, 3),
+    queryKey: ["stage", runId, 4, ""],
+    queryFn: () => api.getStage(runId, 4),
     enabled: hasStories,
   });
   if (q.isPending)
@@ -118,7 +118,16 @@ export function RunDetailPage() {
         </div>
       )}
 
-      <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
+      {isLive(stageNo) ? (
+        <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
+      ) : (
+        <section className="card card-pad" aria-label="Coming soon">
+          <div className="eyebrow">Stage {stageNo} · coming soon</div>
+          <h2 className="stage-title" style={{ marginTop: 6 }}>{stageName(stageNo)}</h2>
+          <p className="muted" style={{ maxWidth: 620 }}>{STAGE_INFO[stageNo]}</p>
+          <p className="small muted">This stage isn't built yet. A run finishes when {stageName(LAST_LIVE)} is approved.</p>
+        </section>
+      )}
 
       <details className="card card-pad" style={{ marginTop: 18 }}>
         <summary style={{ cursor: "pointer", fontWeight: 500 }}>{run.start_from !== "prd" ? "The idea, as written" : "The PRD, as supplied"}</summary>
@@ -128,7 +137,7 @@ export function RunDetailPage() {
   );
 }
 
-/** Every story's progress through stages 5 to 13, one row each. */
+/** Every story's progress through stages 6 to 14, one row each. */
 function StoryBoard({ run, stories, stage, story, onSelect }: { run: RunDetail; stories: Story[]; stage: number; story: string; onSelect: (n: number, story: string) => void }) {
   const cols = STAGES.filter((d) => d.perStory);
   return (

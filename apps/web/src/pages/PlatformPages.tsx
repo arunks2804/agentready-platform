@@ -49,11 +49,11 @@ function Loadingish() {
 
 // ---------- Backlog ----------
 const COLUMNS: { key: string; label: string; stages: number[]; hint: string }[] = [
-  { key: "planned", label: "Planned", stages: [3, 4], hint: "Broken down, not started" },
-  { key: "ready", label: "Readiness", stages: [5, 6], hint: "Repository checked and fixed" },
-  { key: "build", label: "Building", stages: [7, 8, 9, 10], hint: "Code, tests, QA, security" },
-  { key: "merge", label: "Merging", stages: [11], hint: "Waiting for CI and the owner" },
-  { key: "ship", label: "Shipping", stages: [12, 13], hint: "Staging, production, watch" },
+  { key: "planned", label: "Planned", stages: [4, 5], hint: "Broken down, not started" },
+  { key: "ready", label: "Readiness", stages: [6, 7], hint: "Repository checked and fixed" },
+  { key: "build", label: "Coding", stages: [8, 9, 10, 11], hint: "Code, tests, QA, security" },
+  { key: "merge", label: "Merging", stages: [12], hint: "CI builds it, then the owner merges" },
+  { key: "ship", label: "Shipping", stages: [13, 14], hint: "Staging, production, watch" },
 ];
 
 export function BacklogPage() {
@@ -63,10 +63,10 @@ export function BacklogPage() {
   const all = q.data ?? [];
   const services = [...new Set(all.map((s) => s.service))].sort();
   const items = all.filter((s) => svc === "all" || s.service === svc);
-  const delivered = items.filter((s) => s.stage === 13 && s.status === "done");
-  const planned = (s: StoryItem) => s.stage <= 5 && s.status === "pending";
+  const delivered = items.filter((s) => s.stage === 14 && s.status === "done");
+  const planned = (s: StoryItem) => s.stage <= 6 && s.status === "pending";
   const col = (c: (typeof COLUMNS)[number]) =>
-    items.filter((s) => (c.key === "planned" ? planned(s) : c.stages.includes(s.stage) && !planned(s)) && !(s.stage === 13 && s.status === "done"));
+    items.filter((s) => (c.key === "planned" ? planned(s) : c.stages.includes(s.stage) && !planned(s)) && !(s.stage === 14 && s.status === "done"));
   return (
     <div className="page page-wide">
       <PageHead eyebrow="Backlog" title="Every story, wherever it is">

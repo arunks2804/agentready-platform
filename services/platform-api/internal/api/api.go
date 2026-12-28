@@ -34,8 +34,8 @@ const (
 )
 
 // StageRole is who approves each stage. A change request on a stage is open to that role and the PM.
-var StageRole = map[int]string{0: "pm", 1: "pm", 2: "tech-lead", 3: "pm", 4: "tech-lead", 5: "service-owner", 6: "service-owner",
-	7: "tech-lead", 8: "tech-lead", 9: "tech-lead", 10: "tech-lead", 11: "service-owner", 12: "sre", 13: "sre"}
+var StageRole = map[int]string{0: "pm", 1: "pm", 2: "design-lead", 3: "tech-lead", 4: "pm", 5: "tech-lead", 6: "service-owner",
+	7: "service-owner", 8: "tech-lead", 9: "tech-lead", 10: "tech-lead", 11: "tech-lead", 12: "service-owner", 13: "sre", 14: "sre"}
 
 // StageAgent is the agent that answers questions about a stage.
 var StageAgent = map[int]string{0: "research-agent", 1: "prd-reviewer"}
@@ -188,7 +188,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "too long", "")
 		return
 	case !validMode(in.Mode, in.PauseAfter):
-		problem(w, http.StatusBadRequest, "invalid mode", "mode must be review, autopilot or custom; pause_after holds stage numbers 0 to 13")
+		problem(w, http.StatusBadRequest, "invalid mode", "mode must be review, autopilot or custom; pause_after holds stage numbers 0 to 14")
 		return
 	}
 	snapshot, err := s.productSnapshot(r.Context(), in.ProductID)

@@ -43,17 +43,18 @@ type StageDef struct {
 }
 
 // RunStages are the stages that run once per run, in order. Stage 2 designs a working prototype from the approved
-// PRD with the product's combined design system; the stages after it aren't connected yet, so a run completes there.
+// PRD with the product's combined design system. Architecture (3) and the stages after it aren't connected yet, so a
+// run completes after Design.
 var RunStages = []StageDef{
 	{Number: 0, Key: "mrd", Name: "MRD", Agent: "research-agent", Role: "pm", Template: "mrd"},
 	{Number: 1, Key: "prd", Name: "PRD", Agent: "prd-reviewer", Role: "pm", Deps: []int{0}, Template: "prd",
 		PrepareTitle: "Reading the MRD", FinishTitle: "Review and product readiness"},
-	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "tech-lead", Deps: []int{1}, Template: "design",
+	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "design-lead", Deps: []int{1}, Template: "design",
 		PrepareTitle: "Planning the screens", FinishTitle: "Putting it together and checking"},
 }
 
 // DefaultPauseAfter is what "custom" starts from: the checkpoints the design calls for.
-var DefaultPauseAfter = []int{0, 1, 2, 3, 6, 11, 12}
+var DefaultPauseAfter = []int{0, 1, 2, 3, 4, 7, 12, 13}
 
 type RunInput struct {
 	RunID      string       `json:"run_id"`

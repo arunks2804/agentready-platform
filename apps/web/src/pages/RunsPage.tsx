@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { Avatar, Empty, ErrorBox, MiniRail, Skeleton, StatusPill } from "../components/ui";
 import { ago, money } from "../format";
 import { useSession } from "../session";
-import { stageName } from "../stages";
+import { LAST_LIVE, stageName } from "../stages";
 
 const FILTERS = [
   { key: "all", label: "All", match: () => true },
@@ -78,7 +78,7 @@ export function RunsPage() {
                   <span className="pill t-stone">{KIND_LABEL[r.scope?.kind ?? "feature"]}</span>
                 </div>
                 <div className="item-sub" style={{ marginTop: 2 }}>
-                  {stageName(r.current_stage)} · {r.current_stage} of 13 · started {ago(r.created_at)}
+                  {stageName(r.current_stage)} · {r.current_stage + 1} of {LAST_LIVE + 1} · started {ago(r.created_at)}
                 </div>
               </div>
               <div style={{ width: 180 }}>

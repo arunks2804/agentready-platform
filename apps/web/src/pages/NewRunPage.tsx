@@ -16,7 +16,7 @@ import { GOAL_CATEGORIES, type GoalCategory } from "../api/standards";
 const MAX_PRD = 200_000;
 const MAX_BRIEF = 5000;
 // Where "Custom" pauses by default: the human checkpoints.
-const DEFAULT_PAUSE = [0, 1, 2, 3, 6, 11, 12];
+const DEFAULT_PAUSE = [0, 1, 2, 3, 4, 7, 12, 13];
 
 const KINDS: { key: RunKind; title: string; text: string; Icon: typeof Eye }[] = [
   { key: "product", title: "A new product", text: "Something new to the company. Usually starts with market research.", Icon: Box },
@@ -387,12 +387,15 @@ export function NewRunPage() {
       </div>
       {mode === "custom" && (
         <div className="pause-grid" role="group" aria-label="Pause after these stages">
-          {STAGES.filter((s) => startFrom === "idea" || s.number > 0).map((s) => (
+          {STAGES.filter((s) => s.live && (startFrom === "idea" || s.number > 0)).map((s) => (
             <label key={s.number} className="check">
               <input type="checkbox" checked={pauseAfter.includes(s.number)} onChange={() => togglePause(s.number)} />
               {s.number} · {s.name}
             </label>
           ))}
+          <p className="tiny muted" style={{ gridColumn: "1 / -1", margin: 0 }}>
+            Architecture and the stages after it are coming soon. For now a run finishes when Design is approved.
+          </p>
         </div>
       )}
 

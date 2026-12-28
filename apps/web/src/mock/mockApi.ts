@@ -1,6 +1,6 @@
 // An in-memory platform for designing and demoing the UI without the cluster (npm run dev:mock).
 // Agents are simulated: each stage checks readiness, "works" for a few seconds, then pauses or moves on
-// according to the run mode and the stage's gate, like RunWorkflow. Stages 5 to 13 run once per story,
+// according to the run mode and the stage's gate, like RunWorkflow. Stages 6 to 14 run once per story,
 // one story at a time (one sandbox). Nothing here ships in the production bundle.
 import type {
   Api,
@@ -23,7 +23,7 @@ import type {
 import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
 import type { Look } from "../api/standards";
 import { titleFromPrd } from "../prdTemplate";
-import { STAGES } from "../stages";
+import { isLive, STAGES } from "../stages";
 import * as C from "./content";
 import { MRD_STEPS } from "./mrdTemplated";
 import type { TemplatedPRD } from "../api/prd";
@@ -46,11 +46,11 @@ interface MockRun {
 }
 type Deviation = { what: string; reason?: string; styles?: Record<string, Record<string, string>>; brand?: Record<string, string>; by?: string };
 
-const ROLE_USER: Record<string, string> = { pm: "priya", "tech-lead": "tom", "service-owner": "olga", sre: "sara", "platform-admin": "ada" };
-const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
-const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
-const COST = [0.0121, 0.0043, 0.031, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
-const RUN_MS = [16000, 14000, 9000, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
+const ROLE_USER: Record<string, string> = { pm: "priya", "design-lead": "dana", "tech-lead": "tom", "service-owner": "olga", sre: "sara", "platform-admin": "ada" };
+const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "design-lead", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
+const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "nemotron-super-120b", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
+const COST = [0.0121, 0.0043, 0.031, 0.024, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
+const RUN_MS = [16000, 14000, 9000, 4000, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const latency = () => sleep(120 + Math.random() * 180);
@@ -90,12 +90,12 @@ export function createMockApi(currentUser: () => string): Api {
     return { number: n, story_id: story, name: STAGES[n].name, status, current_version: 0, approved_version: 0, cost_usd: 0, versions: [], readiness: [], events: [], approvals: [] };
   }
 
-  /** Stages 0–4 once per run; 5–13 once per story (placeholders until the stories exist). */
+  /** Stages 0–5 once per run; 6–14 once per story (placeholders until the stories exist). */
   function rebuildOrder(m: MockRun) {
     const old = m.stages;
-    const keys = [0, 1, 2, 3, 4].map((n) => K(n));
-    if (m.stories.length) for (const s of m.stories) for (let n = 5; n <= 13; n++) keys.push(K(n, s.id));
-    else for (let n = 5; n <= 13; n++) keys.push(K(n));
+    const keys = [0, 1, 2, 3, 4, 5].map((n) => K(n));
+    if (m.stories.length) for (const s of m.stories) for (let n = 6; n <= 14; n++) keys.push(K(n, s.id));
+    else for (let n = 6; n <= 14; n++) keys.push(K(n));
     m.stages = new Map(keys.map((k) => [k, old.get(k) ?? newStage(parse(k).n, parse(k).story)]));
     m.order = keys;
   }
@@ -228,39 +228,41 @@ export function createMockApi(currentUser: () => string): Api {
         }
         return { output: out, summary: (reqs.length ? `${screens.length} screens covering ${reqs.length} requirements, ` : "") + "6 parts, 3 decisions, 4 API changes, 3 screens" + (look ? `, with ${look.design_system.name} v${look.design_system.version}` : "") + (devs.length ? `, ${devs.length} approved deviation${devs.length > 1 ? "s" : ""}` : "") };
       }
-      case 3: {
+      case 3:
+        return { output: { note: "The Architecture stage is coming soon." }, summary: "Coming soon" };
+      case 4: {
         const o = C.breakdownFor(m.run.title);
         return { output: o, summary: `${o.stories.length} stories, each one pull request` };
       }
-      case 4: {
-        const stories = (latest(m, K(3))?.output as unknown as BreakdownOutput)?.stories ?? [];
+      case 5: {
+        const stories = (latest(m, K(4))?.output as unknown as BreakdownOutput)?.stories ?? [];
         const o = C.discoveryFor(stories);
         return { output: o, summary: `${stories.length} stories mapped to ${o.services.length} services; ${o.issues.length} issues opened` };
       }
-      case 5: {
+      case 6: {
         const o = C.repoReadinessFor(ref!);
         const gaps = o.checks.filter((c) => c.status === "fail");
         return { output: o, summary: `${o.repo} scores ${o.score}/100: ${gaps.length} gaps, ${gaps.filter((c) => c.fixable).length} fixable` };
       }
-      case 6: {
+      case 7: {
         const o = C.fixFor(ref!);
         return { output: o, summary: o.prs.length ? `${o.prs.length} fix pull requests; readiness ${o.before} \u2192 ${o.after}` : "Nothing to fix" };
       }
-      case 7: {
+      case 8: {
         const o = C.buildFor(ref!);
         return { output: o, summary: `PR #${o.pr.number}: ${o.files.length} files, +${o.files.reduce((t, f) => t + f.additions, 0)} \u2212${o.files.reduce((t, f) => t + f.deletions, 0)}` };
       }
-      case 8:
+      case 9:
         return { output: C.testsFor(ref!), summary: "6 tests added; 91% of changed lines covered" };
-      case 9: {
+      case 10: {
         const acc = m.stories.find((x) => x.id === story)?.acceptance ?? [];
         return { output: C.qaFor(ref!, acc), summary: `${acc.length} of ${acc.length} acceptance criteria pass on the preview` };
       }
-      case 10:
-        return { output: C.securityFor(ref!), summary: "No high-severity findings; the review approves" };
       case 11:
-        return { output: C.ciFor(ref!), summary: "4 checks passed; ready to merge" };
+        return { output: C.securityFor(ref!), summary: "No high-severity findings; the review approves" };
       case 12:
+        return { output: C.ciFor(ref!), summary: "4 checks passed; ready to merge" };
+      case 13:
         return { output: C.deployFor(ref!), summary: "Staging deployed; production awaits promotion" };
       default:
         return { output: C.verifyFor(ref!), summary: "Healthy for 2 minutes; smoke tests pass" };
@@ -394,17 +396,17 @@ export function createMockApi(currentUser: () => string): Api {
     if (m.run.mode === "review") pause = gate !== "auto";
     else if (m.run.mode === "custom") pause = m.run.pause_after.includes(n) || (gate === "promote" && !defaults.autopilot_promotes);
     else pause = (gate === "promote" && !defaults.autopilot_promotes) || (gate === "merge" && !defaults.autopilot_merges);
-    if (n === 6 && !(s.output as unknown as FixOutput)?.prs?.length) pause = false;
+    if (n === 7 && !(s.output as unknown as FixOutput)?.prs?.length) pause = false;
     if (!pause) return approveStage(m, key, "autopilot");
     s.status = "waiting";
     m.run.status = "waiting";
     const kind = gate === "merge" ? "merge" : gate === "promote" ? "promote" : "approval";
     const summary =
-      n === 6
+      n === 7
         ? `Merge ${(s.output as unknown as FixOutput).prs.length} fix pull requests`
-        : n === 11
+        : n === 12
           ? `Merge #${(s.output as unknown as CIOutput).pr.number} into main`
-          : n === 12
+          : n === 13
             ? `Promote ${(s.output as unknown as DeployOutput).release.version} to production`
             : (s.summary ?? "");
     openApproval(m, key, kind, summary);
@@ -419,26 +421,27 @@ export function createMockApi(currentUser: () => string): Api {
     const s = st(m, key);
     const { n, story } = parse(key);
     // What approving does, beyond "approved": merges, promotions, and the stories themselves.
-    if (n === 3) {
+    if (n === 4) {
       m.stories = clone((s.output as unknown as BreakdownOutput).stories);
       rebuildOrder(m);
-    } else if (n === 6) {
+    } else if (n === 7) {
       const o = s.output as unknown as FixOutput;
       setOutput(m, key, { ...o, prs: o.prs.map((p) => ({ ...p, status: "merged" })) });
-    } else if (n === 11) {
-      setOutput(m, key, C.ciFor(storyRef(m, story), true, by === "autopilot" ? "devops-agent" : by));
     } else if (n === 12) {
+      setOutput(m, key, C.ciFor(storyRef(m, story), true, by === "autopilot" ? "devops-agent" : by));
+    } else if (n === 13) {
       setOutput(m, key, C.deployFor(storyRef(m, story), true));
     }
     s.status = "done";
     s.approved_version = s.current_version;
     closeApprovals(m, key, "approved", by);
     if (by !== "autopilot") addEvent(s, "approve", undefined, { version: s.current_version }, by);
+    // As on the real platform, a run finishes after the last stage that's built; the later ones are coming soon.
     const next = nextKey(m, key);
-    if (next) startStage(m, next);
+    if (next && isLive(parse(next).n)) startStage(m, next);
     else {
       m.run.status = "completed";
-      m.run.current_stage = 13;
+      m.run.current_stage = n;
       m.sim = null;
     }
     syncRun(m);
@@ -500,21 +503,21 @@ export function createMockApi(currentUser: () => string): Api {
   addEvent(st(rej, K(1)), "reject", "Legal hasn't approved storing evidence files yet.", undefined, "priya");
   syncRun(rej);
 
-  const promote = prdRun("Multi-currency refunds", "priya", 60 * 9);
-  drive(promote, waitingAt(12, "promote"), 60 * 9);
+  // Runs finish after Design for now (the later stages are coming soon), so the seeded runs are all at or before it.
+  const finished = prdRun("Multi-currency refunds", "priya", 60 * 9);
+  drive(finished, (m) => m.run.status === "completed", 60 * 9);
 
-  const blockedCode = prdRun("Refund webhooks", "tom", 60 * 6, "autopilot");
-  blockedCode.blocks.set(K(7, "S2"), [{ id: "repo.test_command", evidence: "No test command in README, AGENTS.md, Makefile or pyproject.toml of nova-payments-service.", question: "What command runs the tests for nova-payments-service, and does it need any services running?" }]);
-  drive(blockedCode, (m) => m.run.status === "needs_input", 60 * 6);
+  const auto = prdRun("Refund webhooks", "tom", 60 * 6, "autopilot");
+  drive(auto, (m) => m.run.status === "completed", 60 * 6);
 
-  const merge = prdRun("Payment links expiry", "priya", 60 * 5);
-  drive(merge, waitingAt(6, "merge"), 60 * 5);
+  const links = prdRun("Payment links expiry", "priya", 60 * 5);
+  drive(links, waitingAt(2), 60 * 5);
 
   const design = prdRun("Branded payment receipts", "priya", 60 * 3);
   drive(design, waitingAt(2), 60 * 3);
 
   const busy = prdRun("Settlement CSV export", "tom", 50, "autopilot");
-  drive(busy, (m) => m.stages.get(K(7, "S1"))?.status === "running", 50);
+  drive(busy, (m) => m.stages.get(K(2))?.status === "running", 50);
   if (busy.sim) busy.sim.until = Date.now() + 60 * 60_000;
 
   const blocked = newRun({ title: "Payout schedule", start_from: "idea", brief: "Better payout schedules.", created_by: "priya", minsAgo: 12 });
@@ -599,10 +602,10 @@ export function createMockApi(currentUser: () => string): Api {
   function stories(): StoryItem[] {
     return runs.flatMap((m) =>
       m.stories.map((s) => {
-        const keys = Array.from({ length: 9 }, (_, i) => K(5 + i, s.id));
+        const keys = Array.from({ length: 9 }, (_, i) => K(6 + i, s.id));
         const cur = keys.find((k) => st(m, k).status !== "done") ?? keys.at(-1)!;
         const stage = st(m, cur);
-        const build = latest(m, K(7, s.id))?.output as { pr?: { number: number; url: string } } | undefined;
+        const build = latest(m, K(8, s.id))?.output as { pr?: { number: number; url: string } } | undefined;
         const delivered = keys.every((k) => st(m, k).status === "done");
         return {
           id: s.id, run_id: m.run.id, run_title: m.run.title, title: s.title, service: C.STORY_SERVICE[s.id] ?? "payments-service", size: s.size,

@@ -440,7 +440,7 @@ func TestDesignStageRunsAfterTheApprovedPRD(t *testing.T) {
 	require.Len(t, h.agentRuns[2], 1)
 	require.Equal(t, "ux-designer", h.agentRuns[2][0].Agent)
 	require.Len(t, h.approvals, 3)
-	require.Equal(t, "tech-lead", h.approvals[2].Role, "the tech lead approves the design")
+	require.Equal(t, "design-lead", h.approvals[2].Role, "the design lead approves the design")
 }
 
 func TestAChangePlanAppliesToEachStageInOrder(t *testing.T) {

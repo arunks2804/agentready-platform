@@ -21,7 +21,7 @@ import type {
 import { foldDiff, lineDiff, mainText } from "../diff";
 import { agentFailure, ago, money, plural } from "../format";
 import { useSession } from "../session";
-import { agentName, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
+import { agentName, COMING_SOON, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
 import { ChatComposer, ChatThreadView, LatestReply, type EntryContext } from "./Chat";
@@ -58,7 +58,7 @@ function partsOf(n: number, out: Record<string, unknown> | undefined): string[] 
 }
 const ASKERS = ["pm", "tech-lead", "service-owner", "sre"];
 /** Stages whose output a person can edit here; code stages are edited in their pull request. */
-const EDITABLE = new Set([0, 1, 2, 3]);
+const EDITABLE = new Set([0, 1, 2, 4]);
 
 export function StagePanel({ runId, number, story = "", finished, stories }: { runId: string; number: number; story?: string; finished: boolean; stories?: Story[] }) {
   const { api, has } = useSession();
@@ -222,7 +222,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
 
   const approveLabel =
     open?.kind === "merge"
-      ? number === 6
+      ? number === 7
         ? `Merge ${plural((out as unknown as FixOutput)?.prs?.length ?? 0, "pull request")}`
         : `Merge #${(out as unknown as CIOutput)?.pr?.number ?? ""}`
       : open?.kind === "promote"
@@ -477,24 +477,26 @@ function Output({
     case 2:
       return <DesignView out={o as DesignOutput} onComment={onComment} editor={editor} storageKey={`${runId}:2:v${s.current_version}`} />;
     case 3:
-      return <BreakdownView out={o as BreakdownOutput} draft={draft && typeof draft !== "string" ? draft : undefined} onDraft={draft ? setDraft : undefined} />;
+      return <div className="small muted">{COMING_SOON}</div>;
     case 4:
-      return <DiscoveryView out={o as DiscoveryOutput} stories={stories} />;
+      return <BreakdownView out={o as BreakdownOutput} draft={draft && typeof draft !== "string" ? draft : undefined} onDraft={draft ? setDraft : undefined} />;
     case 5:
-      return <RepoReadinessView out={o as RepoReadinessOutput} />;
+      return <DiscoveryView out={o as DiscoveryOutput} stories={stories} />;
     case 6:
-      return <FixView out={o as FixOutput} />;
+      return <RepoReadinessView out={o as RepoReadinessOutput} />;
     case 7:
-      return <BuildView out={o as BuildOutput} />;
+      return <FixView out={o as FixOutput} />;
     case 8:
-      return <TestsView out={o as TestsOutput} />;
+      return <BuildView out={o as BuildOutput} />;
     case 9:
-      return <QAView out={o as QAOutput} />;
+      return <TestsView out={o as TestsOutput} />;
     case 10:
-      return <SecurityView out={o as SecurityOutput} />;
+      return <QAView out={o as QAOutput} />;
     case 11:
-      return <CIView out={o as CIOutput} />;
+      return <SecurityView out={o as SecurityOutput} />;
     case 12:
+      return <CIView out={o as CIOutput} />;
+    case 13:
       return <DeployView out={o as DeployOutput} />;
     default:
       return <VerifyView out={o as VerifyOutput} />;
@@ -506,18 +508,19 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
   const DOING: Record<number, string> = {
     0: "Searching the web, reading sources and writing the MRD.",
     1: "Reading the PRD and checking it against the template.",
-    2: "Reading the PRD and the service catalog, and drafting the design.",
-    3: "Breaking the design into stories, one pull request each.",
-    4: "Reading catalog-info.yaml and openapi.yaml across the Nova repositories.",
-    5: "Cloning the repository and running the readiness checks in a sandbox.",
-    6: "Writing fixes for the gaps and opening pull requests.",
-    7: "Working in a sandbox with no network or token: reading, writing and running the tests.",
-    8: "Writing unit tests and measuring coverage of the changed lines.",
-    9: "Deploying a preview and running the acceptance criteria against it.",
-    10: "Running semgrep, gitleaks and Trivy, then reviewing the pull request.",
-    11: "Waiting for CI checks on the pull request.",
-    12: "Deploying to nova-staging with Helm.",
-    13: "Running smoke tests and watching errors and latency.",
+    2: "Reading the PRD, the design system and the brief, and designing the screens.",
+    3: "Reading the PRD, the prototype and the service catalog, and designing the architecture.",
+    4: "Breaking the design into stories, one pull request each.",
+    5: "Reading catalog-info.yaml and openapi.yaml across the Nova repositories.",
+    6: "Cloning the repository and running the readiness checks in a sandbox.",
+    7: "Writing fixes for the gaps and opening pull requests.",
+    8: "Working in a sandbox with no network or token: reading, writing and running the tests.",
+    9: "Writing unit tests and measuring coverage of the changed lines.",
+    10: "Deploying a preview and running the acceptance criteria against it.",
+    11: "Running semgrep, gitleaks and Trivy, then reviewing the pull request.",
+    12: "Waiting for CI checks on the pull request.",
+    13: "Deploying to nova-staging with Helm.",
+    14: "Running smoke tests and watching errors and latency.",
   };
   switch (s.status) {
     case "checking":

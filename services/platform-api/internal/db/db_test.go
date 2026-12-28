@@ -40,7 +40,7 @@ func TestStore(t *testing.T) {
 
 	d, err := s.GetRun(ctx, id)
 	require.NoError(t, err)
-	require.Len(t, d.Stages, 14)
+	require.Len(t, d.Stages, 15)
 	require.Equal(t, "MRD", d.Stages[0].Name)
 	require.Equal(t, "pending", d.Stages[1].Status)
 	_, err = s.GetRun(ctx, uuid.NewString())

@@ -11,11 +11,13 @@ Give it a PRD, and a team of specialised AI agents turns it into tested, reviewe
 
 It evolves the [AgentReady prototype](https://github.com/arunks2804/agentready), which assesses whether a service is ready for AI coding agents and fixes the gaps.
 
-## The 13 stages
+## The 15 stages
 
-1. PRD review → 2. Design → 3. Breakdown into epics and stories → 4. Service discovery → 5. Readiness → 6. Fix gaps → 7. Build → 8. Unit tests → 9. QA → 10. Security and review → 11. CI → 12. Deploy → 13. Verify and operate
+0. MRD → 1. PRD → 2. Design → 3. Architecture → 4. Breakdown into stories → 5. Service discovery → 6. Readiness → 7. Fix gaps → 8. Code → 9. Unit tests → 10. QA → 11. Security and review → 12. CI build and merge → 13. Deploy → 14. Verify and operate
 
-Humans approve the PRD, the design, the backlog, readiness fixes, the merge, and promotion to production.
+Today the MRD, PRD and Design stages run with real agents; the rest show as "Coming soon" and a run finishes when Design is approved.
+
+Humans approve the MRD, the PRD, the design, the architecture, the backlog, readiness fixes, the merge, and promotion to production.
 
 ## Planned stack
 

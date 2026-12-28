@@ -52,6 +52,13 @@ Status: built (not yet committed), with the differences noted under "What was bu
 - More inputs: company goals, the design brief, and product decisions.
 - Redo only the screens a change touches (the chat needs this).
 
+## 6. Architecture stage (stage 3)
+- Its own stage after Design, approved by the tech lead; Design is now approved by the design lead.
+- The Architect agent reads the approved PRD, the prototype and the service catalog, and writes the architecture,
+  decision records (ADRs), API changes and data model.
+- Until it's built, it and every later stage show greyed out as "Coming soon", and a run finishes when Design is
+  approved (on the platform and in the demo).
+
 ## Known gaps to fix along the way
 - Readiness isn't worked out again after a PRD is edited by hand.
 - The Runs page list doesn't show the kind of run.

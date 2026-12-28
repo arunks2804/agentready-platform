@@ -1460,7 +1460,7 @@ export interface components {
         /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
         Thread: string;
         Msg: string;
-        /** @description For stages 5 to 13 */
+        /** @description For stages 6 to 14 */
         StoryId: string;
     };
     requestBodies: never;
@@ -1594,7 +1594,7 @@ export interface operations {
     getStage: {
         parameters: {
             query?: {
-                /** @description For stages 5 to 13 */
+                /** @description For stages 6 to 14 */
                 story_id?: components["parameters"]["StoryId"];
             };
             header?: never;
@@ -1622,7 +1622,7 @@ export interface operations {
     getVersion: {
         parameters: {
             query?: {
-                /** @description For stages 5 to 13 */
+                /** @description For stages 6 to 14 */
                 story_id?: components["parameters"]["StoryId"];
             };
             header?: never;

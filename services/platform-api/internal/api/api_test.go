@@ -306,7 +306,7 @@ func TestGetRunAndStage(t *testing.T) {
 	rec := do(h, "GET", "/v1/runs/"+runID+"/stages/1", "viewer", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"versions":[]`)
-	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/14", "viewer", nil).Code)
+	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/15", "viewer", nil).Code)
 	require.Equal(t, http.StatusOK, do(h, "GET", "/v1/runs/"+runID+"/stages/1/versions/1", "viewer", nil).Code)
 	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/1/versions/7", "viewer", nil).Code)
 }
@@ -323,8 +323,10 @@ func TestStageEventPermissionsAndValidation(t *testing.T) {
 	st, or, h := setup()
 	path := "/v1/runs/" + runID + "/stages/2/events"
 	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "viewer", map[string]any{"kind": "change", "text": "x"}).Code)
-	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "tl", map[string]any{"kind": "change", "text": "x"}).Code, "tech lead owns design")
-	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs/"+runID+"/stages/12/events", "tl", map[string]any{"kind": "change", "text": "x"}).Code, "deploy belongs to sre")
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "dl", map[string]any{"kind": "change", "text": "x"}).Code, "the design lead owns design")
+	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "tl", map[string]any{"kind": "change", "text": "x"}).Code, "design isn't the tech lead's")
+	require.Equal(t, http.StatusAccepted, do(h, "POST", "/v1/runs/"+runID+"/stages/3/events", "tl", map[string]any{"kind": "change", "text": "x"}).Code, "the tech lead owns architecture")
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs/"+runID+"/stages/13/events", "tl", map[string]any{"kind": "change", "text": "x"}).Code, "deploy belongs to sre")
 	for name, body := range map[string]any{
 		"empty change": map[string]any{"kind": "change"},
 		"bad kind":     map[string]any{"kind": "delete", "text": "x"},
@@ -336,7 +338,7 @@ func TestStageEventPermissionsAndValidation(t *testing.T) {
 	}
 	st.runs[runID] = db.RunDetail{Run: db.Run{ID: runID, Status: "completed"}}
 	require.Equal(t, http.StatusConflict, do(h, "POST", path, "pm", map[string]any{"kind": "change", "text": "x"}).Code)
-	require.Len(t, or.signals, 1)
+	require.Len(t, or.signals, 2)
 }
 
 func TestEditAndAnswerAndResolve(t *testing.T) {

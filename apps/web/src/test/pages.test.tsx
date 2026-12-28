@@ -90,7 +90,7 @@ describe("Runs", () => {
     renderWith(<RunsPage />, { api });
     expect(await screen.findByText("Receipts")).toBeInTheDocument();
     expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
-    expect(screen.getByText(/PRD · 1 of 13/)).toBeInTheDocument();
+    expect(screen.getByText(/PRD · 2 of 3/)).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Filter runs" })).toHaveTextContent("Needs a person1");
   });
 
@@ -204,9 +204,10 @@ describe("New run", () => {
     await userEvent.click(screen.getByRole("button", { name: /Custom/ }));
     const grid = screen.getByRole("group", { name: "Pause after these stages" });
     await userEvent.click(within(grid).getByLabelText("0 · MRD"));
-    await userEvent.click(within(grid).getByLabelText("7 · Build"));
+    await userEvent.click(within(grid).getByLabelText("2 · Design"));
+    expect(within(grid).queryByLabelText("8 · Code")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ mode: "custom", pause_after: [1, 2, 3, 6, 7, 11, 12] }));
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ mode: "custom", pause_after: [1, 3, 4, 7, 12, 13] }));
   });
 
   it("refuses without the pm role", () => {
@@ -216,10 +217,10 @@ describe("New run", () => {
 });
 
 describe("Run detail and stage page", () => {
-  it("shows 14 stages and the PRD review", async () => {
+  it("shows 15 stages and the PRD review", async () => {
     renderRun(stageDetail());
     const rail = await screen.findByRole("navigation", { name: "Pipeline stages" });
-    expect(within(rail).getAllByRole("button")).toHaveLength(14);
+    expect(within(rail).getAllByRole("button")).toHaveLength(15);
     expect(within(rail).getByRole("button", { name: /^Stage 1, PRD:/ })).toHaveAttribute("aria-current", "step");
     expect(await screen.findByText("Which formats?")).toBeInTheDocument();
     expect(screen.getByText("Not ready yet")).toBeInTheDocument();
@@ -286,7 +287,7 @@ describe("Run detail and stage page", () => {
         changes: [{ stage: 2, name: "Design", parts: [], summary: "Pill buttons on every screen", request: "pill" }] },
     };
     const d = { ...stageDetail(), number: 2, name: "Design", output: designFor("Receipts", 1) } as unknown as StageDetail;
-    const api = renderRun(d, runDetail({ product: { look: { design_system: { design_system: "nova-merchant", name: "Nova Merchant" } } } } as never), ["tech-lead"]);
+    const api = renderRun(d, runDetail({ product: { look: { design_system: { design_system: "nova-merchant", name: "Nova Merchant" } } } } as never), ["design-lead"]);
     vi.mocked(api.getChat).mockResolvedValue({ id: "run.r1", messages: [entry] } as never);
     vi.mocked(api.applyChat).mockResolvedValue({ ...entry, status: "applied" } as never);
     await userEvent.click(await screen.findByRole("tab", { name: /Chat/ }));
@@ -434,28 +435,25 @@ describe("Waiting bell", () => {
 });
 
 describe("Per-story stages", () => {
-  it("merges a story's pull request from the dock, as the service owner", async () => {
-    const ci = {
-      pr: { number: 41, title: "Send receipts", url: "https://github.com/x/nova-payments-service/pull/41", repo: "nova-payments-service", branch: "s1", status: "open", additions: 10, deletions: 2, files: 3 },
-      checks: [{ name: "test", status: "passed", seconds: 40 }],
-      workflow_added: false,
-      merge: { state: "ready" },
-    };
-    const d = stageDetail({
-      ...stage(11, { story_id: "S1", status: "waiting", agent: "devops-agent", current_version: 1 }),
-      output: ci,
-      approvals: [{ ...approval, id: "m1", stage: 11, story_id: "S1", kind: "merge", role: "service-owner" }],
-    });
-    const run = runDetail({ current_stage: 11, stages: [...runDetail().stages.filter((s) => s.number < 5), ...STAGES.filter((s) => s.perStory).map((s) => stage(s.number, { story_id: "S1", status: s.number < 11 ? "done" : s.number === 11 ? "waiting" : "pending" }))] });
-    const api = fakeApi({ getRun: vi.fn().mockResolvedValue(run), getStage: vi.fn().mockResolvedValue(d), decide: vi.fn().mockResolvedValue({}) });
-    renderWith(<RunDetailPage />, { api, roles: ["service-owner"], path: "/runs/r1?stage=11&story=S1", route: "/runs/:runId" });
-    expect(await screen.findByText(/Ready to merge/)).toBeInTheDocument();
-    expect(api.getStage).toHaveBeenCalledWith("r1", 11, "S1");
-    const rail = screen.getByRole("navigation", { name: "Pipeline stages" });
-    expect(within(rail).getByRole("button", { name: /^Stage 11, CI and merge: Awaiting approval/ })).toBeInTheDocument();
-    await userEvent.click(screen.getByRole("button", { name: /Merge #41/ }));
-    expect(api.decide).toHaveBeenCalledWith("m1", { decision: "approve" });
+  it("greys out the stages that aren't built yet", async () => {
+    renderRun(stageDetail());
+    const rail = await screen.findByRole("navigation", { name: "Pipeline stages" });
+    expect(within(rail).getByRole("button", { name: /^Stage 2, Design:/ })).toBeEnabled();
+    for (const n of [3, 8, 12, 14]) expect(within(rail).getByRole("button", { name: new RegExp(`^Stage ${n}, .*: coming soon`) })).toBeDisabled();
+    expect(within(rail).getByRole("button", { name: /^Stage 3, Architecture: coming soon/ })).toBeInTheDocument();
+    expect(within(rail).getByRole("button", { name: /^Stage 8, Code: coming soon/ })).toBeInTheDocument();
+    expect(within(rail).getByRole("button", { name: /^Stage 12, CI build and merge: coming soon/ })).toBeInTheDocument();
   });
+
+  it("says a stage is coming soon when it's opened by link", async () => {
+    const api = fakeApi({ getRun: vi.fn().mockResolvedValue(runDetail()), getStage: vi.fn().mockResolvedValue(stageDetail()) });
+    renderWith(<RunDetailPage />, { api, path: "/runs/r1?stage=8", route: "/runs/:runId" });
+    const card = await screen.findByRole("region", { name: "Coming soon" });
+    expect(within(card).getByText("Code")).toBeInTheDocument();
+    expect(within(card).getByText(/A run finishes when Design is approved/)).toBeInTheDocument();
+    expect(api.getStage).not.toHaveBeenCalledWith("r1", 8, expect.anything());
+  });
+
 });
 
 describe("Platform pages", () => {
@@ -504,9 +502,9 @@ describe("Platform pages", () => {
 
   it("the backlog puts each story in its column", async () => {
     const item = (id: string, stage: number, status: string) => ({ id, run_id: "r1", run_title: "Receipts", title: `Story ${id}`, service: "payments-service", size: "S", stage, status, updated_at: now });
-    renderWith(<BacklogPage />, { api: fakeApi({ listStories: vi.fn().mockResolvedValue([item("S1", 5, "pending"), item("S2", 7, "running"), item("S3", 13, "done")]) }) });
+    renderWith(<BacklogPage />, { api: fakeApi({ listStories: vi.fn().mockResolvedValue([item("S1", 6, "pending"), item("S2", 8, "running"), item("S3", 14, "done")]) }) });
     expect(within(await screen.findByRole("region", { name: "Planned" })).getByText("Story S1")).toBeInTheDocument();
-    expect(within(screen.getByRole("region", { name: "Building" })).getByText("Story S2")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Coding" })).getByText("Story S2")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Delivered" })).getByText("Story S3")).toBeInTheDocument();
   });
 });

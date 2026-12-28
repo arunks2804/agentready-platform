@@ -607,29 +607,31 @@ export function preflightItems(n: number, ctx: { brief: string; story?: StoryRef
     case 2:
       return [art("prd.approved", "An approved PRD", "PRD v2 approved by priya."), { id: "prd.acceptance", kind: "content", title: "Every requirement has acceptance criteria", status: "pass", blocking: true, owner_role: "pm", evidence: "4 of 4 requirements." }, { id: "catalog.readable", kind: "access", title: "Service catalog is readable", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 catalog-info.yaml files." }, gw];
     case 3:
-      return [art("design.approved", "An approved design", "Design v1 approved by tom.", "tech-lead"), { id: "design.api", kind: "content", title: "API changes are listed", status: "pass", blocking: false, owner_role: "tech-lead", evidence: "4 endpoints." }, gw];
+      return [art("design.approved", "An approved design", "Design v1 approved by dana.", "design-lead"), { id: "catalog.readable", kind: "access", title: "Service catalog is readable", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 catalog-info.yaml files." }, gw];
     case 4:
-      return [art("stories.approved", "Approved stories", "3 stories approved."), { id: "github.read", kind: "access", title: "GitHub can read the Nova repositories", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 of 7 repositories." }, { id: "github.issues", kind: "access", title: "GitHub can create issues", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "Token has issues: write." }];
+      return [art("architecture.approved", "An approved architecture", "Architecture v1 approved by tom.", "tech-lead"), { id: "design.api", kind: "content", title: "API changes are listed", status: "pass", blocking: false, owner_role: "tech-lead", evidence: "4 endpoints." }, gw];
     case 5:
-      return [{ id: "repo.mapped", kind: "artifact", title: "The story is mapped to a service", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `${ctx.story?.id} \u2192 ${svc}.` }, { id: "repo.clone", kind: "access", title: "The repository can be cloned", status: "pass", blocking: true, owner_role: "platform-admin", evidence: `nova-${svc} cloned in 1.4 s.` }, { id: "sandbox.free", kind: "access", title: "A sandbox is free", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "1 of 1 sandbox slots free." }];
+      return [art("stories.approved", "Approved stories", "3 stories approved."), { id: "github.read", kind: "access", title: "GitHub can read the Nova repositories", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 of 7 repositories." }, { id: "github.issues", kind: "access", title: "GitHub can create issues", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "Token has issues: write." }];
     case 6:
-      return [{ id: "findings.present", kind: "artifact", title: "Readiness findings to fix", status: "pass", blocking: true, owner_role: "service-owner", evidence: "From stage 5." }, { id: "github.write", kind: "access", title: "GitHub can push branches and open pull requests", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "contents and pull_requests: write." }];
+      return [{ id: "repo.mapped", kind: "artifact", title: "The story is mapped to a service", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `${ctx.story?.id} \u2192 ${svc}.` }, { id: "repo.clone", kind: "access", title: "The repository can be cloned", status: "pass", blocking: true, owner_role: "platform-admin", evidence: `nova-${svc} cloned in 1.4 s.` }, { id: "sandbox.free", kind: "access", title: "A sandbox is free", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "1 of 1 sandbox slots free." }];
     case 7:
+      return [{ id: "findings.present", kind: "artifact", title: "Readiness findings to fix", status: "pass", blocking: true, owner_role: "service-owner", evidence: "From stage 6." }, { id: "github.write", kind: "access", title: "GitHub can push branches and open pull requests", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "contents and pull_requests: write." }];
+    case 8:
       return [
         { id: "story.acceptance", kind: "content", title: "The story has testable acceptance criteria", status: "pass", blocking: true, owner_role: "pm", evidence: "3 criteria, each Given/When/Then." },
         { id: "repo.agents_md", kind: "repo", title: "AGENTS.md tells the agent how to work in the repository", status: "pass", blocking: true, owner_role: "service-owner", evidence: "AGENTS.md (42 lines)." },
         { id: "repo.test_command", kind: "repo", title: "The repository says how to run its tests", status: "pass", blocking: true, owner_role: "service-owner", evidence: "AGENTS.md: `uv run pytest`." },
         { id: "sandbox.free", kind: "access", title: "A sandbox is free", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "1 of 1 sandbox slots free." },
       ];
-    case 8:
-      return [{ id: "pr.open", kind: "artifact", title: "The build pull request is open", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `#${prNo(ctx.story!)}.` }, { id: "repo.coverage", kind: "repo", title: "Coverage can be measured", status: "pass", blocking: false, owner_role: "service-owner", evidence: "pytest-cov in dev dependencies." }];
     case 9:
-      return [{ id: "image.built", kind: "artifact", title: "CI built an image for the pull request", status: "pass", blocking: true, owner_role: "service-owner", evidence: `ghcr.io/arunks2804/nova-${svc}:pr-${prNo(ctx.story!)}.` }, { id: "preview.ns", kind: "access", title: "A preview namespace can be created", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "RBAC allows namespaces preview-*." }];
+      return [{ id: "pr.open", kind: "artifact", title: "The build pull request is open", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `#${prNo(ctx.story!)}.` }, { id: "repo.coverage", kind: "repo", title: "Coverage can be measured", status: "pass", blocking: false, owner_role: "service-owner", evidence: "pytest-cov in dev dependencies." }];
     case 10:
-      return [{ id: "scanners", kind: "access", title: "semgrep, gitleaks and Trivy are available", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "In the sandbox image." }];
+      return [{ id: "image.built", kind: "artifact", title: "CI built an image for the pull request", status: "pass", blocking: true, owner_role: "service-owner", evidence: `ghcr.io/arunks2804/nova-${svc}:pr-${prNo(ctx.story!)}.` }, { id: "preview.ns", kind: "access", title: "A preview namespace can be created", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "RBAC allows namespaces preview-*." }];
     case 11:
-      return [{ id: "ci.present", kind: "repo", title: "The repository runs CI on pull requests", status: "pass", blocking: false, owner_role: "service-owner", evidence: "ci.yml." }, { id: "github.merge", kind: "access", title: "GitHub can merge after approval", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "pull_requests: write." }];
+      return [{ id: "scanners", kind: "access", title: "semgrep, gitleaks and Trivy are available", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "In the sandbox image." }];
     case 12:
+      return [{ id: "ci.present", kind: "repo", title: "The repository runs CI on pull requests", status: "pass", blocking: false, owner_role: "service-owner", evidence: "ci.yml." }, { id: "github.merge", kind: "access", title: "GitHub can merge after approval", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "pull_requests: write." }];
+    case 13:
       return [{ id: "ns.staging", kind: "access", title: "nova-staging namespace exists", status: "pass", blocking: true, owner_role: "sre", evidence: "Found." }, { id: "ns.prod", kind: "access", title: "nova-prod namespace exists", status: "pass", blocking: true, owner_role: "sre", evidence: "Found." }, { id: "chart.values", kind: "repo", title: "Helm values for the service", status: "pass", blocking: true, owner_role: "service-owner", evidence: "deploy/values.yaml." }];
     default:
       return [{ id: "metrics", kind: "access", title: "Prometheus has the service's metrics", status: "pass", blocking: true, owner_role: "sre", evidence: "http_requests_total, latency histogram." }, { id: "smoke.defined", kind: "content", title: "Smoke tests are defined", status: "pass", blocking: false, owner_role: "service-owner", evidence: "3 smoke tests from the acceptance criteria." }];
@@ -640,9 +642,9 @@ export const ASK_ANSWERS: Record<number, string> = {
   0: "The competitor list comes from sources S5 and S6. Mollie has no source, so treat its gap as unverified.",
   1: "Languages block design because the receipt templates, the translation workflow and the locale field on the payment all depend on it. If you answer \u201cEnglish only for now\u201d, design can start today.",
   2: "Rendering stays in payments-service (ADR-2) because a new service needs its own repo, pipeline and on-call. If volume grows past ~50 receipts a second, split it out.",
-  3: "S2 comes first because S1 reads the merchant's settings; without them S1 can't decide whether to send.",
-  4: "ledger-service was chosen for S3 because its catalog-info.yaml says it records every payment and refund, and it already exposes entries by id.",
-  7: "The consumer checks settings first so a merchant with receipts off never triggers a template render or a provider call.",
+  4: "S2 comes first because S1 reads the merchant's settings; without them S1 can't decide whether to send.",
+  5: "ledger-service was chosen for S3 because its catalog-info.yaml says it records every payment and refund, and it already exposes entries by id.",
+  8: "The consumer checks settings first so a merchant with receipts off never triggers a template render or a provider call.",
 };
 export const askAnswer = (n: number) => ASK_ANSWERS[n] ?? "The agent followed the story's acceptance criteria and the repository's AGENTS.md. The Trace tab shows each step it took.";
 
@@ -677,7 +679,7 @@ export function insights(): Insights {
       { label: "Agent cost this week", value: "$4.82", delta: "+$0.61", good: false, hint: "All providers" },
     ],
     runs_per_day: days.map((day, i) => ({ day, completed: [3, 4, 2, 5, 6, 1, 0][i], running: [1, 2, 2, 1, 3, 0, 1][i], blocked: [1, 0, 1, 2, 1, 0, 0][i] })),
-    time_by_stage: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((stage) => ({ stage, agent_minutes: [1.2, 0.4, 1.6, 0.5, 0.3, 0.9, 2.3, 5.2, 2, 2.8, 1.5, 4, 1.3, 2.2][stage], waiting_minutes: [22, 95, 64, 30, 0, 0, 180, 0, 0, 0, 0, 120, 45, 0][stage] })),
+    time_by_stage: [0, 1, 2].map((stage) => ({ stage, agent_minutes: [1.2, 0.4, 1.6][stage], waiting_minutes: [22, 95, 64][stage] })),
     blockers: [
       { item: "The brief says who has the problem", agent: "Research Agent", count: 6, owner: "pm" },
       { item: "The repository says how to run its tests", agent: "Coding Agent", count: 5, owner: "service-owner" },
