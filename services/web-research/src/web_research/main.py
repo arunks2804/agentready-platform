@@ -78,10 +78,23 @@ async def check_url(url: str, resolve: Resolver) -> str:
     if not addrs:
         raise BlockedURL(f"cannot resolve {host}")
     for a in addrs:
-        ip = ipaddress.ip_address(a.split("%")[0])
-        if not ip.is_global or ip.is_multicast:
-            raise BlockedURL(f"{host} resolves to a non-public address")
+        check_ip(host, a)
     return url
+
+
+def check_ip(host: str, addr: str) -> None:
+    ip = ipaddress.ip_address(addr.split("%")[0])
+    if not ip.is_global or ip.is_multicast:
+        raise BlockedURL(f"{host} resolves to a non-public address")
+
+
+def check_peer(r: httpx.Response, host: str) -> None:
+    """Check the address the connection actually went to, not just the one looked up before: a site can answer the
+    look-up with a public address and the connection's own look-up with a private one (DNS rebinding)."""
+    stream = r.extensions.get("network_stream")
+    peer = stream.get_extra_info("server_addr") if stream is not None else None
+    if peer:
+        check_ip(host, str(peer[0]))
 
 
 def _is_ip(host: str) -> bool:
@@ -280,6 +293,7 @@ class Service:
             for _ in range(MAX_REDIRECTS + 1):
                 await check_url(current, self.resolve)
                 async with c.stream("GET", current) as r:
+                    check_peer(r, urlparse(current).hostname or "")
                     if r.status_code in (301, 302, 303, 307, 308) and "location" in r.headers:
                         current = urljoin(current, r.headers["location"])
                         continue

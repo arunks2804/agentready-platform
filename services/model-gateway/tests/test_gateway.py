@@ -154,6 +154,28 @@ def test_avoided_models_are_skipped_while_another_can_answer(client, backend):
     assert r.status_code == 200, "avoiding every model still answers"
 
 
+# Too big for the Groq free tier, so only the two NVIDIA models can take it (like an MRD section with its research).
+BIG = {**CHAT, "messages": [{"role": "user", "content": "x" * 30000}], "max_tokens": 8192, "timeout_s": 300}
+
+
+def test_an_avoided_model_is_the_last_resort_when_the_other_times_out(client, backend):
+    backend.behaviour["nemotron-lightning-30b"] = "slow"
+    r = client.post("/v1/chat", json={**BIG, "avoid": ["nemotron-super-120b"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["model"] == "nemotron-super-120b"
+    assert [m for m, _ in backend.calls] == ["nemotron-lightning-30b", "nemotron-super-120b"]
+    assert backend.timeouts[0] <= 0.6 * 295 + 1, "the first try leaves time for the other model"
+
+
+def test_a_model_that_timed_out_rests_while_another_can_answer(client, backend):
+    backend.behaviour["nemotron-lightning-30b"] = "slow"
+    client.post("/v1/chat", json={**BIG, "avoid": ["nemotron-super-120b"]})
+    backend.calls.clear()
+    for _ in range(3):
+        assert client.post("/v1/chat", json=BIG).json()["model"] == "nemotron-super-120b"
+    assert "nemotron-lightning-30b" not in [m for m, _ in backend.calls]
+
+
 def test_an_answer_that_uses_every_token_is_marked_cut_off(client):
     assert client.post("/v1/chat", json={**CHAT, "max_tokens": 50}).json()["cut_off"] is True
     assert client.post("/v1/chat", json={**CHAT, "max_tokens": 51}).json()["cut_off"] is False

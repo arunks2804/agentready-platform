@@ -127,7 +127,7 @@ describe("New run", () => {
   it("a feature goes straight to the PRD in review mode by default", async () => {
     const api = open();
     const start = screen.getByRole("button", { name: "Start run" });
-    expect(start).toBeDisabled();
+    expect(start).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: /A feature/ })).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByRole("button", { name: /Straight to the PRD/ })).toHaveAttribute("aria-pressed", "true");
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
@@ -189,7 +189,10 @@ describe("New run", () => {
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
     const prd = screen.getByLabelText("PRD (Markdown)") as HTMLTextAreaElement;
     expect(prd.value).toContain("## Requirements");
-    expect(screen.getByRole("button", { name: "Start run" })).toBeDisabled();
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(api.createRun).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Fill in the PRD.");
+    expect(prd).toHaveAttribute("aria-invalid", "true");
     await userEvent.clear(prd);
     await userEvent.type(prd, "# PRD: Receipts");
     await userEvent.click(screen.getByRole("button", { name: /Autopilot/ }));
@@ -209,6 +212,53 @@ describe("New run", () => {
     expect(within(grid).queryByLabelText("8 · Code")).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ mode: "custom", pause_after: [1, 3, 4, 7, 12, 13] }));
+  });
+
+  it("says what's missing at the field when Start run is clicked", async () => {
+    const api = fakeApi({ listProducts: vi.fn().mockResolvedValue([{ id: "dash", name: "Merchant Dashboard", kind: "existing" }]) });
+    renderWith(<NewRunPage />, { api, path: "/runs/new", route: "/runs/new" });
+    await screen.findByRole("option", { name: "Merchant Dashboard" });
+    await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(api.createRun).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Pick the product this is for.");
+    expect(screen.getByLabelText("Which product is it for?")).toHaveFocus();
+  });
+
+  it("a new product is named here and created when the run starts", async () => {
+    const api = fakeApi({
+      listProducts: vi.fn().mockResolvedValue([{ id: "dash", name: "Merchant Dashboard", kind: "existing" }]),
+      createProduct: vi.fn().mockResolvedValue({ id: "fitness-freak", name: "Fitness freak" }),
+      createRun: vi.fn().mockResolvedValue({ id: "r9", title: "Fitness freak" }),
+    });
+    renderWith(<NewRunPage />, { api, path: "/runs/new", route: "/runs/new" });
+    await userEvent.click(screen.getByRole("button", { name: /A new product/ }));
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("Name the new product.");
+    await userEvent.type(screen.getByLabelText("Title"), "Fitness freak");
+    expect(screen.getByLabelText("Name the new product")).toHaveValue("Fitness freak"); // follows the title
+    await userEvent.type(screen.getByLabelText("The idea"), "An app for bodybuilders and joggers who love to share workouts.");
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalled());
+    expect(api.createProduct).toHaveBeenCalledWith({ name: "Fitness freak", description: "An app for bodybuilders and joggers who love to share workouts.", kind: "new", repos: [] });
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ kind: "product", product_id: "fitness-freak", start_from: "idea" }));
+  });
+
+  it("a new product with the name of one already set up uses that one", async () => {
+    const api = fakeApi({
+      listProducts: vi.fn().mockResolvedValue([{ id: "dash", name: "Merchant Dashboard", kind: "existing" }]),
+      createProduct: vi.fn(),
+      createRun: vi.fn().mockResolvedValue({ id: "r9", title: "x" }),
+    });
+    renderWith(<NewRunPage />, { api, path: "/runs/new", route: "/runs/new" });
+    await screen.findByRole("option", { name: "Merchant Dashboard" });
+    await userEvent.click(screen.getByRole("button", { name: /A new product/ }));
+    await userEvent.type(screen.getByLabelText("Name the new product"), "merchant dashboard");
+    expect(screen.getByText(/is already a product/)).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    await waitFor(() => expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ product_id: "dash" })));
+    expect(api.createProduct).not.toHaveBeenCalled();
   });
 
   it("refuses without the pm role", () => {

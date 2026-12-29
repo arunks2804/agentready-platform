@@ -1,0 +1,14 @@
+<!doctype html>
+<!-- The prototype preview's page (PrototypeFrame.tsx). It loads in a sandboxed frame with an opaque origin, under
+     its own strict rules (nginx.conf), and writes in the prototype the app sends it. -->
+<html lang="en"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; font-src data:; form-action 'none'; base-uri 'none'"></head>
+<body><script>
+  addEventListener("message", function boot(e) {
+    if (e.source !== parent || !e.data || e.data.type !== "proto:doc" || typeof e.data.html !== "string") return;
+    removeEventListener("message", boot);
+    document.open();
+    document.write(e.data.html);
+    document.close();
+  });
+  parent.postMessage({ type: "proto:frame" }, "*");
+</script></body></html>

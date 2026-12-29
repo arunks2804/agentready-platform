@@ -70,6 +70,7 @@ async def run_json_agent(
     last_error = ""
     avoid: list[str] = []
     first = messages
+    max_tokens = spec.max_tokens
     for attempt in (1, 2):
         _report(attempt, 2, _plain(last_error) if last_error else "")
         res = await gateway.chat(
@@ -77,7 +78,7 @@ async def run_json_agent(
             spec_hash=spec.spec_hash,
             messages=messages,
             temperature=spec.temperature,
-            max_tokens=spec.max_tokens,
+            max_tokens=max_tokens,
             json_output=spec.json_output,
             run_id=run_id,
             timeout=spec.timeout_s,
@@ -95,6 +96,8 @@ async def run_json_agent(
                 # It ran out of room: ask another model afresh rather than show this one its unfinished answer.
                 last_error = f"the answer from {res.model} was cut off before the end"
                 avoid.append(res.model)
+                # Thinking models can spend the room on reasoning: give the retry twice as much.
+                max_tokens = min(32768, max_tokens * 2)
                 messages = first
                 continue
             messages = [

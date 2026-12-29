@@ -1131,3 +1131,9 @@ textarea.north-star-text { resize: vertical; }
 .cp-box { display: flex; align-items: flex-end; gap: 6px; padding: 4px 4px 4px 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .cp-box:focus-within { border-color: #b9a6ef; box-shadow: 0 0 0 4px #efe9fd; }
 .cp-input { flex: 1; min-width: 0; border: none; outline: none; resize: none; background: transparent; font: inherit; font-size: 13px; line-height: 1.45; padding: 6px 2px; color: var(--ink); }
+
+/* New run: what's missing, said at the field once people try to start */
+.field-error { margin: 2px 0 0; color: var(--rose); font-size: 13px; font-weight: 500; }
+.input[aria-invalid="true"] { border-color: var(--rose); box-shadow: 0 0 0 3px color-mix(in srgb, var(--rose) 16%, transparent); }
+.missing-note { color: var(--rose); font-weight: 500; }
+.btn[aria-disabled="true"] { opacity: 0.55; }

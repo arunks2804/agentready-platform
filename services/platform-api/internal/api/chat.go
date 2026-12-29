@@ -181,7 +181,7 @@ func (s *Server) sendChat(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	viewer := u.Has("viewer") && len(u.Roles) == 1
+	viewer := u.ReadOnly()
 	var in struct {
 		Mode      string   `json:"mode"`
 		Message   string   `json:"message"`

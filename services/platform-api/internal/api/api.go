@@ -741,7 +741,7 @@ func (s *Server) stageEvent(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	u, _ := auth.FromContext(r.Context())
-	if u.Has("viewer") && len(u.Roles) == 1 {
+	if u.ReadOnly() {
 		problem(w, http.StatusForbidden, "forbidden", "viewers can read but not ask agents")
 		return
 	}

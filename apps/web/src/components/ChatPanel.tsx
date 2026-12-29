@@ -8,6 +8,9 @@ import { useSession } from "../session";
 import { PageChat } from "./Chat";
 import { ChatPanelCtx, useChatPanel, type Panel, type PageChatConfig } from "./chatPanelContext";
 
+// Roles that can change things (platform-api auth.WorkRoles); Keycloak adds its own default roles to every token.
+const WORK_ROLES = ["pm", "design-lead", "tech-lead", "service-owner", "sre", "platform-admin"];
+
 export function ChatPanelProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<string | undefined>();
@@ -48,7 +51,7 @@ function ChatPanelView({ page, setSlot }: { page: PageChatConfig | null | "none"
     title: "Chat",
     intro: "Ask about anything here: what's waiting for you, which products use a design system, how a run works. To build something new, say what it is and I'll open New Run with it filled in.",
     placeholder: "Ask anything, or describe something to build…",
-    canChange: roles.some((r) => r !== "viewer"),
+    canChange: roles.some((r) => WORK_ROLES.includes(r)),
   };
   return (
     <>

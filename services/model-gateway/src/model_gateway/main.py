@@ -12,7 +12,15 @@ from pydantic import BaseModel, Field
 
 from . import router as routing
 from .catalog import Catalog, estimate_cost, load_catalog
-from .providers import ChatBackend, Cooldowns, LiteLLMBackend, ProviderError, RateLimited, strip_thinking
+from .providers import (
+    ChatBackend,
+    Cooldowns,
+    LiteLLMBackend,
+    ProviderError,
+    ProviderTimeout,
+    RateLimited,
+    strip_thinking,
+)
 from .registry import Registry
 from .versioning import version_hash
 
@@ -69,11 +77,14 @@ def create_app(
     registry: Registry | None = None,
     backend: ChatBackend | None = None,
     cooldowns: Cooldowns | None = None,
+    slow_models: Cooldowns | None = None,
 ) -> FastAPI:
     catalog = catalog or load_catalog()
     registry = registry or Registry.from_url(os.environ.get("DATABASE_URL", "sqlite:///./model_gateway.db"))
     backend = backend or LiteLLMBackend()
     cooldowns = cooldowns or Cooldowns()
+    # Models that just timed out rest for 10 minutes, so retries go to another model instead of waiting again.
+    slow = slow_models or Cooldowns(seconds=600.0)
     app = FastAPI(title="Shipyard model gateway", version="0.1.0")
 
     @app.get("/healthz")
@@ -118,13 +129,20 @@ def create_app(
         if len(pool) > 1:
             pool = [m for m in pool if m.name not in too_big] or pool
         if len(pool) > 1 and req.avoid:
-            pool = [m for m in pool if m.name not in req.avoid] or pool
+            # Avoid is a preference: a model asked to avoid stays as the last resort, after the others.
+            kept = [m for m in pool if m.name not in req.avoid]
+            pool = kept + [m for m in pool if m.name in req.avoid] if kept else pool
+            last_resort = {m.name for m in pool if m.name in req.avoid} if kept else set()
+        else:
+            last_resort = set()
         deadline = time.monotonic() + req.timeout_s - 5 if req.timeout_s else None
 
         def candidates():
             out = []
             for m in pool:
                 if cooldowns.blocked(m.provider):
+                    continue
+                if len(pool) > 1 and slow.blocked(m.name) and any(not slow.blocked(o.name) for o in pool):
                     continue
                 v = version_hash(
                     spec_hash=req.spec_hash,
@@ -144,13 +162,18 @@ def create_app(
             cands = [c for c in candidates() if c.model.name not in tried]
             if not cands:
                 break
-            c = routing.pick(cands)
+            # The router picks among the preferred models; avoided ones come only when nothing else is left.
+            first_choice = [x for x in cands if x.model.name not in last_resort] or cands
+            c = routing.pick(first_choice)
             tried.add(c.model.name)
             provider = catalog.provider_of(c.model)
             started = time.monotonic()
             timeout = c.model.call_timeout(req.max_tokens)
             if deadline is not None:
-                timeout = min(timeout, deadline - started)
+                left = deadline - started
+                # With another model still to try, keep time for it: this one gets at most 60% of what's left.
+                others = [x for x in candidates() if x.model.name not in tried]
+                timeout = min(timeout, left * 0.6 if others else left)
                 if timeout < 20:
                     last_error, rate_limited_only = f"{last_error}; no time left to try another model", False
                     break
@@ -170,6 +193,8 @@ def create_app(
                     cooldowns.block(c.model.provider)
                 else:
                     rate_limited_only = False
+                    if isinstance(e, ProviderTimeout):
+                        slow.block(c.model.name)
                 last_error = str(e)
                 registry.record_call(
                     agent=req.agent,

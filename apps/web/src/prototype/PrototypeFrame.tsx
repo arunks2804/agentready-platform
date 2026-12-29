@@ -1,5 +1,6 @@
 // Runs an agent-built prototype safely: a sandboxed iframe (scripts only, opaque origin, so it can't touch this
-// app, its cookies or its storage) with a Content-Security-Policy that blocks every network request.
+// app, its cookies or its storage) with a Content-Security-Policy that blocks every network request. The frame loads
+// public/proto-frame.html, which has its own strict rules (nginx.conf), and writes in the document this side sends.
 // The host hands it SQLite (WebAssembly) and its saved database; the prototype sends each change back,
 // and the host keeps it in IndexedDB so the data survives reloads.
 import { Maximize2, Minimize2, Monitor, MousePointerClick, RotateCcw, Smartphone } from "lucide-react";
@@ -117,6 +118,7 @@ export function PrototypeFrame({
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<Set<number>>(new Set());
   const srcdoc = useMemo(() => buildSrcdoc(p), [p]);
+  const docKey = useMemo(() => hash(srcdoc), [srcdoc]); // a new prototype reloads the frame
   const lastScreen = useRef<string | undefined>(undefined);
   const live = useRef({ liveCss, liveData, highlight });
   live.current = { liveCss, liveData, highlight };
@@ -140,6 +142,11 @@ export function PrototypeFrame({
     const onMsg = (e: MessageEvent) => {
       if (e.source !== frame.current?.contentWindow || !e.data || typeof e.data.type !== "string") return;
       const d = e.data as { type: string; id?: string; title?: string; bytes?: Uint8Array; message?: string };
+      if (d.type === "proto:frame") {
+        // The preview's page is up: hand it the prototype to write in (see public/proto-frame.html).
+        send({ type: "proto:doc", html: srcdoc });
+        return;
+      }
       if (d.type === "proto:ready") {
         sendLive();
         void init();
@@ -164,7 +171,7 @@ export function PrototypeFrame({
     };
     window.addEventListener("message", onMsg);
     return () => window.removeEventListener("message", onMsg);
-  }, [init, storageKey, onScreen, onSelect, sendLive, loadTile, send]);
+  }, [init, storageKey, onScreen, onSelect, sendLive, loadTile, send, srcdoc]);
 
   useEffect(() => {
     const el = stage.current;
@@ -238,7 +245,7 @@ export function PrototypeFrame({
       </div>
       <div ref={stage} className={`proto-stage ${device}${scale < 1 ? " scaled" : ""}`} style={scale < 1 && !full ? { height: frameH } : undefined}>
         {error && <div className="proto-error">The prototype stopped: {error}</div>}
-        <iframe key={boot} ref={frame} title={`${p.title} prototype`} sandbox="allow-scripts allow-forms" srcDoc={srcdoc} className="proto-frame" style={frameStyle} />
+        <iframe key={`${boot}-${docKey}`} ref={frame} title={`${p.title} prototype`} sandbox="allow-scripts allow-forms" src="/proto-frame.html" className="proto-frame" style={frameStyle} />
       </div>
       {!full && p.try_this.length > 0 && (
         <div className="proto-try">
@@ -261,4 +268,11 @@ export function PrototypeFrame({
       )}
     </div>
   );
+}
+
+/** A short fingerprint of the document (FNV-1a), to tell one prototype from the next. */
+function hash(s: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
+  return (h >>> 0).toString(36);
 }

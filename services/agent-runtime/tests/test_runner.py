@@ -62,6 +62,7 @@ async def test_a_cut_off_answer_is_asked_again_from_another_model():
 
         async def chat(self, **kw):
             self.avoid.append(kw.get("avoid"))
+            self.room = [*getattr(self, "room", []), kw["max_tokens"]]
             r = await super().chat(**kw)
             return ChatResult(r.call_id, "small", "v", "p", r.content, 0.001, 100, cut_off=len(self.messages) == 1)
 
@@ -69,6 +70,7 @@ async def test_a_cut_off_answer_is_asked_again_from_another_model():
     r = await run_json_agent(SPEC, Out, "in", gateway=gw)
     assert r.output == {"ok": True} and r.attempts == 2
     assert gw.avoid == [None, ["small"]]
+    assert gw.room == [SPEC.max_tokens, SPEC.max_tokens * 2], "the retry gets twice the room"
     assert gw.messages[1] == gw.messages[0], "asked afresh, without the unfinished answer"
     assert gw.feedback_calls == [("c1", False), ("c2", True)]
 

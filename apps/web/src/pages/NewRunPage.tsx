@@ -106,8 +106,27 @@ export function NewRunPage() {
   const markets = parseMarkets(marketsText);
   const fromIdea = startFrom !== "prd";
   const productDS = product?.design_system && systems.data?.find((d) => d.id === product.design_system!.id);
+  // "A new product" names the product here, and starting the run creates it. People can still pick one already set up.
+  const [pickExisting, setPickExisting] = useState(!!pre.product);
+  const [newNameRaw, setNewName] = useState<string | null>(null); // null: follows the title
+  const creatingNew = kindPicked === "product" && !pickExisting;
+  const newName = (newNameRaw ?? title).trim();
+  const sameName = creatingNew && newName ? products.data?.find((p) => p.name.toLowerCase() === newName.toLowerCase()) : undefined;
+  const [tried, setTried] = useState(false); // after a click on Start run with something missing, say what at the field
   const m = useMutation({
-    mutationFn: (body: CreateRun) => api.createRun(body),
+    mutationFn: async (body: CreateRun) => {
+      if (creatingNew) {
+        if (sameName) body.product_id = sameName.id;
+        else {
+          const idea = brief.trim();
+          const description = idea.length >= 10 ? (idea.length > 500 ? `${idea.slice(0, idea.lastIndexOf(" ", 497))}…` : idea) : `${newName}: a new product.`;
+          const p = await api.createProduct({ name: newName, description, kind: "new", repos: [] });
+          qc.invalidateQueries({ queryKey: ["products"] });
+          body.product_id = p.id;
+        }
+      }
+      return api.createRun(body);
+    },
     onSuccess: (run) => {
       qc.invalidateQueries({ queryKey: ["runs"] });
       toast(`Started “${run.title}”`);
@@ -124,10 +143,19 @@ export function NewRunPage() {
   }
   function submit(e: FormEvent) {
     e.preventDefault();
-    if (!ok) return;
+    if (m.isPending) return;
+    if (!ok) {
+      setTried(true);
+      const el = missingField && document.getElementById(missingField);
+      if (el) {
+        el.scrollIntoView?.({ block: "center", behavior: "smooth" });
+        el.focus({ preventScroll: true });
+      }
+      return;
+    }
     const body: CreateRun = { start_from: startFrom, mode, kind };
     if (title.trim()) body.title = title.trim(); // optional: the server names it from the idea
-    if (productId) body.product_id = productId;
+    if (productId && !creatingNew) body.product_id = productId;
     if (isChange) {
       body.feature = featureId;
       body.brief = brief.trim(); // the server starts it from the feature's approved PRD
@@ -143,7 +171,7 @@ export function NewRunPage() {
   const togglePause = (n: number) => setPauseAfter((p) => (p.includes(n) ? p.filter((x) => x !== n) : [...p, n].sort((a, b) => a - b)));
   const untouched = prd.trim() === PRD_TEMPLATE.trim();
   const words = prd.trim() ? prd.trim().split(/\s+/).length : 0;
-  const needsProduct = (products.data?.length ?? 0) > 0 && !productId;
+  const needsProduct = creatingNew ? !newName : (products.data?.length ?? 0) > 0 && !productId;
   const ok =
     !needsProduct &&
     (isChange
@@ -152,7 +180,7 @@ export function NewRunPage() {
         ? brief.trim().length >= 10 && brief.length <= MAX_BRIEF
         : !!prd.trim() && !untouched && prd.length <= MAX_PRD);
   const missing = needsProduct
-    ? "Pick the product"
+    ? creatingNew ? "Name the new product" : "Pick the product this is for"
     : isChange
       ? !featureId
         ? "Pick the feature to change"
@@ -166,6 +194,11 @@ export function NewRunPage() {
         : untouched
           ? "Fill in the PRD"
           : "";
+  // The field to point at when something is missing.
+  const missingField = !missing ? "" : needsProduct ? (creatingNew ? "new-product" : "product") : isChange ? (!featureId ? "feature" : "brief") : fromIdea ? "brief" : "prd";
+  const fieldError = (id: string) =>
+    tried && missingField === id ? <p className="field-error" id={`${id}-error`} role="alert">{missing}{id === "brief" && brief.trim() && !isChange ? " (at least 10 characters)" : ""}.</p> : null;
+  const invalid = (id: string) => (tried && missingField === id ? { "aria-invalid": true as const, "aria-describedby": `${id}-error` } : {});
   const setGoal = (i: number, patch: Partial<TypedGoal>) =>
     setTypedGoals((gs) => gs.map((g, j) => (j === i ? { ...g, ...patch } : patch.main ? { ...g, main: false } : g)));
   const suggested = suggestedStart(kind);
@@ -208,14 +241,38 @@ export function NewRunPage() {
       </p>
 
       <div className="card card-pad stack" style={{ marginTop: 28, gap: 8 }}>
-        <label className="stack" style={{ gap: 6 }} htmlFor="product">
-          <span className="small" style={{ fontWeight: 500 }}><Package size={14} aria-hidden style={{ verticalAlign: -2 }} /> Which product is it for?</span>
-          <select id="product" className="input" value={productId} onChange={(e) => setProductId(e.target.value)}>
-            <option value="" disabled>Pick a product</option>
-            {products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-          </select>
-        </label>
-        {product && (
+        {creatingNew ? (
+          <>
+            <label className="stack" style={{ gap: 6 }} htmlFor="new-product">
+              <span className="small" style={{ fontWeight: 500 }}><Package size={14} aria-hidden style={{ verticalAlign: -2 }} /> Name the new product</span>
+              <input id="new-product" className="input" value={newNameRaw ?? title} maxLength={80} placeholder="For example: Fitness freak" onChange={(e) => setNewName(e.target.value)} {...invalid("new-product")} />
+            </label>
+            {fieldError("new-product")}
+            <p className="tiny muted" style={{ margin: 0 }}>
+              {sameName
+                ? <>{sameName.name} is already a product: the run is filed under it.</>
+                : <>Starting the run adds it to Products. Its design system and repos can be set later.</>}{" "}
+              <button type="button" className="link-btn" onClick={() => setPickExisting(true)}>Pick a product that's already set up</button>
+            </p>
+          </>
+        ) : (
+          <>
+            <label className="stack" style={{ gap: 6 }} htmlFor="product">
+              <span className="small" style={{ fontWeight: 500 }}><Package size={14} aria-hidden style={{ verticalAlign: -2 }} /> Which product is it for?</span>
+              <select id="product" className="input" value={productId} onChange={(e) => setProductId(e.target.value)} {...invalid("product")}>
+                <option value="" disabled>Pick a product</option>
+                {products.data?.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </select>
+            </label>
+            {fieldError("product")}
+            {kindPicked === "product" && (
+              <p className="tiny muted" style={{ margin: 0 }}>
+                <button type="button" className="link-btn" onClick={() => setPickExisting(false)}>Name a new product instead</button>
+              </p>
+            )}
+          </>
+        )}
+        {product && !creatingNew && (
           <p className="tiny muted" style={{ margin: 0 }}>
             {productDS
               ? <>Designed with {productDS.name} v{product.design_system!.version}{product.addons?.length ? `, plus ${product.addons.length} add-on${product.addons.length > 1 ? "s" : ""}` : ""}{product.adjustments?.some((a) => a.approved_by) ? " and its own changes" : ""}. The run keeps this look even if the product changes later. <Link to={`/products/${product.id}`}>See the look</Link></>
@@ -242,11 +299,12 @@ export function NewRunPage() {
         <div className="card card-pad stack" style={{ marginTop: 18, gap: 8 }}>
           <label className="stack" style={{ gap: 6 }} htmlFor="feature">
             <span className="small" style={{ fontWeight: 500 }}>Which feature?</span>
-            <select id="feature" className="input" value={featureId} onChange={(e) => setFeatureId(e.target.value)}>
+            <select id="feature" className="input" value={featureId} onChange={(e) => setFeatureId(e.target.value)} {...invalid("feature")}>
               <option value="" disabled>Pick a feature</option>
               {features.map((r) => <option key={r.id} value={r.id}>{r.title}</option>)}
             </select>
           </label>
+          {fieldError("feature")}
           <span className="tiny muted">{features.length ? "The run starts from the feature's approved PRD: the agent changes only what you ask, keeps the rest, and the run shows what changed." : "No feature of this product has an approved PRD yet."}</span>
         </div>
       ) : (<>
@@ -280,7 +338,8 @@ export function NewRunPage() {
             <label className="field" htmlFor="brief" style={{ marginTop: 0 }}>
               What should change?
             </label>
-            <textarea id="brief" className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="For example: show the receipt number on every receipt and let merchants search by it." />
+            <textarea id="brief" className="input" rows={4} value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="For example: show the receipt number on every receipt and let merchants search by it." {...invalid("brief")} />
+            {fieldError("brief")}
           </>
         ) : fromIdea ? (
           <>
@@ -294,8 +353,10 @@ export function NewRunPage() {
               value={brief}
               onChange={(e) => setBrief(e.target.value)}
               aria-describedby="brief-help"
+              {...invalid("brief")}
               placeholder="Who has the problem, and what is it? For example: online merchants can't send customers a receipt for a card payment, so support re-sends them by hand."
             />
+            {fieldError("brief")}
             <p id="brief-help" className="help">
               A few sentences are enough: who has the problem, and what it costs them. <span className="num">{brief.length.toLocaleString()} / {MAX_BRIEF.toLocaleString()}</span>
             </p>
@@ -311,7 +372,8 @@ export function NewRunPage() {
                 <input type="file" accept=".md,.markdown,.txt" className="visually-hidden" onChange={(e) => loadFile(e.target.files?.[0])} />
               </label>
             </div>
-            <textarea id="prd" className="input mono" style={{ marginTop: 8 }} rows={20} value={prd} onChange={(e) => setPrd(e.target.value)} aria-describedby="prd-help" />
+            <textarea id="prd" className="input mono" style={{ marginTop: 8 }} rows={20} value={prd} onChange={(e) => setPrd(e.target.value)} aria-describedby="prd-help" {...invalid("prd")} />
+            {fieldError("prd")}
             <p id="prd-help" className="help">
               <span className="num">{words.toLocaleString()} words</span>
               {words > 2000 ? (
@@ -405,8 +467,8 @@ export function NewRunPage() {
         </div>
       )}
       <div className="row" style={{ marginTop: 28, justifyContent: "flex-end" }}>
-        {missing && <span className="small muted">{missing} to start</span>}
-        <button className="btn btn-brand btn-lg" type="submit" disabled={m.isPending || !ok}>
+        {missing && <span className={tried ? "small missing-note" : "small muted"}>{missing} to start</span>}
+        <button className="btn btn-brand btn-lg" type="submit" disabled={m.isPending} aria-disabled={!ok || undefined}>
           {m.isPending ? "Starting…" : "Start run"} <ArrowRight size={16} aria-hidden />
         </button>
       </div>
