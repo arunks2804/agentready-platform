@@ -1,0 +1,19 @@
+# Postgres takes connections only from the services that use it, and calls nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+spec:
+  podSelector:
+    matchLabels: { app: postgres }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: platform } }
+          podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [platform-api, pipeline-worker, model-gateway] }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: identity } }
+          podSelector: { matchLabels: { app: keycloak } }
+      ports:
+        - { port: 5432 }

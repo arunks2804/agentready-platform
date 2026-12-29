@@ -399,6 +399,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The spending limits on paid models and this month's spend. Kept and enforced by the model gateway */
+        get: operations["getBudget"];
+        /** Change the spending limits (platform-admin) */
+        put: operations["updateBudget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        /** What the run spent on paid models, and its cap */
+        get: operations["getRunBudget"];
+        put?: never;
+        /** Let a run that reached its cap spend more (pm or platform-admin); then retry the stage */
+        post: operations["addRunBudget"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/map-tiles/{provider}/{z}/{x}/{y}": {
         parameters: {
             query?: never;
@@ -1431,6 +1469,40 @@ export interface components {
             /** Format: date-time */
             decided_at?: string;
         };
+        BudgetIn: {
+            /** @description Most a run may spend on paid models; at the cap paid models stop for that run (free ones keep working) */
+            run_cap_usd: number;
+            /** @description Most all runs may spend on paid models in a calendar month (UTC) */
+            monthly_usd: number;
+            /**
+             * @description When the month's budget is used: keep going on free models only, or pause every model call
+             * @enum {string}
+             */
+            at_limit: "free_only" | "pause";
+        };
+        Budget: components["schemas"]["BudgetIn"] & {
+            /** @description Share of the monthly budget at which people are warned (0.8) */
+            warn_at: number;
+            month_spent_usd: number;
+            /** Format: date-time */
+            month_start: string;
+            /** @description Paid models with a key; used only when no free model can answer */
+            paid_models: string[];
+            /** @description Average billed per run on paid models over the last 90 days: the estimate before a run starts */
+            typical_run_usd: number;
+            runs_counted: number;
+            updated_by?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        RunSpend: {
+            run_id: string;
+            /** @description Billed so far on paid models */
+            spent_usd: number;
+            /** @description The cap plus any extra added to this run */
+            cap_usd: number;
+            extra_usd: number;
+        };
         Decision: {
             /** @enum {string} */
             decision: "approve" | "reject";
@@ -2157,6 +2229,113 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             502: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Budget"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Budget"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getRunBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSpend"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    addRunBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    extra_usd: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSpend"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
             503: components["responses"]["Problem"];
         };
     };

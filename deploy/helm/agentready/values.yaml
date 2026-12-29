@@ -17,6 +17,7 @@ platform-api:
     OIDC_ISSUER: http://localhost:8080/auth/realms/agentready
     OIDC_JWKS_URL: http://keycloak.identity.svc:8080/auth/realms/agentready/protocol/openid-connect/certs
     OIDC_CLIENT_ID: agentready-web
+    MODEL_GATEWAY_URL: http://model-gateway:8000
   # Map-tile keys (optional) are mounted only here: platform-api fetches tiles for the sandboxed previews.
   # A key added in the app (the "-app" secret) is listed last, so it wins over the Keychain one.
   envFromSecrets: [platform-db, map-keys, map-keys-app]
@@ -26,7 +27,7 @@ platform-api:
     rules:
       - { apiGroups: [""], resources: [secrets], resourceNames: [provider-keys-app, map-keys-app, github-app, search-keys-app], verbs: [patch] }
       - { apiGroups: [""], resources: [configmaps], resourceNames: [key-sources], verbs: [get] }
-      - { apiGroups: [apps], resources: [deployments], resourceNames: [model-gateway, platform-api, web-research], verbs: [patch] }
+      - { apiGroups: [apps], resources: [deployments], resourceNames: [model-gateway, platform-api, web-research, pipeline-worker], verbs: [patch] }
   resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
   ingress: { enabled: true, host: localhost, path: /api, middlewares: platform-strip-api@kubernetescrd }
 
@@ -36,7 +37,9 @@ pipeline-worker:
   probePath: ""
   env:
     TEMPORAL_ADDRESS: temporal.temporal.svc:7233
-  envFromSecrets: [platform-db]
+    SANDBOX_CONTROLLER_URL: http://sandbox-controller:8080
+  # github: from the Keychain (make secrets); github-app: added in Settings, which wins. Only this service has it.
+  envFromSecrets: [platform-db, github, github-app]
   resources: { requests: { cpu: 20m, memory: 32Mi }, limits: { memory: 128Mi } }
 
 agent-runtime:
@@ -69,3 +72,23 @@ web-research:
   # Without a key, or when Tavily fails, search falls back to DuckDuckGo.
   envFromSecrets: [search-keys, search-keys-app]
   resources: { requests: { cpu: 10m, memory: 64Mi }, limits: { memory: 192Mi } }
+
+# Creates and removes sandboxes (ADR 0005); the only service allowed to create pods, and only in the sandboxes
+# namespace. TOOLS_IMAGE is its own image (it carries the in-sandbox tools); deploy.sh sets it with the tag.
+sandbox-controller:
+  nameOverride: sandbox-controller
+  image: { repository: ghcr.io/arunks2804/agentready-platform/sandbox-controller, tag: main }
+  args: [serve]
+  port: 8080
+  env:
+    SANDBOX_NAMESPACE: sandboxes
+    TOOLS_IMAGE: ghcr.io/arunks2804/agentready-platform/sandbox-controller:main
+    TOOLS_PULL_POLICY: IfNotPresent
+  rbac:
+    namespace: sandboxes
+    rules:
+      - { apiGroups: [""], resources: [pods], verbs: [create, get, list, delete] }
+  resources: { requests: { cpu: 10m, memory: 16Mi }, limits: { memory: 64Mi } }
+
+sandboxes:
+  namespace: sandboxes

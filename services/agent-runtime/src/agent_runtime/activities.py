@@ -9,7 +9,7 @@ import httpx
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from .gateway import GatewayClient, GatewayError
+from .gateway import BudgetReached, GatewayClient, GatewayError
 from .readiness import Context, preflight
 from .runner import AgentOutputError, run_text_agent
 from .specs import SpecError, load_spec
@@ -82,6 +82,8 @@ def _app_error(e: Exception) -> ApplicationError:
         return ApplicationError(str(e), type="InvalidInput", non_retryable=True)
     if isinstance(e, SpecError):
         return ApplicationError(str(e), type="SpecError", non_retryable=True)
+    if isinstance(e, BudgetReached):
+        return ApplicationError(str(e), type="BudgetReached", non_retryable=True)
     if isinstance(e, GatewayError):
         return ApplicationError(str(e), type="GatewayError", non_retryable=not e.retryable)
     if isinstance(e, AgentOutputError):

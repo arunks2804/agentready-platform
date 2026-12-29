@@ -75,7 +75,7 @@ func All() []Connection {
 			GetKey: "https://location.arcgis.com", Free: "Free tier with a monthly allowance; sharp satellite imagery", test: get("https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/0/0/0?token={key}", "", "")},
 		{ID: "thunderforest", Name: "Thunderforest", Group: "maps", UsedBy: "platform-api (map previews)", Keychain: "agentready-thunderforest", env: "THUNDERFOREST_API_KEY", secret: SecretMaps,
 			GetKey: "https://manage.thunderforest.com", Free: "Free hobby plan", test: get("https://tile.thunderforest.com/atlas/0/0/0.png?apikey={key}", "", "")},
-		{ID: "github", Name: "GitHub", Group: "code", UsedBy: "git-broker (Build stage)", Keychain: "agentready-github", env: "GITHUB_TOKEN", secret: SecretCode,
+		{ID: "github", Name: "GitHub", Group: "code", UsedBy: "git-broker in pipeline-worker (code stages; sandboxes never see it)", Keychain: "agentready-github", env: "GITHUB_TOKEN", secret: SecretCode, restart: "pipeline-worker",
 			GetKey: "https://github.com/settings/personal-access-tokens", Free: "Free; use a fine-grained token for the product repos only", test: get("https://api.github.com/user", "Authorization", "Bearer {key}")},
 	}
 }

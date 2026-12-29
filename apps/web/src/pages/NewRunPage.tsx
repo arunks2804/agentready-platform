@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useChatPanel, usePageChat } from "../components/chatPanelContext";
-import { ArrowRight, MessageCircle, Plus, PencilLine, X, Box, Check, Eye, FileText, Flag, Globe, Layers, Lightbulb, Link2, Package, Puzzle, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
+import { ArrowRight, Coins, MessageCircle, Plus, PencilLine, X, Box, Check, Eye, FileText, Flag, Globe, Layers, Lightbulb, Link2, Package, Puzzle, Search, SlidersHorizontal, Upload, Zap } from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import type { CreateRun, Mode, RunKind, StartFrom } from "../api/client";
+import { estimate } from "../budget";
 import { ErrorBox } from "../components/ui";
 import { PRD_TEMPLATE, titleFromPrd } from "../prdTemplate";
 import { useSession } from "../session";
@@ -461,6 +462,7 @@ export function NewRunPage() {
         </div>
       )}
 
+      <CostEstimate />
       {m.isError && (
         <div style={{ marginTop: 16 }}>
           <ErrorBox error={m.error} />
@@ -479,3 +481,20 @@ export function NewRunPage() {
   );
 }
 
+
+/** What this run will likely cost, before it starts. Hidden if the budget can't be read. */
+function CostEstimate() {
+  const { api } = useSession();
+  const q = useQuery({ queryKey: ["budget"], queryFn: api.getBudget, retry: false });
+  if (!q.data) return null;
+  const e = estimate(q.data);
+  return (
+    <div className="row small" style={{ marginTop: 24, gap: 10, alignItems: "flex-start" }} aria-label="Cost estimate">
+      <Coins size={16} aria-hidden style={{ flex: "none", marginTop: 2, color: "var(--ink-3)" }} />
+      <span>
+        <b>Cost: {e.headline}</b>
+        <span className="muted"> · {e.detail}</span>
+      </span>
+    </div>
+  );
+}

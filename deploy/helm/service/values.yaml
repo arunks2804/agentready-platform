@@ -21,3 +21,5 @@ ingress:
 # own service account and a Role with exactly these rules (use resourceNames to name each object it may touch).
 rbac:
   rules: []
+  # The namespace the Role applies in; empty is the release's own (sandbox-controller's is "sandboxes").
+  namespace: ""

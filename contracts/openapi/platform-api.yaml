@@ -336,6 +336,52 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
+  /v1/budget:
+    get:
+      tags: [settings]
+      operationId: getBudget
+      summary: "The spending limits on paid models and this month's spend. Kept and enforced by the model gateway"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Budget" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [settings]
+      operationId: updateBudget
+      summary: Change the spending limits (platform-admin)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BudgetIn" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Budget" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/budget:
+    parameters: [ { $ref: "#/components/parameters/RunId" } ]
+    get:
+      tags: [runs]
+      operationId: getRunBudget
+      summary: What the run spent on paid models, and its cap
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunSpend" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [runs]
+      operationId: addRunBudget
+      summary: "Let a run that reached its cap spend more (pm or platform-admin); then retry the stage"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [extra_usd], properties: { extra_usd: { type: number, minimum: 0.01, maximum: 100 } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunSpend" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/map-tiles/{provider}/{z}/{x}/{y}:
     get:
       tags: [standards]
@@ -1328,6 +1374,35 @@ components:
         reason: { type: string }
         created_at: { type: string, format: date-time }
         decided_at: { type: string, format: date-time }
+    BudgetIn:
+      type: object
+      required: [run_cap_usd, monthly_usd, at_limit]
+      properties:
+        run_cap_usd: { type: number, minimum: 0, maximum: 1000, description: "Most a run may spend on paid models; at the cap paid models stop for that run (free ones keep working)" }
+        monthly_usd: { type: number, minimum: 0, maximum: 100000, description: Most all runs may spend on paid models in a calendar month (UTC) }
+        at_limit: { type: string, enum: [free_only, pause], description: "When the month's budget is used: keep going on free models only, or pause every model call" }
+    Budget:
+      allOf:
+        - { $ref: "#/components/schemas/BudgetIn" }
+        - type: object
+          required: [warn_at, month_spent_usd, month_start, paid_models, typical_run_usd, runs_counted]
+          properties:
+            warn_at: { type: number, description: "Share of the monthly budget at which people are warned (0.8)" }
+            month_spent_usd: { type: number }
+            month_start: { type: string, format: date-time }
+            paid_models: { type: array, items: { type: string }, description: "Paid models with a key; used only when no free model can answer" }
+            typical_run_usd: { type: number, description: "Average billed per run on paid models over the last 90 days: the estimate before a run starts" }
+            runs_counted: { type: integer }
+            updated_by: { type: [string, "null"] }
+            updated_at: { type: [string, "null"], format: date-time }
+    RunSpend:
+      type: object
+      required: [run_id, spent_usd, cap_usd, extra_usd]
+      properties:
+        run_id: { type: string }
+        spent_usd: { type: number, description: Billed so far on paid models }
+        cap_usd: { type: number, description: The cap plus any extra added to this run }
+        extra_usd: { type: number }
     Decision:
       type: object
       required: [decision]

@@ -23,7 +23,7 @@ def test_chat_routes_records_and_strips_thinking(client, backend):
     assert body["provider"] in ("nvidia", "groq")
     assert "<think>" not in body["content"]
     assert body["usage"] == {"prompt_tokens": 100, "completion_tokens": 50}
-    assert body["cost_usd"] > 0
+    assert body["cost_usd"] == 0, "free tiers bill nothing"
     reg = client.get("/v1/registry", params={"agent": "prd-reviewer"}).json()
     assert len(reg) == 1 and reg[0]["runs"] == 1 and reg[0]["version"] == body["version"]
 

@@ -21,6 +21,9 @@ export type Readiness = components["schemas"]["Readiness"];
 export type ReadinessItem = components["schemas"]["ReadinessItem"];
 export type StageEvent = components["schemas"]["StageEvent"];
 export type StageEventIn = components["schemas"]["StageEventIn"];
+export type Budget = components["schemas"]["Budget"];
+export type BudgetIn = components["schemas"]["BudgetIn"];
+export type RunSpend = components["schemas"]["RunSpend"];
 export type ChatThread = components["schemas"]["ChatThread"];
 export type ChatEntry = components["schemas"]["ChatEntry"];
 export type ChatReply = components["schemas"]["ChatReply"];
@@ -120,6 +123,11 @@ export function createApi(getToken: TokenSource, base = "/api") {
     listServices: () => call<ServiceInfo[]>("GET", "/v1/services"),
     listAgents: () => call<AgentInfo[]>("GET", "/v1/agents"),
     insights: () => call<Insights>("GET", "/v1/insights"),
+    // Spending limits on paid models (kept and enforced by the model gateway).
+    getBudget: () => call<Budget>("GET", "/v1/budget"),
+    updateBudget: (body: BudgetIn) => call<Budget>("PUT", "/v1/budget", body),
+    getRunBudget: (id: string) => call<RunSpend>("GET", `/v1/runs/${encodeURIComponent(id)}/budget`),
+    addRunBudget: (id: string, extra_usd: number) => call<RunSpend>("POST", `/v1/runs/${encodeURIComponent(id)}/budget`, { extra_usd }),
     getSettings: () => call<Settings>("GET", "/v1/settings"),
     updateSettings: (body: Partial<Settings["defaults"]>) => call<Settings>("PATCH", "/v1/settings", body),
     // Company standards: goals, design systems, tech profiles, products (contract to follow, from api/standards.ts).

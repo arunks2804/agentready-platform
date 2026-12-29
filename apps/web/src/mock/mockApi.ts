@@ -5,6 +5,8 @@
 import type {
   Api,
   Approval,
+  Budget,
+  BudgetIn,
   ChatEntry,
   ChatThread,
   Control,
@@ -14,6 +16,7 @@ import type {
   ReadinessItem,
   RunDetail,
   RunScope,
+  RunSpend,
   Stage,
   StageDetail,
   StageEvent,
@@ -52,6 +55,9 @@ const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "nemo
 const COST = [0.0121, 0.0043, 0.031, 0.024, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
 const RUN_MS = [16000, 14000, 9000, 4000, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
 
+// The demo's paid models: everything else is a free tier. Budget limits count only these.
+export const PAID = (model?: string) => !!model && model.startsWith("claude-");
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const latency = () => sleep(120 + Math.random() * 180);
 let skew = 0; // minutes; seeding moves the clock back so seeded history looks real
@@ -67,6 +73,8 @@ const parse = (key: string) => {
 const fail = (status: number, msg: string) => Object.assign(new Error(msg), { status });
 
 export function createMockApi(currentUser: () => string): Api {
+  const budget: BudgetIn & { updated_by?: string; updated_at?: string } = { run_cap_usd: 2, monthly_usd: 30, at_limit: "free_only" };
+  const extra = new Map<string, number>();
   const runs: MockRun[] = [];
   const approvals: Approval[] = [];
   const defaults = C.settings().defaults;
@@ -292,8 +300,18 @@ export function createMockApi(currentUser: () => string): Api {
           m.run.status = "needs_input";
           m.sim = null;
           openApproval(m, key, "needs_input", missing.length === 1 ? missing[0].title : `${missing.length} things missing before the agent can start`, missing[0].owner_role);
+        } else if (PAID(MODEL[n]) && overBudget(m, COST[n])) {
+          // As in the gateway: a paid model won't start a call that breaks a limit; a person adds money and retries.
+          s.status = "failed";
+          s.agent = rep.agent;
+          s.error = overBudget(m, COST[n]);
+          s.finished_at = iso();
+          m.run.status = "waiting";
+          m.sim = null;
+          openApproval(m, key, "failed", "Agent failed: " + s.error);
         } else {
           s.status = "running";
+          s.error = undefined;
           s.agent = rep.agent;
           s.started_at = iso();
           m.sim = { key, step: "run", until: now + RUN_MS[n], reason };
@@ -319,6 +337,38 @@ export function createMockApi(currentUser: () => string): Api {
     }
   }
   setInterval(tick, 400);
+
+  const money = (v: number) => `$${v.toFixed(2)}`;
+  const runSpent = (m: MockRun) =>
+    [...m.outputs.values()].flat().reduce((t, v) => t + (PAID(v.model) ? v.cost_usd : 0), 0);
+  const monthSpent = () => runs.reduce((t, m) => t + runSpent(m), 0);
+  function overBudget(m: MockRun, cost: number): string {
+    const month = monthSpent();
+    if (budget.at_limit === "pause" && month > 0 && month >= budget.monthly_usd)
+      return `model-gateway 402: Budget reached: ${money(month)} of this month's ${money(budget.monthly_usd)} is used, and runs pause at the limit. A platform admin can raise the monthly budget in Settings.`;
+    if (month + cost > budget.monthly_usd)
+      return `model-gateway 402: Budget reached: ${money(month)} of this month's ${money(budget.monthly_usd)} is used, so paid models are off until next month. A platform admin can raise the monthly budget in Settings.`;
+    const cap = budget.run_cap_usd + (extra.get(m.run.id) ?? 0);
+    const spent = runSpent(m);
+    if (spent + cost > cap) return `model-gateway 402: Budget reached: this run has used ${money(spent)} of its ${money(cap)} cap. Add money to this run to let paid models continue.`;
+    return "";
+  }
+  const spendOf = (m: MockRun): RunSpend => {
+    const e = extra.get(m.run.id) ?? 0;
+    return { run_id: m.run.id, spent_usd: Number(runSpent(m).toFixed(6)), cap_usd: budget.run_cap_usd + e, extra_usd: e };
+  };
+  const budgetView = (): Budget => {
+    const counted = runs.filter((m) => m.outputs.size > 0);
+    return {
+      ...budget,
+      warn_at: 0.8,
+      month_spent_usd: Number(monthSpent().toFixed(6)),
+      month_start: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString(),
+      paid_models: ["claude-sonnet-5-5"],
+      typical_run_usd: counted.length ? Number((counted.reduce((t, m) => t + runSpent(m), 0) / counted.length).toFixed(6)) : 0,
+      runs_counted: counted.length,
+    };
+  };
 
   /** The MRD's steps at a point in its run (0 to 1). Personas is redone once, the way a real check sends a section back. */
   function mrdSteps(progress: number): Stage["steps"] {
@@ -748,6 +798,27 @@ export function createMockApi(currentUser: () => string): Api {
     listServices: () => ok(C.servicesInfo()),
     listAgents: () => ok(C.agentsInfo()),
     insights: () => ok(C.insights()),
+    getBudget: async () => ok(budgetView()),
+    updateBudget: async (b) => {
+      if (!USER_ROLES[currentUser()]?.includes("platform-admin")) throw fail(403, "Forbidden: changing the budget needs the platform-admin role.");
+      const okMoney = (v: number, hi: number) => Number.isFinite(v) && v >= 0 && v <= hi;
+      if (!okMoney(b.run_cap_usd, 1000)) throw fail(400, "The cap per run is $0 to $1000.");
+      if (!okMoney(b.monthly_usd, 100000)) throw fail(400, "The monthly budget is $0 to $100000.");
+      if (!["free_only", "pause"].includes(b.at_limit)) throw fail(400, "at_limit must be free_only or pause");
+      Object.assign(budget, { run_cap_usd: b.run_cap_usd, monthly_usd: b.monthly_usd, at_limit: b.at_limit, updated_by: currentUser(), updated_at: iso() });
+      return ok(budgetView());
+    },
+    getRunBudget: async (id) => ok(spendOf(find(id))),
+    addRunBudget: async (id, usd) => {
+      const roles = USER_ROLES[currentUser()] ?? [];
+      if (!roles.includes("pm") && !roles.includes("platform-admin")) throw fail(403, "Forbidden: adding money to a run needs the pm or platform-admin role.");
+      const m = find(id);
+      if (["completed", "rejected", "failed"].includes(m.run.status)) throw fail(409, `This run is ${m.run.status}.`);
+      if (!(usd >= 0.01 && usd <= 100)) throw fail(400, "Add $0.01 to $100 at a time.");
+      if ((extra.get(id) ?? 0) + usd > 1000) throw fail(400, "a run can get at most $1,000 extra");
+      extra.set(id, (extra.get(id) ?? 0) + usd);
+      return ok(spendOf(m));
+    },
     getSettings: () => ok({ ...C.settings(), defaults }),
     ...standards,
     updateSettings: async (patch) => {

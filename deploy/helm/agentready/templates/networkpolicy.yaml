@@ -1,4 +1,163 @@
-# Only agent-runtime may call model-gateway, which holds the provider keys.
+# Network rules for the platform namespace: nothing goes in or out unless a rule below allows it.
+# Each service gets only what it needs, so a service that misbehaves (or is tricked by what an agent read) can't
+# reach the database, the keys or the computer Shipyard runs on.
+{{- $private := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" "127.0.0.0/8" "100.64.0.0/10" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# Every pod may look up names (DNS), nothing more.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-dns
+spec:
+  podSelector: {}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+---
+# web: the browser reaches it through the ingress; it calls nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: web
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: web }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+      ports:
+        - { port: 8080 }
+---
+# platform-api: reached through the ingress. It uses the database, Keycloak's keys, Temporal and the Kubernetes API
+# (to save keys added in Settings), and public sites on 443 (checking a key with its provider, map tiles).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: platform-api
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: platform-api }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+      ports:
+        - { port: 8080 }
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app: postgres } }
+      ports:
+        - { port: 5432 }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: identity } }
+          podSelector: { matchLabels: { app: keycloak } }
+      ports:
+        - { port: 8080 }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: temporal } }
+          podSelector: { matchLabels: { app: temporal } }
+      ports:
+        - { port: 7233 }
+    # The spending limits live in model-gateway; platform-api reads and changes them (admins only).
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: model-gateway } }
+      ports:
+        - { port: 8000 }
+    # The Kubernetes API server listens on the node, so it's reached by its address, on its own port.
+    - ports:
+        - { port: 6443 }
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: {{ toJson $private }} }
+      ports:
+        - { port: 443 }
+---
+# pipeline-worker: runs the workflows. It uses Temporal and the database, starts and fills sandboxes, and talks to
+# GitHub (it alone holds the GitHub token).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pipeline-worker
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: pipeline-worker }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app: postgres } }
+      ports:
+        - { port: 5432 }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: temporal } }
+          podSelector: { matchLabels: { app: temporal } }
+      ports:
+        - { port: 7233 }
+    # Sandboxes: asks the controller for one, loads the code in and collects the change.
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: sandbox-controller } }
+      ports:
+        - { port: 8080 }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.sandboxes.namespace }} } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: sandbox } }
+      ports:
+        - { port: 7070 }
+    # GitHub (public addresses on 443): only pipeline-worker holds the GitHub token.
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: {{ toJson $private }} }
+      ports:
+        - { port: 443 }
+---
+# agent-runtime: runs the agents. It takes work from Temporal and talks only to the model gateway, web research and
+# a task's sandbox: no database, no keys, no internet of its own.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: agent-runtime
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: agent-runtime }
+  policyTypes: [Ingress, Egress]
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: temporal } }
+          podSelector: { matchLabels: { app: temporal } }
+      ports:
+        - { port: 7233 }
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: model-gateway } }
+      ports:
+        - { port: 8000 }
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: web-research } }
+      ports:
+        - { port: 8010 }
+    # Tool calls into a task's sandbox (read, write, run).
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Values.sandboxes.namespace }} } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: sandbox } }
+      ports:
+        - { port: 7070 }
+---
+# model-gateway: holds the provider keys and the spending limits. agent-runtime calls it for models; platform-api only
+# for the budget. It reaches its database and the model
+# providers (public sites on 443) only.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -6,13 +165,25 @@ metadata:
 spec:
   podSelector:
     matchLabels: { app.kubernetes.io/name: model-gateway }
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - podSelector:
             matchLabels: { app.kubernetes.io/name: agent-runtime }
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: platform-api }
       ports:
         - { port: 8000 }
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: data } }
+          podSelector: { matchLabels: { app: postgres } }
+      ports:
+        - { port: 5432 }
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: {{ toJson $private }} }
+      ports:
+        - { port: 443 }
 ---
 # Only agent-runtime may call web-research.
 apiVersion: networking.k8s.io/v1
@@ -33,15 +204,25 @@ spec:
   # The service also checks every address itself (SSRF protection); this is the second layer.
   egress:
     - to:
-        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
-          podSelector: { matchLabels: { k8s-app: kube-dns } }
-      ports:
-        - { port: 53, protocol: UDP }
-        - { port: 53, protocol: TCP }
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 127.0.0.0/8, 100.64.0.0/10]
+        - ipBlock: { cidr: 0.0.0.0/0, except: {{ toJson $private }} }
       ports:
         - { port: 80, protocol: TCP }
         - { port: 443, protocol: TCP }
+---
+# sandbox-controller: only pipeline-worker asks it for sandboxes; it talks only to the Kubernetes API.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox-controller
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: sandbox-controller }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: pipeline-worker } }
+      ports:
+        - { port: 8080 }
+  egress:
+    - ports:
+        - { port: 6443 }

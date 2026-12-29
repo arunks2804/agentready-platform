@@ -7,7 +7,7 @@ from temporalio.exceptions import ApplicationError
 from temporalio.testing import ActivityEnvironment
 
 from agent_runtime.activities import Activities, AskInput, PreflightInput, RunStageInput
-from agent_runtime.gateway import ChatResult, GatewayError
+from agent_runtime.gateway import BudgetReached, ChatResult, GatewayError
 from agent_runtime.web import Page, SearchResult, WebError
 
 REVIEW = {
@@ -297,3 +297,18 @@ async def test_gateway_errors_map_to_retry_policy(status, non_retryable):
         await run(acts(gw).run_stage, RunStageInput("r1", 1, "prd-reviewer", {"prd": PRD, "stages": {}}))
     assert e.value.type == "GatewayError"
     assert e.value.non_retryable is non_retryable
+
+
+async def test_budget_reached_stops_the_stage_without_retry():
+    gw = Gw(error=BudgetReached(402, "Budget reached: this run has used $2.00 of its $2.00 cap."))
+    with pytest.raises(ApplicationError) as e:
+        await run(acts(gw).run_stage, RunStageInput("r1", 1, "prd-reviewer", {"prd": PRD, "stages": {}}))
+    assert e.value.type == "BudgetReached" and e.value.non_retryable
+    assert "Budget reached" in str(e.value)
+
+
+async def test_budget_reached_is_not_a_readiness_gap():
+    gw = Gw(error=BudgetReached(402, "Budget reached"))
+    with pytest.raises(ApplicationError) as e:
+        await run(acts(gw).preflight, PreflightInput("r1", 0, "research-agent", {"brief": "Something for merchants"}))
+    assert e.value.type == "BudgetReached"

@@ -1,0 +1,299 @@
+// Package gitbroker is the only code in Shipyard that uses the GitHub token. It creates a product's repository, fetches
+// a repository's code for a sandbox, and turns a sandbox's change into a pull request on a new shipyard/ branch.
+// It never pushes to an existing branch, never force-pushes and never merges: people review and merge.
+//
+// The sandbox never sees the token: pipeline-worker fetches the code and loads it into the sandbox, then collects the
+// changed files and commits them itself, after checking them against the rules in Check.
+package gitbroker
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	MaxTarball = 300 << 20
+	// What a single change may hold; anything bigger is for a person to look at, not an agent.
+	MaxFiles     = 300
+	MaxFileBytes = 1 << 20
+	MaxBytes     = 10 << 20
+	BranchPrefix = "shipyard/"
+)
+
+var (
+	nameRe   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}$`)
+	branchRe = regexp.MustCompile(`^shipyard/[a-z0-9][a-z0-9._/-]{0,80}$`)
+	shaRe    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	ErrNoKey = errors.New("no GitHub key: add one in Settings → Connections")
+)
+
+type Broker struct {
+	Token string
+	API   string // https://api.github.com; tests point it at a fake
+	HTTP  *http.Client
+}
+
+func New(token string) *Broker {
+	return &Broker{Token: strings.TrimSpace(token), API: "https://api.github.com", HTTP: &http.Client{Timeout: 2 * time.Minute}}
+}
+
+type Repo struct {
+	Owner         string `json:"owner"`
+	Name          string `json:"name"`
+	URL           string `json:"url"`
+	DefaultBranch string `json:"default_branch"`
+	Private       bool   `json:"private"`
+}
+
+type PullRequest struct {
+	Number int    `json:"number"`
+	URL    string `json:"url"`
+	Branch string `json:"branch"`
+	Files  int    `json:"files"`
+}
+
+// apiError is GitHub's answer to a request it refused; its message never holds the token.
+type apiError struct {
+	Status  int
+	Message string
+}
+
+func (e *apiError) Error() string { return fmt.Sprintf("GitHub answered %d: %s", e.Status, e.Message) }
+
+func (b *Broker) do(ctx context.Context, method, path string, in, out any) error {
+	if b.Token == "" {
+		return ErrNoKey
+	}
+	var body io.Reader
+	if in != nil {
+		j, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(j)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, b.API+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+b.Token)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("User-Agent", "Shipyard")
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := b.HTTP.Do(req)
+	if err != nil {
+		return errors.New("couldn't reach GitHub")
+	}
+	defer func() { _ = res.Body.Close() }()
+	raw, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if res.StatusCode >= 300 {
+		var e struct {
+			Message string `json:"message"`
+		}
+		_ = json.Unmarshal(raw, &e)
+		return &apiError{Status: res.StatusCode, Message: e.Message}
+	}
+	if out != nil {
+		return json.Unmarshal(raw, out)
+	}
+	return nil
+}
+
+func checkName(owner, repo string) error {
+	if !nameRe.MatchString(owner) || !nameRe.MatchString(repo) || strings.HasPrefix(repo, ".") {
+		return errors.New("owner and repository names are letters, digits, dots, dashes and underscores")
+	}
+	return nil
+}
+
+// CreateRepo makes a private repository with a first commit (so it has a default branch). With owner empty, or the
+// token's own account, it goes under that account; otherwise under that organisation.
+func (b *Broker) CreateRepo(ctx context.Context, owner, name, description string) (Repo, error) {
+	var me struct {
+		Login string `json:"login"`
+	}
+	if err := b.do(ctx, http.MethodGet, "/user", nil, &me); err != nil {
+		return Repo{}, err
+	}
+	if owner == "" {
+		owner = me.Login
+	}
+	if err := checkName(owner, name); err != nil {
+		return Repo{}, err
+	}
+	path := "/orgs/" + url.PathEscape(owner) + "/repos"
+	if strings.EqualFold(owner, me.Login) {
+		path = "/user/repos"
+	}
+	in := map[string]any{"name": name, "description": truncate(description, 300), "private": true, "auto_init": true}
+	var out struct {
+		Name          string `json:"name"`
+		HTMLURL       string `json:"html_url"`
+		DefaultBranch string `json:"default_branch"`
+		Private       bool   `json:"private"`
+		Owner         struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+	}
+	if err := b.do(ctx, http.MethodPost, path, in, &out); err != nil {
+		return Repo{}, err
+	}
+	return Repo{Owner: out.Owner.Login, Name: out.Name, URL: out.HTMLURL, DefaultBranch: out.DefaultBranch, Private: out.Private}, nil
+}
+
+// Tarball fetches the code at ref as GitHub's gzipped tar (one top folder).
+func (b *Broker) Tarball(ctx context.Context, owner, repo, ref string) ([]byte, error) {
+	if b.Token == "" {
+		return nil, ErrNoKey
+	}
+	if err := checkName(owner, repo); err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
+		b.API+"/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/tarball/"+url.PathEscape(ref), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+b.Token)
+	req.Header.Set("User-Agent", "Shipyard")
+	// GitHub redirects to a short-lived download link on another host; Go drops the token on that redirect.
+	res, err := b.HTTP.Do(req)
+	if err != nil {
+		return nil, errors.New("couldn't reach GitHub")
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return nil, &apiError{Status: res.StatusCode, Message: "couldn't download the code"}
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, MaxTarball+1))
+	if err != nil {
+		return nil, errors.New("couldn't download the code")
+	}
+	if len(data) > MaxTarball {
+		return nil, errors.New("the repository is too large")
+	}
+	return data, nil
+}
+
+// HeadSHA is the commit a branch points at now.
+func (b *Broker) HeadSHA(ctx context.Context, owner, repo, branch string) (string, error) {
+	if err := checkName(owner, repo); err != nil {
+		return "", err
+	}
+	var ref struct {
+		Object struct {
+			SHA string `json:"sha"`
+		} `json:"object"`
+	}
+	if err := b.do(ctx, http.MethodGet, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(repo)+"/git/ref/heads/"+escapeRef(branch), nil, &ref); err != nil {
+		return "", err
+	}
+	if !shaRe.MatchString(ref.Object.SHA) {
+		return "", errors.New("GitHub gave no commit for " + branch)
+	}
+	return ref.Object.SHA, nil
+}
+
+// OpenPullRequest commits the changes on a new branch and opens a pull request into base. The branch starts from
+// from, the commit the sandbox started from, so a change made on base meanwhile shows as a conflict on GitHub instead
+// of being overwritten. The branch must be new and start with shipyard/; the changes must pass Check.
+func (b *Broker) OpenPullRequest(ctx context.Context, owner, repo, base, from, branch, title, body string, changes []Change) (PullRequest, error) {
+	if err := checkName(owner, repo); err != nil {
+		return PullRequest{}, err
+	}
+	if !branchRe.MatchString(branch) || strings.Contains(branch, "..") || strings.HasSuffix(branch, "/") {
+		return PullRequest{}, errors.New("the branch must start with shipyard/ and use lowercase letters, digits, dots, dashes and slashes")
+	}
+	if len(changes) == 0 {
+		return PullRequest{}, errors.New("there is no change to propose")
+	}
+	if err := Check(changes); err != nil {
+		return PullRequest{}, err
+	}
+	if !shaRe.MatchString(from) {
+		return PullRequest{}, errors.New("the starting commit is missing")
+	}
+	r := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+	var commit struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := b.do(ctx, http.MethodGet, r+"/git/commits/"+from, nil, &commit); err != nil {
+		return PullRequest{}, err
+	}
+	tree := make([]map[string]any, 0, len(changes))
+	for _, c := range changes {
+		mode := "100644"
+		if c.Executable {
+			mode = "100755"
+		}
+		if c.Deleted {
+			tree = append(tree, map[string]any{"path": c.Path, "mode": mode, "type": "blob", "sha": nil})
+			continue
+		}
+		var blob struct {
+			SHA string `json:"sha"`
+		}
+		in := map[string]string{"content": base64.StdEncoding.EncodeToString(c.Content), "encoding": "base64"}
+		if err := b.do(ctx, http.MethodPost, r+"/git/blobs", in, &blob); err != nil {
+			return PullRequest{}, err
+		}
+		tree = append(tree, map[string]any{"path": c.Path, "mode": mode, "type": "blob", "sha": blob.SHA})
+	}
+	var newTree, newCommit struct {
+		SHA string `json:"sha"`
+	}
+	if err := b.do(ctx, http.MethodPost, r+"/git/trees", map[string]any{"base_tree": commit.Tree.SHA, "tree": tree}, &newTree); err != nil {
+		return PullRequest{}, err
+	}
+	msg := truncate(title, 200) + "\n\nProposed by Shipyard. Review before merging."
+	if err := b.do(ctx, http.MethodPost, r+"/git/commits", map[string]any{"message": msg, "tree": newTree.SHA, "parents": []string{from}}, &newCommit); err != nil {
+		return PullRequest{}, err
+	}
+	// Creating the ref fails if the branch exists: an existing branch is never moved.
+	if err := b.do(ctx, http.MethodPost, r+"/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": newCommit.SHA}, nil); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.Status == http.StatusUnprocessableEntity {
+			return PullRequest{}, errors.New("the branch " + branch + " already exists")
+		}
+		return PullRequest{}, err
+	}
+	var pr struct {
+		Number  int    `json:"number"`
+		HTMLURL string `json:"html_url"`
+	}
+	in := map[string]any{"title": truncate(title, 200), "head": branch, "base": base, "body": truncate(body, 60_000)}
+	if err := b.do(ctx, http.MethodPost, r+"/pulls", in, &pr); err != nil {
+		return PullRequest{}, err
+	}
+	return PullRequest{Number: pr.Number, URL: pr.HTMLURL, Branch: branch, Files: len(changes)}, nil
+}
+
+func escapeRef(ref string) string {
+	parts := strings.Split(ref, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return strings.Join(parts, "/")
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

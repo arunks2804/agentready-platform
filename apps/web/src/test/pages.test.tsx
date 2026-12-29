@@ -518,7 +518,7 @@ describe("Platform pages", () => {
   const settings = {
     providers: [{ name: "Groq", models: ["gpt-oss-120b"], status: "connected", secret: "agentready-groq", latency_ms: 400 }],
     github: { connected: true, account: "someone", repos: ["someone/nova-payments-service"], scopes: ["contents: write"], secret: "agentready-github" },
-    defaults: { mode: "review", autopilot_promotes: false, autopilot_merges: true, budget_usd: 5, sandbox_minutes: 20 },
+    defaults: { mode: "review", autopilot_promotes: false, autopilot_merges: true, sandbox_minutes: 20 },
     people: [{ name: "ada", email: "ada@nova.test", roles: ["platform-admin"] }],
   };
 

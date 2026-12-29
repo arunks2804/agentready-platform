@@ -234,7 +234,7 @@ Contracts between services are defined first (OpenAPI for HTTP, Protobuf for gRP
 | Keycloak | 0.7 GB |
 | Prometheus, Grafana | 0.8 GB |
 | Platform services | 2 GB |
-| Sandbox jobs and preview namespaces | 3 GB (one or two at a time) |
+| Sandbox jobs and preview namespaces | 3 GB (one or two at a time; sandbox-controller and its package proxy 0.13 GB) |
 
 No local LLMs by default: models are called through provider APIs. Argo CD is optional and off by default to save memory.
 

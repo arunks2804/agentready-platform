@@ -15,6 +15,10 @@ class GatewayError(Exception):
         self.retryable = status in (429, 502, 503)
 
 
+class BudgetReached(GatewayError):
+    """The gateway refused because a spending limit is reached (402). A person must act: no retry helps."""
+
+
 @dataclass
 class ChatResult:
     call_id: str
@@ -63,6 +67,8 @@ class GatewayClient:
             body["avoid"] = avoid[:10]
         async with self._client(timeout) as c:
             r = await c.post("/v1/chat", json=body)
+        if r.status_code == 402:
+            raise BudgetReached(402, _detail(r))
         if r.status_code != 200:
             raise GatewayError(r.status_code, _detail(r))
         d = r.json()

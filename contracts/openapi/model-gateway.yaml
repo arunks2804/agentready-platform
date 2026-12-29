@@ -30,13 +30,14 @@ paths:
     post:
       tags: [chat]
       operationId: chat
-      summary: Chat completion, routed to a model version
+      summary: "Chat completion, routed to a model version. Free models first; a paid model only as a backup, and only when the call fits the run's cap and the month's budget"
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/ChatRequest" } } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/ChatResponse" } } } }
         "400": { $ref: "#/components/responses/Problem" }
+        "402": { description: "Budget reached: only paid models were left and the call would break a limit, or runs pause because the month's budget is used", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
         "429": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
@@ -51,6 +52,51 @@ paths:
       responses:
         "204": { description: Recorded }
         "404": { $ref: "#/components/responses/Problem" }
+  /v1/budget:
+    get:
+      tags: [budget]
+      operationId: getBudget
+      summary: The spending limits and this month's spend on paid models
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Budget" } } } }
+    put:
+      tags: [budget]
+      operationId: setBudget
+      summary: "Change the limits. Called only by platform-api, which checks the person is a platform admin"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BudgetIn" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Budget" } } } }
+        "422": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{run_id}/spend:
+    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9-]{1,64}$" } } ]
+    get:
+      tags: [budget]
+      operationId: getRunSpend
+      summary: What one run spent on paid models, and its cap
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunSpend" } } } }
+  /v1/runs/{run_id}/allowance:
+    parameters: [ { name: run_id, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9-]{1,64}$" } } ]
+    post:
+      tags: [budget]
+      operationId: addRunAllowance
+      summary: "Let one run spend more than the cap (at most $1,000 extra in all)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [extra_usd, updated_by]
+              properties:
+                extra_usd: { type: number, exclusiveMinimum: 0, maximum: 100 }
+                updated_by: { type: string, minLength: 1, maxLength: 100 }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunSpend" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "422": { $ref: "#/components/responses/Problem" }
   /v1/registry:
     get:
       tags: [registry]
@@ -114,10 +160,41 @@ components:
         provider: { type: string }
         content: { type: string }
         usage: { $ref: "#/components/schemas/Usage" }
-        cost_usd: { type: number, description: "Estimated at published paid-tier prices, also on free tiers" }
+        cost_usd: { type: number, description: "What the call was billed: 0 on a free tier. (The registry keeps the paid-tier estimate, to compare models.)" }
         latency_ms: { type: integer }
         routed: { type: boolean, description: True when the router chose the model }
         cut_off: { type: boolean, description: "True when the answer used every token allowed, so it probably stops before the end." }
+    BudgetIn:
+      type: object
+      required: [run_cap_usd, monthly_usd, at_limit, updated_by]
+      properties:
+        run_cap_usd: { type: number, minimum: 0, maximum: 1000, description: "Most a run may spend on paid models, before any extra added to it" }
+        monthly_usd: { type: number, minimum: 0, maximum: 100000, description: Most all of Shipyard may spend on paid models in a calendar month (UTC) }
+        at_limit: { type: string, enum: [free_only, pause], description: "When the month's budget is used: keep going on free models only, or pause every model call" }
+        updated_by: { type: string, minLength: 1, maxLength: 100 }
+    Budget:
+      type: object
+      required: [run_cap_usd, monthly_usd, at_limit, warn_at, month_spent_usd, month_start, paid_models, typical_run_usd, runs_counted]
+      properties:
+        run_cap_usd: { type: number }
+        monthly_usd: { type: number }
+        at_limit: { type: string, enum: [free_only, pause] }
+        warn_at: { type: number, description: "Share of the monthly budget at which people are warned (0.8)" }
+        month_spent_usd: { type: number, description: Billed this month on paid models }
+        month_start: { type: string, format: date-time }
+        paid_models: { type: array, items: { type: string }, description: "Paid models with a key, used only as backups" }
+        typical_run_usd: { type: number, description: "Average billed per run over the last 90 days" }
+        runs_counted: { type: integer, description: Runs that average is over }
+        updated_by: { type: [string, "null"] }
+        updated_at: { type: [string, "null"], format: date-time }
+    RunSpend:
+      type: object
+      required: [run_id, spent_usd, cap_usd, extra_usd]
+      properties:
+        run_id: { type: string }
+        spent_usd: { type: number, description: Billed so far on paid models }
+        cap_usd: { type: number, description: The cap plus any extra added to this run }
+        extra_usd: { type: number }
     Feedback:
       type: object
       required: [call_id, success]

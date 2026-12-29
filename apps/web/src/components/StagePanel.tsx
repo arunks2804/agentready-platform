@@ -20,7 +20,7 @@ import type {
   VerifyOutput,
 } from "../api/outputs";
 import { foldDiff, lineDiff, mainText } from "../diff";
-import { agentFailure, ago, money, plural } from "../format";
+import { agentFailure, ago, budgetStop, money, plural } from "../format";
 import { useSession } from "../session";
 import { agentName, COMING_SOON, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
 import { useToast } from "../toast";
@@ -334,7 +334,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
           </div>
         </div>
 
-        <StateNotice s={s} open={open} canChange={canChange} onRetry={() => send.mutate({ kind: "retry" })} busy={send.isPending} />
+        <StateNotice s={s} runId={runId} open={open} canChange={canChange} onRetry={() => send.mutate({ kind: "retry" })} busy={send.isPending} />
         {(decide.isError || send.isError) && (
           <div style={{ margin: "12px 22px 0" }}>
             <ErrorBox error={decide.error ?? send.error} />
@@ -532,7 +532,29 @@ function Output({
   }
 }
 
-function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; open?: Approval; canChange: boolean; onRetry: () => void; busy: boolean }) {
+/** At a run's cap: add a dollar and retry, in one click (pm or platform admin). */
+function AddAndRetry({ runId, onRetry, busy }: { runId: string; onRetry: () => void; busy: boolean }) {
+  const { api, has } = useSession();
+  const qc = useQueryClient();
+  const add = useMutation({
+    mutationFn: () => api.addRunBudget(runId, 1),
+    onSuccess: (spend) => {
+      qc.setQueryData(["run-budget", runId], spend);
+      onRetry();
+    },
+  });
+  if (!has("pm") && !has("platform-admin")) return null;
+  return (
+    <>
+      <button className="btn btn-sm btn-primary" type="button" onClick={() => add.mutate()} disabled={busy || add.isPending}>
+        <Coins size={14} aria-hidden /> Add $1 and retry
+      </button>
+      {add.isError && <ErrorBox error={add.error} />}
+    </>
+  );
+}
+
+function StateNotice({ s, runId, open, canChange, onRetry, busy }: { s: StageDetail; runId: string; open?: Approval; canChange: boolean; onRetry: () => void; busy: boolean }) {
   const agent = agentName(s.agent ?? s.readiness[0]?.agent ?? STAGES[s.number].agent);
   const DOING: Record<number, string> = {
     0: "Searching the web, reading sources and writing the MRD.",
@@ -605,8 +627,9 @@ function StateNotice({ s, open, canChange, onRetry, busy }: { s: StageDetail; op
               );
             })()}
           </div>
+          {canChange && open?.kind === "failed" && budgetStop(s.error) === "run" && <AddAndRetry runId={runId} onRetry={onRetry} busy={busy} />}
           {canChange && open?.kind === "failed" && (
-            <button className="btn btn-sm btn-primary" type="button" onClick={onRetry} disabled={busy}>
+            <button className={`btn btn-sm ${budgetStop(s.error) === "run" ? "btn-ghost" : "btn-primary"}`} type="button" onClick={onRetry} disabled={busy}>
               <RotateCcw size={14} aria-hidden /> Retry
             </button>
           )}

@@ -14,7 +14,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 
-from ..gateway import GatewayClient, GatewayError
+from ..gateway import BudgetReached, GatewayClient, GatewayError
 from ..prd_sections import mrd_of, prd_markdown
 from ..runner import AgentOutputError, run_json_agent
 from ..schemas import Judgement
@@ -276,6 +276,8 @@ async def preflight(spec: Spec, ctx: Context) -> Report:
                 if fn is None:
                     raise SpecError(f"no readiness check named {req['id']}")
                 ok, item.evidence = await fn(ctx, req)
+        except BudgetReached:
+            raise  # a spending limit stops the stage; it isn't a gap in the inputs
         except (GatewayError, AgentOutputError) as e:
             ok, item.evidence = False, f"Could not check: {e}"
         if not ok:

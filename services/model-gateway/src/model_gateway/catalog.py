@@ -36,6 +36,8 @@ class Provider:
     label: str
     key_env: str
     models: list[Model] = field(default_factory=list)
+    # A free tier bills nothing: its calls don't count toward the budget.
+    free: bool = False
 
     @property
     def enabled(self) -> bool:
@@ -58,6 +60,12 @@ class Catalog:
     def provider_of(self, model: Model) -> Provider:
         return self.providers[model.provider]
 
+    def paid(self, model: Model) -> bool:
+        return not self.providers[model.provider].free
+
+    def paid_providers(self) -> list[str]:
+        return [p.name for p in self.providers.values() if not p.free]
+
 
 def load_catalog(text: str | None = None) -> Catalog:
     if text is None:
@@ -79,7 +87,7 @@ def load_catalog(text: str | None = None) -> Catalog:
             )
             for m in (p.get("models") or [])
         ]
-        providers[pname] = Provider(pname, p["label"], p["key_env"], models)
+        providers[pname] = Provider(pname, p["label"], p["key_env"], models, free=bool(p.get("free", False)))
     return Catalog(providers)
 
 

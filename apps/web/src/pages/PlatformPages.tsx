@@ -26,6 +26,7 @@ import { ago, money, plural } from "../format";
 import { useSession } from "../session";
 import { stageName, STAGES } from "../stages";
 import { useToast } from "../toast";
+import { BudgetSection } from "./BudgetSection";
 import { ConnectionsSection } from "./ConnectionsSection";
 
 function PageHead({ eyebrow, title, children }: { eyebrow: string; title: string; children?: React.ReactNode }) {
@@ -478,10 +479,11 @@ export function SettingsPage() {
   const s = q.data;
   return (
     <div className="page">
-      <PageHead eyebrow="Settings" title="Connections, models and defaults">
+      <PageHead eyebrow="Settings" title="Connections, spending and defaults">
         Keys are write-only: add one once and it goes into a cluster secret that only the service using it can read.
       </PageHead>
       <ConnectionsSection />
+      <BudgetSection />
       {q.isError ? (
         <ErrorBox error={q.error} />
       ) : !s ? (
@@ -567,10 +569,6 @@ export function SettingsPage() {
                   Autopilot promotes to production
                   <small>Off: an SRE approves every production deploy.</small>
                 </span>
-              </label>
-              <label>
-                <span>Budget per run (USD)</span>
-                <input className="input" type="number" min={0} step={1} disabled={!admin || save.isPending} defaultValue={s.defaults.budget_usd} onBlur={(e) => Number(e.target.value) !== s.defaults.budget_usd && save.mutate({ budget_usd: Number(e.target.value) })} />
               </label>
               <label>
                 <span>Sandbox time limit (minutes)</span>

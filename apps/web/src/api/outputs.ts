@@ -259,6 +259,6 @@ export interface Insights {
 export interface Settings {
   providers: { name: string; models: string[]; status: "connected" | "missing" | "degraded"; secret: string; latency_ms?: number }[];
   github: { connected: boolean; account: string; repos: string[]; scopes: string[]; secret: string };
-  defaults: { mode: "review" | "autopilot" | "custom"; autopilot_promotes: boolean; autopilot_merges: boolean; budget_usd: number; sandbox_minutes: number };
+  defaults: { mode: "review" | "autopilot" | "custom"; autopilot_promotes: boolean; autopilot_merges: boolean; sandbox_minutes: number };
   people: { name: string; email: string; roles: string[] }[];
 }

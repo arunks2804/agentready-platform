@@ -67,6 +67,8 @@ type Server struct {
 	Tiles        *maptiles.Proxy     // map tiles for previews; nil turns them off
 	Secrets      connections.Secrets // where keys added in the app go; nil outside the cluster
 	KeyCheck     *http.Client        // checks a key with its provider; nil uses a default client
+	GatewayURL   string              // model-gateway, which keeps and enforces the spending limits; "" turns them off
+	GatewayHTTP  *http.Client        // nil uses a default client
 	// RunJob runs a background agent job; nil runs it in a goroutine (tests set it to run synchronously).
 	RunJob func(id, started string, in createJob)
 }
@@ -98,6 +100,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/approvals/{approvalId}", s.decide)
 			s.standardsRoutes(r)
 			s.connectionRoutes(r)
+			s.budgetRoutes(r)
 			s.chatRoutes(r)
 		})
 		// Agent tasks wait for a model; see orchestrator.TaskTimeout.

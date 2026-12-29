@@ -8,6 +8,12 @@ import { SessionProvider } from "../auth";
 import { makeSession } from "../session";
 import { ToastProvider } from "../toast";
 
+// Free models only and nothing spent: what a fresh install shows.
+export const BUDGET = {
+  run_cap_usd: 2, monthly_usd: 30, at_limit: "free_only" as "free_only" | "pause", warn_at: 0.8, month_spent_usd: 0, month_start: "2026-12-01T00:00:00Z",
+  paid_models: [] as string[], typical_run_usd: 0, runs_counted: 0,
+};
+
 export function fakeApi(over: Partial<Api> = {}): Api {
   return {
     listRuns: vi.fn().mockResolvedValue([]),
@@ -32,6 +38,10 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     insights: vi.fn(),
     getSettings: vi.fn(),
     updateSettings: vi.fn(),
+    getBudget: vi.fn().mockResolvedValue(BUDGET),
+    updateBudget: vi.fn(),
+    getRunBudget: vi.fn().mockRejectedValue(new Error("no gateway in tests")),
+    addRunBudget: vi.fn(),
     getCompany: vi.fn(),
     updateCompany: vi.fn(),
     libraryCatalog: vi.fn(),

@@ -66,6 +66,7 @@ func run(log *slog.Logger) error {
 		Log:          log,
 		Ready:        func(ctx context.Context) error { return pool.Ping(ctx) },
 		Tiles:        maptiles.New(os.Getenv),
+		GatewayURL:   os.Getenv("MODEL_GATEWAY_URL"),
 	}
 	if k := connections.InCluster(); k != nil {
 		s.Secrets = k

@@ -93,7 +93,7 @@ export function RunDetailPage() {
             <RunProduct product={run.product} />
             <RunScopeMeta scope={run.scope} />
             {hasStories && <span>{plural(stories.length, "story", "stories")}</span>}
-            <span className="num">{money(run.cost_usd)} so far</span>
+            <RunCost run={run} finished={finished} />
           </div>
           {!finished && <RunControls run={run} />}
         </div>
@@ -253,6 +253,21 @@ function RunProduct({ product }: { product?: Record<string, unknown> }) {
     <span>
       <Package aria-hidden /> <Link to={`/products/${encodeURIComponent(p.id)}`}>{p.name ?? p.id}</Link>
       {ds?.name && <> · {ds.name} v{ds.version}</>}
+    </span>
+  );
+}
+
+/** Spend on paid models so far against the run's cap; free models cost nothing. */
+function RunCost({ run, finished }: { run: RunDetail; finished: boolean }) {
+  const { api } = useSession();
+  const q = useQuery({ queryKey: ["run-budget", run.id], queryFn: () => api.getRunBudget(run.id), refetchInterval: finished ? false : 5000, retry: false });
+  if (!q.data) return <span className="num">{money(run.cost_usd)} so far</span>;
+  const { spent_usd: spent, cap_usd: cap } = q.data;
+  const near = spent >= cap * 0.8;
+  return (
+    <span className="num" title="Billed on paid models. Free models cost nothing." style={near ? { color: "#b4235a", fontWeight: 600 } : undefined}>
+      {money(spent)} of {money(cap)}
+      {finished ? "" : " so far"}
     </span>
   );
 }

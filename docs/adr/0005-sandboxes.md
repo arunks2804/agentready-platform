@@ -1,6 +1,6 @@
 # ADR 0005: Sandboxes: no-egress Kubernetes pods; the model loop stays outside
 
-**Status:** Proposed
+**Status:** Accepted (built: `services/sandbox-controller`)
 
 ## Context
 Agent-written code and commands must run isolated, without access to secrets or the network, on Kubernetes rather than the prototype's macOS sandbox.
@@ -14,6 +14,20 @@ Agent-written code and commands must run isolated, without access to secrets or 
 - A compromised or misled agent can't reach the internet, other services or keys from the sandbox.
 - Dependencies must come from pre-built images or the package cache.
 - Stronger isolation (gVisor or Kata) can be added in the cloud without changing the design.
+
+## As built
+- **One image, four commands:** `serve` (the controller), `proxy` (the package proxy), `tools` (the tool API inside a
+  sandbox) and `install-tools` (the sandbox's init container copies the tools into the runtime's image).
+- **Runtimes by name:** callers pick `node`, `python` or `go`, never an image.
+- **Package proxy, not a cache:** sandboxes reach only an HTTPS proxy that allows a fixed list of package registries
+  (npm, PyPI, Go modules), on 443, at public addresses it checked itself. A cache can come later behind the same proxy.
+- **Limits:** 1 CPU, 1 GiB memory and 2 GiB disk per sandbox; at most two at once; 60 minutes by default and 120 at
+  most (the pod's own deadline), then the controller removes it. The namespace enforces the `restricted` pod
+  security level and a quota (4 pods, 3 GiB, no secrets).
+- **Who can call what:** only pipeline-worker may call the controller; only agent-runtime and pipeline-worker may call a
+  sandbox; a sandbox may call only DNS and the proxy. The tool API is HTTP + JSON
+  (`contracts/openapi/sandbox-tools.yaml`) rather than gRPC, like the other internal APIs.
+- **Never the Docker socket:** builds and tests that need Docker run in CI on the code host's machines.
 
 ## Alternatives considered
 - **Docker on the host:** simpler, but no Kubernetes policy and not portable to the cloud.

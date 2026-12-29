@@ -706,7 +706,7 @@ export function settings(): Settings {
       { name: "OpenAI", models: ["gpt-5.2-mini"], status: "missing", secret: "agentready-openai" },
     ],
     github: { connected: true, account: "arunks2804", repos: SERVICES.map((s) => `nova-${s.name}`), scopes: ["contents: write", "pull_requests: write", "issues: write", "actions: read", "workflows: write"], secret: "agentready-github" },
-    defaults: { mode: "review", autopilot_promotes: false, autopilot_merges: true, budget_usd: 2, sandbox_minutes: 20 },
+    defaults: { mode: "review", autopilot_promotes: false, autopilot_merges: true, sandbox_minutes: 20 },
     people: [
       { name: "priya", email: "priya@nova.test", roles: ["pm"] },
       { name: "tom", email: "tom@nova.test", roles: ["tech-lead"] },
