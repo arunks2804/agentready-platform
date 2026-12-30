@@ -28,6 +28,10 @@ Agent-written code and commands must run isolated, without access to secrets or 
   sandbox; a sandbox may call only DNS and the proxy. The tool API is HTTP + JSON
   (`contracts/openapi/sandbox-tools.yaml`) rather than gRPC, like the other internal APIs.
 - **Never the Docker socket:** builds and tests that need Docker run in CI on the code host's machines.
+- **One box per story, kept across its stages:** stages 6 to 14 share the story's sandbox. Its files are saved in the
+  database (`story_boxes`) after each stage that changes code, so a box that times out while a stage waits for a
+  person is replaced with the same files. The pull request is opened by pipeline-worker's git broker from the box's
+  files at stage 12, never by the agent or the sandbox.
 
 ## Alternatives considered
 - **Docker on the host:** simpler, but no Kubernetes policy and not portable to the cloud.

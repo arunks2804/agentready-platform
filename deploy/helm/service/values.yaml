@@ -3,6 +3,8 @@ image:
   tag: dev
   pullPolicy: IfNotPresent
 args: []
+# true: the service must never run as two copies at once (it keeps state in memory), so updates stop it first.
+singleCopy: false
 port: 8080
 # Set probePath to "" for workers without HTTP.
 probePath: /healthz

@@ -242,3 +242,20 @@ func StripUploads(product []byte) json.RawMessage {
 	b, _ := json.Marshal(snap)
 	return b
 }
+
+// SaveBox keeps a story's sandbox files (gzipped tar) and what the workflow knows about its box.
+func (s *Store) SaveBox(ctx context.Context, runID, storyID string, info, tgz []byte) error {
+	_, err := s.DB.Exec(ctx, `
+		INSERT INTO story_boxes (run_id, story_id, info, files) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (run_id, story_id) DO UPDATE SET info=EXCLUDED.info, files=EXCLUDED.files, updated_at=now()`,
+		runID, storyID, info, tgz)
+	return err
+}
+
+func (s *Store) LoadBox(ctx context.Context, runID, storyID string) (info, tgz []byte, found bool, err error) {
+	err = s.DB.QueryRow(ctx, `SELECT info, files FROM story_boxes WHERE run_id=$1 AND story_id=$2`, runID, storyID).Scan(&info, &tgz)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, false, nil
+	}
+	return info, tgz, err == nil, err
+}

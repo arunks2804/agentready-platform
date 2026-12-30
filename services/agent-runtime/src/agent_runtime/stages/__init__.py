@@ -26,6 +26,8 @@ class StageInput:
 class Deps:
     gateway: GatewayClient
     web: WebClient
+    # Opens a story's sandbox by address; None uses the real tool API (tests pass a fake).
+    box: object = None
 
 
 @dataclass
@@ -193,12 +195,40 @@ def product_block(inp: StageInput) -> str:
     return out + ("\n\n" + scope if scope else "")
 
 
+from .build import (  # noqa: E402
+    run_ci,
+    run_code,
+    run_deploy,
+    run_fix,
+    run_qa,
+    run_readiness,
+    run_security,
+    run_tests,
+    run_verify,
+)
 from .design import run_design  # noqa: E402
 from .design_steps import design_finish, design_prepare, design_section  # noqa: E402
 from .mrd import mrd_finish, mrd_prepare, mrd_section, run_mrd  # noqa: E402
+from .plan import run_architecture, run_breakdown, run_discovery  # noqa: E402
 from .prd import prd_finish, prd_prepare, prd_recheck, prd_section, run_prd  # noqa: E402
 
-HANDLERS = {"research-agent": run_mrd, "prd-reviewer": run_prd, "ux-designer": run_design}
+HANDLERS = {
+    "research-agent": run_mrd,
+    "prd-reviewer": run_prd,
+    "ux-designer": run_design,
+    "architect": run_architecture,
+    "planning-agent": run_breakdown,
+    "catalog-agent": run_discovery,
+    "gap-agent": run_readiness,
+    "fix-agent": run_fix,
+    "coding-agent": run_code,
+    "test-agent": run_tests,
+    "qa-agent": run_qa,
+    "security-agent": run_security,
+    "devops-agent": run_ci,
+    "deployer": run_deploy,
+    "ops-agent": run_verify,
+}
 
 
 @dataclass(frozen=True)

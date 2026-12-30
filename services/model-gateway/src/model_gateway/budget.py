@@ -105,6 +105,9 @@ class Budget:
                 )
         return None
 
+    # Holds live in this process. That is safe only with one gateway process (one replica, one uvicorn worker, as
+    # deployed, with singleCopy in the Helm values); more copies would each see only their own holds. Move holds to the
+    # database before scaling.
     def hold(self, run_id: str | None, amount: float) -> None:
         self._month_held += amount
         if run_id:

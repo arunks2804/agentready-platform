@@ -5,6 +5,7 @@ package controller
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"sync"
 	"time"
 )
 
@@ -57,6 +59,11 @@ type Server struct {
 	Pods    PodConfig
 	Log     *slog.Logger
 	Now     func() time.Time
+	// Key is what callers must send (Authorization: Bearer <key>) to use the sandbox API. Only pipeline-worker has
+	// it, so being able to reach this service on the network isn't enough. Empty refuses every call.
+	Key string
+
+	creating sync.Mutex // one create at a time, so two can't both slip under MaxSandboxes
 }
 
 func (s *Server) now() time.Time {
@@ -69,11 +76,22 @@ func (s *Server) now() time.Time {
 func (s *Server) Routes() http.Handler {
 	m := http.NewServeMux()
 	m.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, 200, map[string]string{"status": "ok"}) })
-	m.HandleFunc("POST /v1/sandboxes", s.create)
-	m.HandleFunc("GET /v1/sandboxes", s.list)
-	m.HandleFunc("GET /v1/sandboxes/{id}", s.get)
-	m.HandleFunc("DELETE /v1/sandboxes/{id}", s.delete)
+	m.HandleFunc("POST /v1/sandboxes", s.keyed(s.create))
+	m.HandleFunc("GET /v1/sandboxes", s.keyed(s.list))
+	m.HandleFunc("GET /v1/sandboxes/{id}", s.keyed(s.get))
+	m.HandleFunc("DELETE /v1/sandboxes/{id}", s.keyed(s.delete))
 	return m
+}
+
+func (s *Server) keyed(h http.HandlerFunc) http.HandlerFunc {
+	want := []byte("Bearer " + s.Key)
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.Key == "" || subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), want) != 1 {
+			problem(w, http.StatusUnauthorized, "the sandbox service needs the platform's key")
+			return
+		}
+		h(w, r)
+	}
 }
 
 type sandbox struct {
@@ -123,6 +141,8 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request) {
 	if in.TTLMinutes > 0 {
 		ttl = min(time.Duration(in.TTLMinutes)*time.Minute, MaxTTL)
 	}
+	s.creating.Lock()
+	defer s.creating.Unlock()
 	pods, err := s.Cluster.List(r.Context())
 	if err != nil {
 		s.internal(w, "list sandboxes", err)

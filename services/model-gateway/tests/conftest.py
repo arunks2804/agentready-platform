@@ -27,6 +27,8 @@ class FakeBackend:
             raise TooLarge("RateLimitError: Request too large for model")
         if b == "error":
             raise ProviderError("APIError: 500")
+        if b == "crash":
+            raise RuntimeError("something nobody expected")
         if b == "slow":
             raise ProviderTimeout("Timeout: no answer within 120s")
         return Completion(

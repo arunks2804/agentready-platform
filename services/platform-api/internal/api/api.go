@@ -69,6 +69,7 @@ type Server struct {
 	KeyCheck     *http.Client        // checks a key with its provider; nil uses a default client
 	GatewayURL   string              // model-gateway, which keeps and enforces the spending limits; "" turns them off
 	GatewayHTTP  *http.Client        // nil uses a default client
+	GatewayKey   string              // the key model-gateway asks for before spending can change; never logged
 	// RunJob runs a background agent job; nil runs it in a goroutine (tests set it to run synchronously).
 	RunJob func(id, started string, in createJob)
 }

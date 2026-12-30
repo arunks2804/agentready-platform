@@ -35,6 +35,8 @@ var (
 	branchRe = regexp.MustCompile(`^shipyard/[a-z0-9][a-z0-9._/-]{0,80}$`)
 	shaRe    = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	ErrNoKey = errors.New("no GitHub key: add one in Settings → Connections")
+	// ErrNotFound: GitHub has no such repository (or the token can't see it).
+	ErrNotFound = errors.New("not found on GitHub")
 )
 
 type Broker struct {
@@ -154,6 +156,39 @@ func (b *Broker) CreateRepo(ctx context.Context, owner, name, description string
 	return Repo{Owner: out.Owner.Login, Name: out.Name, URL: out.HTMLURL, DefaultBranch: out.DefaultBranch, Private: out.Private}, nil
 }
 
+// FindRepo looks a repository up; owner empty means the token's own account.
+func (b *Broker) FindRepo(ctx context.Context, owner, name string) (Repo, error) {
+	if owner == "" {
+		var me struct {
+			Login string `json:"login"`
+		}
+		if err := b.do(ctx, http.MethodGet, "/user", nil, &me); err != nil {
+			return Repo{}, err
+		}
+		owner = me.Login
+	}
+	if err := checkName(owner, name); err != nil {
+		return Repo{}, err
+	}
+	var out struct {
+		Name          string `json:"name"`
+		HTMLURL       string `json:"html_url"`
+		DefaultBranch string `json:"default_branch"`
+		Private       bool   `json:"private"`
+		Owner         struct {
+			Login string `json:"login"`
+		} `json:"owner"`
+	}
+	if err := b.do(ctx, http.MethodGet, "/repos/"+url.PathEscape(owner)+"/"+url.PathEscape(name), nil, &out); err != nil {
+		var ae *apiError
+		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+			return Repo{}, ErrNotFound
+		}
+		return Repo{}, err
+	}
+	return Repo{Owner: out.Owner.Login, Name: out.Name, URL: out.HTMLURL, DefaultBranch: out.DefaultBranch, Private: out.Private}, nil
+}
+
 // Tarball fetches the code at ref as GitHub's gzipped tar (one top folder).
 func (b *Broker) Tarball(ctx context.Context, owner, repo, ref string) ([]byte, error) {
 	if b.Token == "" {
@@ -268,6 +303,11 @@ func (b *Broker) OpenPullRequest(ctx context.Context, owner, repo, base, from, b
 	if err := b.do(ctx, http.MethodPost, r+"/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": newCommit.SHA}, nil); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.Status == http.StatusUnprocessableEntity {
+			// A try that opened its pull request but never heard back: give that pull request again.
+			if pr, ok := b.openPullRequest(ctx, r, owner, branch); ok {
+				pr.Files = len(changes)
+				return pr, nil
+			}
 			return PullRequest{}, errors.New("the branch " + branch + " already exists")
 		}
 		return PullRequest{}, err
@@ -278,9 +318,27 @@ func (b *Broker) OpenPullRequest(ctx context.Context, owner, repo, base, from, b
 	}
 	in := map[string]any{"title": truncate(title, 200), "head": branch, "base": base, "body": truncate(body, 60_000)}
 	if err := b.do(ctx, http.MethodPost, r+"/pulls", in, &pr); err != nil {
+		// The branch was made a moment ago by this call and has no pull request: remove it, so a retry with the
+		// same branch name isn't blocked by "already exists". Only this new branch is ever deleted.
+		if derr := b.do(context.WithoutCancel(ctx), http.MethodDelete, r+"/git/refs/heads/"+branch, nil, nil); derr != nil {
+			return PullRequest{}, fmt.Errorf("%w (and the new branch %s couldn't be removed: %v)", err, branch, derr)
+		}
 		return PullRequest{}, err
 	}
 	return PullRequest{Number: pr.Number, URL: pr.HTMLURL, Branch: branch, Files: len(changes)}, nil
+}
+
+// openPullRequest finds the open pull request whose head is this branch, if there is one.
+func (b *Broker) openPullRequest(ctx context.Context, r, owner, branch string) (PullRequest, bool) {
+	var prs []struct {
+		Number  int    `json:"number"`
+		HTMLURL string `json:"html_url"`
+	}
+	q := url.Values{"state": {"open"}, "head": {owner + ":" + branch}}
+	if err := b.do(ctx, http.MethodGet, r+"/pulls?"+q.Encode(), nil, &prs); err != nil || len(prs) != 1 {
+		return PullRequest{}, false
+	}
+	return PullRequest{Number: prs[0].Number, URL: prs[0].HTMLURL, Branch: branch}, true
 }
 
 func escapeRef(ref string) string {

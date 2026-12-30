@@ -26,10 +26,18 @@ if [ "${1:-}" = "--local" ]; then
   # Sandboxes start from the controller's own image, which carries the in-sandbox tools.
   args+=(--set sandbox-controller.env.TOOLS_IMAGE=agentready/sandbox-controller:dev --set sandbox-controller.env.TOOLS_PULL_POLICY=Never)
 else
-  tag=${TAG:-main}
+  # Pin to the exact commit's images (CI tags each by its commit), never the moving "main" tag.
+  tag=${TAG:-$(git rev-parse HEAD)}
   for s in web platform-api pipeline-worker agent-runtime model-gateway web-research sandbox-controller; do args+=(--set "$s.image.tag=$tag"); done
   args+=(--set "sandbox-controller.env.TOOLS_IMAGE=ghcr.io/arunks2804/agentready-platform/sandbox-controller:$tag")
 fi
+
+api=()
+# The API server's own addresses, so the network rules allow only those (never port 6443 anywhere).
+for ip in $(kubectl --context "$CTX" get endpointslices -n default -l kubernetes.io/service-name=kubernetes \
+  -o jsonpath='{.items[*].endpoints[*].addresses[*]}'); do api+=("$ip/32"); done
+[ "${#api[@]}" -gt 0 ] || { echo "couldn't find the Kubernetes API server's address" >&2; exit 1; }
+args+=(--set "kubeAPI.cidrs={$(IFS=,; echo "${api[*]}")}")
 
 helm --kube-context "$CTX" dependency build deploy/helm/agentready >/dev/null
 echo "Installing the platform…"

@@ -68,11 +68,15 @@ func serve(log *slog.Logger) error {
 	s := &controller.Server{
 		Cluster: kube,
 		Log:     log,
+		Key:     os.Getenv("SANDBOX_KEY"),
 		Pods: controller.PodConfig{
 			ToolsImage:      env("TOOLS_IMAGE", ""),
 			ToolsPullPolicy: env("TOOLS_PULL_POLICY", "IfNotPresent"),
 			ProxyURL:        env("PACKAGE_PROXY_URL", "http://package-proxy."+ns+".svc:3128"),
 		},
+	}
+	if s.Key == "" {
+		return errors.New("SANDBOX_KEY is required (only pipeline-worker may use this service)")
 	}
 	if s.Pods.ToolsImage == "" {
 		return errors.New("TOOLS_IMAGE is required (this service's own image)")

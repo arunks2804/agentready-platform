@@ -1,6 +1,7 @@
 # Network rules for the platform namespace: nothing goes in or out unless a rule below allows it.
 # Each service gets only what it needs, so a service that misbehaves (or is tricked by what an agent read) can't
 # reach the database, the keys or the computer Shipyard runs on.
+{{- $api := .Values.kubeAPI.cidrs }}
 {{- $private := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" "127.0.0.0/8" "100.64.0.0/10" }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -79,9 +80,15 @@ spec:
         - podSelector: { matchLabels: { app.kubernetes.io/name: model-gateway } }
       ports:
         - { port: 8000 }
-    # The Kubernetes API server listens on the node, so it's reached by its address, on its own port.
-    - ports:
+    # The Kubernetes API server, by its own address only (deploy.sh finds it). Not set: no access at all.
+    {{- if $api }}
+    - to:
+        {{- range $api }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
         - { port: 6443 }
+    {{- end }}
     - to:
         - ipBlock: { cidr: 0.0.0.0/0, except: {{ toJson $private }} }
       ports:
@@ -224,5 +231,11 @@ spec:
       ports:
         - { port: 8080 }
   egress:
-    - ports:
+    {{- if $api }}
+    - to:
+        {{- range $api }}
+        - ipBlock: { cidr: {{ . }} }
+        {{- end }}
+      ports:
         - { port: 6443 }
+    {{- end }}

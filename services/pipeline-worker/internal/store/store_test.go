@@ -102,6 +102,17 @@ func TestStoreLifecycle(t *testing.T) {
 	require.NoError(t, s.FinishRun(ctx, activities.FinishRunInput{RunID: run, RunStatus: "completed"}))
 	require.NoError(t, pool.QueryRow(ctx, `SELECT status FROM approvals WHERE id=$1`, open).Scan(&status))
 	require.Equal(t, "superseded", status, "open inbox items close when the run ends")
+
+	_, _, found, err := s.LoadBox(ctx, run, "S-1")
+	require.NoError(t, err)
+	require.False(t, found)
+	require.NoError(t, s.SaveBox(ctx, run, "S-1", []byte(`{"repo":"a"}`), []byte{1, 2}))
+	require.NoError(t, s.SaveBox(ctx, run, "S-1", []byte(`{"repo":"b"}`), []byte{3}), "saving again replaces")
+	info, saved, found, err := s.LoadBox(ctx, run, "S-1")
+	require.NoError(t, err)
+	require.True(t, found)
+	require.JSONEq(t, `{"repo":"b"}`, string(info))
+	require.Equal(t, []byte{3}, saved)
 }
 
 func TestStripUploadsKeepsTheRest(t *testing.T) {

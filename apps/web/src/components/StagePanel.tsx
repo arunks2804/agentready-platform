@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "rea
 import { createPortal } from "react-dom";
 import type { Approval, MRDOutput, PRDOutput, StageDetail, StageEventIn } from "../api/client";
 import type {
+  ArchitectureOutput,
   BreakdownOutput,
   BuildOutput,
   CIOutput,
@@ -14,6 +15,7 @@ import type {
   QAOutput,
   RepoReadinessOutput,
   SecurityOutput,
+  StopNote,
   Story,
   TestsOutput,
   TraceStep,
@@ -22,7 +24,7 @@ import type {
 import { foldDiff, lineDiff, mainText } from "../diff";
 import { agentFailure, ago, budgetStop, money, plural } from "../format";
 import { useSession } from "../session";
-import { agentName, COMING_SOON, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
+import { agentName, doneLabel, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
 import { ChatComposer, ChatThreadView, type EntryContext } from "./Chat";
@@ -39,6 +41,7 @@ import { MrdToProduct } from "./MrdToProduct";
 import { Avatar, ErrorBox, Loading, StatusPill } from "./ui";
 import { BuildView, CIView, DeployView, FixView, QAView, RepoReadinessView, SecurityView, TestsView, VerifyView } from "./views/BuildViews";
 import { TraceView } from "./views/common";
+import { ArchitectureView } from "./views/ArchitectureView";
 import { DesignView } from "./views/DesignView";
 import { BreakdownView, DiscoveryView } from "./views/PlanViews";
 
@@ -305,7 +308,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
               {story && ` · ${story}`}
             </div>
             <h2 id="stage-title" className="stage-title" style={{ marginTop: 6 }}>
-              {s.name} <StatusPill status={s.status} label={s.status === "done" && s.approved_version && STAGES[s.number].gate !== "auto" ? (STAGES[s.number].gate === "merge" ? "Merged" : STAGES[s.number].gate === "promote" ? "Promoted" : "Approved") : undefined} />
+              {s.name} <StatusPill status={s.status} label={doneLabel(s.number, s.status === "done" && !!s.approved_version, out)} />
             </h2>
             <div className="meta">
               <span>
@@ -485,6 +488,19 @@ function Output({
       </div>
     );
   const o = out as unknown;
+  const stop = typeof (out as StopNote).stop === "string" ? (out as StopNote).stop : "";
+  const view = stageView();
+  return stop ? (
+    <div className="stack-lg">
+      <div className="card card-pad small row" role="status" style={{ gap: 8, borderColor: "var(--rose)" }}>
+        <TriangleAlert size={15} className="rose-ink" aria-hidden /> <span><b>Waiting for a person.</b> {stop}</span>
+      </div>
+      {view}
+    </div>
+  ) : (
+    view
+  );
+  function stageView() {
   switch (s.number) {
     case 0:
       return (
@@ -506,7 +522,7 @@ function Output({
     case 2:
       return <DesignView out={o as DesignOutput} onComment={onComment} editor={editor} storageKey={`${runId}:2:v${s.current_version}`} />;
     case 3:
-      return <div className="small muted">{COMING_SOON}</div>;
+      return <ArchitectureView out={o as ArchitectureOutput} onComment={onComment} editor={editor} />;
     case 4:
       return <BreakdownView out={o as BreakdownOutput} draft={draft && typeof draft !== "string" ? draft : undefined} onDraft={draft ? setDraft : undefined} />;
     case 5:
@@ -529,6 +545,7 @@ function Output({
       return <DeployView out={o as DeployOutput} />;
     default:
       return <VerifyView out={o as VerifyOutput} />;
+  }
   }
 }
 

@@ -32,11 +32,16 @@ export function PRCard({ pr, children }: { pr: PR; children?: ReactNode }) {
         <Icon aria-hidden />
       </span>
       <div className="grow" style={{ minWidth: 0 }}>
-        <a href={pr.url} target="_blank" rel="noreferrer noopener" className="pr-title">
-          {pr.title} <ExternalLink size={12} aria-hidden />
-        </a>
+        {pr.url ? (
+          <a href={pr.url} target="_blank" rel="noreferrer noopener" className="pr-title">
+            {pr.title} <ExternalLink size={12} aria-hidden />
+          </a>
+        ) : (
+          <span className="pr-title">{pr.title}</span>
+        )}
         <div className="tiny muted mono" style={{ marginTop: 2 }}>
-          {pr.repo} #{pr.number} · {pr.branch}
+          {pr.repo}
+          {pr.number > 0 ? ` #${pr.number}` : " · pull request not opened yet"} · {pr.branch}
         </div>
         {children}
       </div>

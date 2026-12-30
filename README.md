@@ -15,7 +15,10 @@ It evolves the [AgentReady prototype](https://github.com/arunks2804/agentready),
 
 0. MRD → 1. PRD → 2. Design → 3. Architecture → 4. Breakdown into stories → 5. Service discovery → 6. Readiness → 7. Fix gaps → 8. Code → 9. Unit tests → 10. QA → 11. Security and review → 12. CI build and merge → 13. Deploy → 14. Verify and operate
 
-Today the MRD, PRD and Design stages run with real agents; the rest show as "Coming soon" and a run finishes when Design is approved.
+Every stage is connected to a real agent. Limits today:
+- Without a GitHub key (Settings → Connections) there are no pull requests: the code stays with the run and stage 12 shows the changed files.
+- Deploy (13) builds and starts the change in the story's sandbox, a preview; production stays "not started" until a cluster to deploy to is connected.
+- Test coverage isn't measured yet; the tests themselves run in the sandbox.
 
 Humans approve the MRD, the PRD, the design, the architecture, the backlog, readiness fixes, the merge, and promotion to production.
 

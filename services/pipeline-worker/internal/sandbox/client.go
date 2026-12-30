@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 )
 
@@ -19,6 +20,7 @@ const maxCode = 300 << 20
 
 type Client struct {
 	Controller string // http://sandbox-controller:8080
+	Key        string // the sandbox service's key; sent to the controller only, never to a sandbox
 	HTTP       *http.Client
 	Poll       time.Duration
 }
@@ -42,6 +44,10 @@ func (c *Client) call(ctx context.Context, method, u, ctype string, body io.Read
 	}
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
+	}
+	// The key goes to the controller only: code in a sandbox must never see it.
+	if c.Key != "" && strings.HasPrefix(u, c.Controller+"/") {
+		req.Header.Set("Authorization", "Bearer "+c.Key)
 	}
 	res, err := c.HTTP.Do(req)
 	if err != nil {
@@ -92,6 +98,16 @@ func (c *Client) Start(ctx context.Context, task, runtime string, ttlMinutes int
 }
 
 // Load replaces the sandbox's repository with a gzipped tar (strip drops GitHub's top folder).
+// Status is a sandbox's state now: starting, ready or ended.
+func (c *Client) Status(ctx context.Context, id string) (Sandbox, error) {
+	var sb Sandbox
+	if !idRe.MatchString(id) {
+		return sb, errors.New("not a sandbox id")
+	}
+	_, err := c.call(ctx, http.MethodGet, c.Controller+"/v1/sandboxes/"+id, "", nil, &sb)
+	return sb, err
+}
+
 func (c *Client) Load(ctx context.Context, address string, tgz []byte, strip bool) error {
 	u := address + "/v1/repo"
 	if strip {

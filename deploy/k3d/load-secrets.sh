@@ -7,7 +7,7 @@
 #  - Keys added in the app (Settings → Connections) live in the "-app" secrets; this script creates them empty once
 #    and never touches them again, so it never overwrites a key added in the app.
 #  - key-sources (a config map) lists which keys came from the Keychain: names only, never values.
-#  - Database, Keycloak admin and Grafana passwords: generated once per cluster.
+#  - Database, Keycloak admin and Grafana passwords, and the keys between services: generated once per cluster.
 #  - Test-user login password: generated once and stored in the Keychain as agentready-dev-login.
 set -euo pipefail
 # Always act on the Shipyard cluster (k3d name: agentready), whatever the current kubectl context is.
@@ -89,6 +89,11 @@ else
   echo "GitHub: no key (agentready-github not in Keychain); add one in Settings → Connections for the code stages"
 fi
 unset v
+
+# Keys between services, generated once per cluster: gateway-admin lets platform-api (and nobody else) change
+# spending in the model gateway; sandbox-key lets pipeline-worker (and nobody else) use the sandbox service.
+kubectl --context "$CTX" -n platform get secret gateway-admin >/dev/null 2>&1 || printf 'GATEWAY_ADMIN_TOKEN=%s\n' "$(rand)" | apply_secret platform gateway-admin
+kubectl --context "$CTX" -n platform get secret sandbox-key >/dev/null 2>&1 || printf 'SANDBOX_KEY=%s\n' "$(rand)" | apply_secret platform sandbox-key
 
 # Secrets for keys added in the app: created empty once, never overwritten here.
 for s in provider-keys-app map-keys-app github-app search-keys-app; do

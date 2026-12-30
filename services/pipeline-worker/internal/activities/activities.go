@@ -62,6 +62,8 @@ type Inputs struct {
 	Product json.RawMessage `json:"product,omitempty"`
 	// Scope is what the run is (kind), the company goal it serves, its markets and where it came from.
 	Scope json.RawMessage `json:"scope,omitempty"`
+	// Box is the story's sandbox (box stages only): its address, repository and, at stage 12, the pull request.
+	Box json.RawMessage `json:"box,omitempty"`
 }
 
 type LoadVersionInput struct {

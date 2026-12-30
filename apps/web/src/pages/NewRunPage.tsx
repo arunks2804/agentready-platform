@@ -40,8 +40,8 @@ const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
 const suggestedStart = (k: RunKind): StartFrom => (k === "feature" ? "brief" : "idea");
 
 const MODES: { key: Mode; title: string; text: string; Icon: typeof Eye }[] = [
-  { key: "review", title: "Review each stage", text: "Pauses after every stage. Change anything before it moves on.", Icon: Eye },
-  { key: "autopilot", title: "Autopilot", text: "Runs end to end. Still stops when information is missing.", Icon: Zap },
+  { key: "review", title: "Review each stage", text: "Pauses at every stage a person checks (automatic checks move on by themselves). Change anything before it moves on.", Icon: Eye },
+  { key: "autopilot", title: "Autopilot", text: "Runs end to end. Still stops when information is missing, or when tests or security checks fail.", Icon: Zap },
   { key: "custom", title: "Custom", text: "You choose where it pauses for approval.", Icon: SlidersHorizontal },
 ];
 

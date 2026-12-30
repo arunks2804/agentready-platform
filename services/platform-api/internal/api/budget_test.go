@@ -14,15 +14,15 @@ import (
 )
 
 type gwCall struct {
-	Method, Path string
-	Body         map[string]any
+	Method, Path, Key string
+	Body              map[string]any
 }
 
 func budgetSetup(t *testing.T, status int) (http.Handler, *fakeStore, *[]gwCall) {
 	var mu sync.Mutex
 	calls := &[]gwCall{}
 	gw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		c := gwCall{Method: r.Method, Path: r.URL.Path}
+		c := gwCall{Method: r.Method, Path: r.URL.Path, Key: r.Header.Get("X-Admin-Token")}
 		raw, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(raw, &c.Body)
 		mu.Lock()
@@ -38,6 +38,7 @@ func budgetSetup(t *testing.T, status int) (http.Handler, *fakeStore, *[]gwCall)
 	t.Cleanup(gw.Close)
 	st, _, s := setupServer()
 	s.GatewayURL = gw.URL
+	s.GatewayKey = "gw-key"
 	return s.Routes(), st, calls
 }
 
@@ -46,7 +47,7 @@ func TestAnyoneCanReadTheBudget(t *testing.T) {
 	rec := do(h, "GET", "/v1/budget", "viewer", nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.JSONEq(t, `{"run_cap_usd":2,"monthly_usd":30,"at_limit":"free_only","month_spent_usd":0}`, rec.Body.String())
-	require.Equal(t, []gwCall{{Method: "GET", Path: "/v1/budget"}}, *calls)
+	require.Equal(t, []gwCall{{Method: "GET", Path: "/v1/budget", Key: "gw-key"}}, *calls)
 	require.Equal(t, http.StatusUnauthorized, do(h, "GET", "/v1/budget", "", nil).Code)
 }
 
@@ -62,6 +63,7 @@ func TestOnlyAdminsChangeTheBudget(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	require.Len(t, *calls, 1)
 	require.Equal(t, "PUT", (*calls)[0].Method)
+	require.Equal(t, "gw-key", (*calls)[0].Key, "the gateway gets the platform's key")
 	require.Equal(t, map[string]any{"run_cap_usd": 5.0, "monthly_usd": 50.0, "at_limit": "pause", "updated_by": "ada"}, (*calls)[0].Body,
 		"who changed it comes from the token, not the request")
 }
@@ -91,7 +93,7 @@ func TestAddingMoneyToARun(t *testing.T) {
 	require.Empty(t, *calls)
 
 	require.Equal(t, http.StatusOK, do(h, "POST", path, "pm", map[string]any{"extra_usd": 1}).Code)
-	require.Equal(t, gwCall{Method: "POST", Path: "/v1/runs/" + runID + "/allowance", Body: map[string]any{"extra_usd": 1.0, "updated_by": "priya"}}, (*calls)[0])
+	require.Equal(t, gwCall{Method: "POST", Path: "/v1/runs/" + runID + "/allowance", Key: "gw-key", Body: map[string]any{"extra_usd": 1.0, "updated_by": "priya"}}, (*calls)[0])
 	require.Equal(t, http.StatusOK, do(h, "GET", path, "viewer", nil).Code)
 	require.Equal(t, "/v1/runs/"+runID+"/spend", (*calls)[1].Path)
 

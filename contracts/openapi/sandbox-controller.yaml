@@ -4,11 +4,12 @@ info:
   version: 0.1.0
   description: >-
     Creates and removes sandboxes: one short-lived, locked-down pod per task, where agent-written code runs (ADR 0005).
-    Only pipeline-worker may call it (network policy). Callers choose a runtime by name, never an image.
+    Only pipeline-worker may call it: the network policy lets only it in, and every call but /healthz needs the key
+    only it holds (secret sandbox-key). Callers choose a runtime by name, never an image.
   license: { name: Apache-2.0, identifier: Apache-2.0 }
 servers:
   - url: http://sandbox-controller.platform.svc:8080
-security: []
+security: [ { platformKey: [] } ]
 tags:
   - { name: health, description: Liveness }
   - { name: sandboxes, description: Sandbox lifecycle }
@@ -18,6 +19,7 @@ paths:
       tags: [health]
       operationId: health
       summary: Liveness and readiness
+      security: []
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
   /v1/sandboxes:
@@ -63,6 +65,8 @@ paths:
         "404": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
 components:
+  securitySchemes:
+    platformKey: { type: http, scheme: bearer, description: The key only pipeline-worker holds }
   responses:
     Problem:
       description: An error (RFC 9457)

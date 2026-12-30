@@ -84,7 +84,22 @@ export interface DesignOutput {
   };
 }
 
-// ---------- 3 Breakdown ----------
+// ---------- 3 Architecture ----------
+export interface ArchitectureOutput extends Pick<DesignOutput, "architecture" | "decisions" | "api_changes"> {
+  doc: string; // Markdown: overview, main flows, risks
+  runtime: "node" | "python" | "go"; // what the code is built with; the sandboxes use it
+  data_model: { name: string; change: "new" | "changed"; fields: string[]; note?: string }[];
+  goal_map: { goal: string; covered_by: string[] }[];
+  /** Problems the checks still found after one retry (arrows to nothing, ids used twice). */
+  problems?: string[];
+}
+
+/** Every stage's output may say why it waits for a person even in autopilot (tests fail, a security blocker). */
+export interface StopNote {
+  stop?: string;
+}
+
+// ---------- 4 Breakdown ----------
 export interface Story {
   id: string;
   title: string;
@@ -97,6 +112,8 @@ export interface Story {
 export interface BreakdownOutput {
   stories: Story[];
   notes?: string;
+  /** Build order: a story comes after the ones it depends on. */
+  order?: string[];
 }
 
 // ---------- 4 Service discovery ----------
@@ -114,6 +131,10 @@ export interface DiscoveryOutput {
   services: ServiceCard[];
   mapping: { story_id: string; services: string[]; reason: string; confidence: "high" | "medium" | "low" }[];
   issues: { story_id: string; service: string; number: number; url: string }[];
+  /** Real runs: the repository the stories go to, and whether Shipyard creates it. */
+  repo?: string;
+  new_repo?: boolean;
+  runtime?: string;
 }
 
 // ---------- 5 Readiness (per story) ----------
@@ -161,7 +182,8 @@ export interface TestsOutput {
   pr: PR;
   added: { file: string; name: string; status: "passed" | "failed" | "skipped" }[];
   totals: { passed: number; failed: number; skipped: number; seconds: number };
-  coverage: { pct: number; threshold: number; covered: number; changed: number; files: { path: string; pct: number }[] };
+  /** measured false: the sandbox couldn't measure coverage, so pct means nothing. */
+  coverage: { pct: number; threshold: number; covered: number; changed: number; files: { path: string; pct: number }[]; measured?: boolean };
   trace: TraceStep[];
 }
 
@@ -189,14 +211,19 @@ export interface CIOutput {
   checks: { name: string; status: "passed" | "failed" | "running" | "queued"; seconds: number }[];
   workflow_added: boolean;
   merge: { state: "ready" | "blocked" | "merged"; sha?: string; by?: string; at?: string };
+  /** Real runs: false when GitHub isn't connected; the change is then kept with the run. */
+  github?: boolean;
+  note?: string;
+  change_files?: { path: string; content?: string; deleted?: boolean; hidden_lines?: number }[];
 }
 
 // ---------- 12 Deploy ----------
 export interface DeployOutput {
   story: StoryRef;
   release: { name: string; chart: string; image: string; version: string };
-  envs: { name: "staging" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number } }[];
+  envs: { name: "staging" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number }; where?: string; why?: string }[];
   changes: string[];
+  log?: string;
 }
 
 // ---------- 13 Verify and operate ----------

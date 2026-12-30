@@ -209,6 +209,10 @@ export function createMockApi(currentUser: () => string): Api {
       }
       case 2: {
         const out = C.designFor(m.run.title, v) as ReturnType<typeof C.designFor> & { deviations?: Deviation[] };
+        // The architecture is its own stage now (3): Design delivers the prototype and the design note.
+        out.architecture = { nodes: [], edges: [] };
+        out.decisions = [];
+        out.api_changes = [];
         const look = (m.run.product as { look?: Look } | undefined)?.look;
         // Deviations from the design system approved for this run: the last version's, plus a new one from the chat.
         const devs: Deviation[] = [...(((latest(m, key)?.output as { deviations?: Deviation[] })?.deviations) ?? [])];
@@ -234,10 +238,12 @@ export function createMockApi(currentUser: () => string): Api {
           out.requirement_map = screens.map((x, i) => ({ screen: x.title, id: x.id, covers: reqs.filter((_, j) => j % screens.length === i) }));
           out.readiness = { verdict: look ? "ready" : "ready_with_gaps", checks: [{ check: "An approved PRD", ok: true }, { check: "Requirements with priorities to design for", ok: true }, { check: "A design system to design with", ok: !!look, ...(look ? {} : { note: "No design system: the agent follows the product's screens or the defaults." }) }] };
         }
-        return { output: out, summary: (reqs.length ? `${screens.length} screens covering ${reqs.length} requirements, ` : "") + "6 parts, 3 decisions, 4 API changes, 3 screens" + (look ? `, with ${look.design_system.name} v${look.design_system.version}` : "") + (devs.length ? `, ${devs.length} approved deviation${devs.length > 1 ? "s" : ""}` : "") };
+        return { output: out, summary: (reqs.length ? `${screens.length} screens covering ${reqs.length} requirements, ` : "") + "3 screens" + (look ? `, with ${look.design_system.name} v${look.design_system.version}` : "") + (devs.length ? `, ${devs.length} approved deviation${devs.length > 1 ? "s" : ""}` : "") };
       }
-      case 3:
-        return { output: { note: "The Architecture stage is coming soon." }, summary: "Coming soon" };
+      case 3: {
+        const o = C.architectureFor(m.run.title, v);
+        return { output: o, summary: `${o.architecture.nodes.length} parts, ${o.decisions.length} decisions, ${o.api_changes.length} API changes; built with ${o.runtime}` };
+      }
       case 4: {
         const o = C.breakdownFor(m.run.title);
         return { output: o, summary: `${o.stories.length} stories, each one pull request` };

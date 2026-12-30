@@ -271,21 +271,8 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
           <TriangleAlert size={15} className="rose-ink" aria-hidden /> The design checks still found serious problems after one retry. See the Design critic, and request changes.
         </div>
       )}
-      {!out.architecture.nodes.length && !out.decisions.length && !out.api_changes.length ? (
-        <section>
-          <SecTitle icon={Network}>Architecture, decisions and API changes</SecTitle>
-          <div className="card card-pad small muted">Not produced yet. The architecture step isn't connected to the pipeline; today the Design stage delivers the prototype and the design note above.</div>
-        </section>
-      ) : (
-      <>
-      <section>
-        <SecTitle icon={Network}>Architecture</SecTitle>
-        <div className="card card-pad">
-          <Architecture a={out.architecture} />
-        </div>
-      </section>
-
-      {!out.prototype && (
+      {out.architecture?.nodes.length > 0 && <ArchitectureParts a={out} />}
+      {!out.prototype && out.ux?.screens.length > 0 && (
         <section>
           <SecTitle icon={LayoutPanelTop}>UX flow</SecTitle>
           <div className="card card-pad">
@@ -293,6 +280,25 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
           </div>
         </section>
       )}
+
+      <p className="tiny muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <Layers size={13} aria-hidden /> Approving the design lets the Architect plan how it will be built.
+      </p>
+    </div>
+  );
+}
+
+/** The architecture, its decisions and API changes: the Architecture stage's output (older runs had them in Design). */
+export function ArchitectureParts({ a }: { a: Pick<DesignOutput, "architecture" | "decisions" | "api_changes"> }) {
+  const out = a;
+  return (
+    <>
+      <section>
+        <SecTitle icon={Network}>Architecture</SecTitle>
+        <div className="card card-pad">
+          <Architecture a={out.architecture} />
+        </div>
+      </section>
 
       <section>
         <SecTitle icon={Scale} aside={<span className="tiny muted">{out.decisions.filter((d) => d.status === "proposed").length} proposed</span>}>
@@ -353,11 +359,6 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
           </table>
         </div>
       </section>
-      </>
-      )}
-      <p className="tiny muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        <Layers size={13} aria-hidden /> Approving the design lets the Planning Agent break it into stories.
-      </p>
-    </div>
+    </>
   );
 }

@@ -61,3 +61,27 @@ func TestStopOnlyTakesSandboxIDs(t *testing.T) {
 		t.Fatal("stopped something that isn't a sandbox")
 	}
 }
+
+func TestTheKeyGoesToTheControllerOnly(t *testing.T) {
+	var controllerKey, boxKey atomic.Value
+	box := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		boxKey.Store(r.Header.Get("Authorization"))
+	}))
+	defer box.Close()
+	ctl := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		controllerKey.Store(r.Header.Get("Authorization"))
+		w.WriteHeader(204)
+	}))
+	defer ctl.Close()
+	c := &Client{Controller: ctl.URL, Key: "k1", HTTP: http.DefaultClient, Poll: time.Millisecond}
+	if err := c.Stop(t.Context(), "sbx-0123456789ab"); err != nil {
+		t.Fatal(err)
+	}
+	_, _ = c.Collect(t.Context(), box.URL)
+	if controllerKey.Load() != "Bearer k1" {
+		t.Errorf("controller got %v", controllerKey.Load())
+	}
+	if boxKey.Load() != "" {
+		t.Errorf("a sandbox got the key: %v", boxKey.Load())
+	}
+}

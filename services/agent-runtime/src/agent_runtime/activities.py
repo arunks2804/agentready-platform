@@ -12,8 +12,10 @@ from temporalio.exceptions import ApplicationError
 from .gateway import BudgetReached, GatewayClient, GatewayError
 from .readiness import Context, preflight
 from .runner import AgentOutputError, run_text_agent
+from .sandbox import BoxError
 from .specs import SpecError, load_spec
 from .stages import HANDLERS, STEPS, Deps, StageInput
+from .stages.build import BoxNeeded
 from .tasks import TASKS, TaskError
 from .web import WebClient, WebError
 
@@ -90,6 +92,11 @@ def _app_error(e: Exception) -> ApplicationError:
         return ApplicationError(str(e), type="InvalidAgentOutput")
     if isinstance(e, WebError):
         return ApplicationError(str(e), type="WebError")
+    if isinstance(e, BoxNeeded):
+        return ApplicationError(str(e), type="InvalidInput", non_retryable=True)
+    if isinstance(e, BoxError):
+        # The sandbox went away or answered badly: the worker starts a new one on retry.
+        return ApplicationError(str(e), type="SandboxError", non_retryable=True)
     raise e
 
 
@@ -150,7 +157,7 @@ class Activities:
         )
         try:
             res = await handler(si, Deps(self.gateway, self.web))
-        except (SpecError, GatewayError, AgentOutputError, WebError) as e:
+        except (SpecError, GatewayError, AgentOutputError, WebError, BoxError, BoxNeeded) as e:
             raise _app_error(e) from None
         return res.to_dict(inp.agent)
 

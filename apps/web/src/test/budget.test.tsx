@@ -86,6 +86,12 @@ describe("the bell", () => {
     await userEvent.click(await screen.findByRole("button", { name: "Nothing waiting for you" }));
     expect(screen.getByText(/all caught up/)).toBeInTheDocument();
   });
+
+  it("says when it can't check the budget", async () => {
+    renderWith(<WaitingBell />, { api: fakeApi({ getBudget: vi.fn().mockRejectedValue(new Error("budget unavailable")) }) });
+    await userEvent.click(await screen.findByRole("button", { name: "Nothing waiting for you" }));
+    expect(await screen.findByText(/Can't check the budget right now/)).toBeInTheDocument();
+  });
 });
 
 describe("demo budget", () => {

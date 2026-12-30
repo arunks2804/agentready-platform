@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
 import logging
 import os
 import time
 from datetime import UTC, datetime, timedelta
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Path, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Path, Response
 from pydantic import BaseModel, Field
 
 from . import budget as budgeting
@@ -42,7 +43,7 @@ class ChatRequest(BaseModel):
     temperature: float = Field(0.1, ge=0, le=2)
     max_tokens: int = Field(2048, ge=1, le=32768)
     json_output: bool = False
-    run_id: str | None = None
+    run_id: str | None = Field(None, pattern=r"^[A-Za-z0-9-]{1,64}$")
     # The caller's whole budget for this request; the gateway won't start a model call it can't finish in time.
     timeout_s: float | None = Field(None, ge=10, le=900)
     # Models to skip this time if another can take it, e.g. one whose last answer was cut off.
@@ -95,6 +96,7 @@ def create_app(
     backend: ChatBackend | None = None,
     cooldowns: Cooldowns | None = None,
     slow_models: Cooldowns | None = None,
+    admin_token: str | None = None,
 ) -> FastAPI:
     catalog = catalog or load_catalog()
     registry = registry or Registry.from_url(os.environ.get("DATABASE_URL", "sqlite:///./model_gateway.db"))
@@ -104,6 +106,14 @@ def create_app(
     slow = slow_models or Cooldowns(seconds=600.0)
     budget = budgeting.Budget(registry, catalog)
     app = FastAPI(title="Shipyard model gateway", version="0.1.0")
+    # Changing spending needs the key only platform-api holds (it checks people's roles first). Agents reach this
+    # service to call models, so being on the network is not enough. No key set: nobody can change spending.
+    app.state.budget = budget
+    admin = admin_token if admin_token is not None else os.environ.get("GATEWAY_ADMIN_TOKEN", "")
+
+    def require_admin(x_admin_token: str = Header("")) -> None:
+        if not admin or not hmac.compare_digest(x_admin_token.encode(), admin.encode()):
+            raise HTTPException(401, "changing spending needs the platform's key")
 
     def budget_view() -> dict:
         lim = budget.limits()
@@ -137,7 +147,7 @@ def create_app(
     def get_budget():
         return budget_view()
 
-    @app.put("/v1/budget")
+    @app.put("/v1/budget", dependencies=[Depends(require_admin)])
     def put_budget(body: BudgetIn):
         registry.set_budget(
             run_cap_usd=body.run_cap_usd,
@@ -151,11 +161,10 @@ def create_app(
     def run_spend(run_id: str = RUN_ID):
         return spend_view(run_id)
 
-    @app.post("/v1/runs/{run_id}/allowance")
+    @app.post("/v1/runs/{run_id}/allowance", dependencies=[Depends(require_admin)])
     def add_allowance(body: AllowanceIn, run_id: str = RUN_ID):
-        if registry.allowance(run_id) + body.extra_usd > budgeting.MAX_ALLOWANCE:
+        if registry.add_allowance(run_id, body.extra_usd, body.updated_by, budgeting.MAX_ALLOWANCE) is None:
             raise HTTPException(400, f"a run can get at most ${budgeting.MAX_ALLOWANCE:,.0f} extra")
-        registry.add_allowance(run_id, body.extra_usd, body.updated_by)
         return spend_view(run_id)
 
     @app.get("/healthz")
@@ -268,64 +277,66 @@ def create_app(
                     break
             called = True
             budget.hold(req.run_id, hold)
+            # The hold is freed however the call ends (failure, cancel, success), after its cost is recorded.
             try:
-                out = await backend.complete(
-                    c.model,
-                    provider.api_key() or "",
-                    [msg.model_dump() for msg in req.messages],
-                    req.temperature,
-                    req.max_tokens,
-                    req.json_output,
-                    timeout_s=timeout,
-                )
-            except (RateLimited, ProviderError) as e:
-                budget.release(req.run_id, hold)
+                try:
+                    out = await backend.complete(
+                        c.model,
+                        provider.api_key() or "",
+                        [msg.model_dump() for msg in req.messages],
+                        req.temperature,
+                        req.max_tokens,
+                        req.json_output,
+                        timeout_s=timeout,
+                    )
+                except (RateLimited, ProviderError) as e:
+                    latency = int((time.monotonic() - started) * 1000)
+                    if isinstance(e, RateLimited):
+                        cooldowns.block(c.model.provider)
+                    else:
+                        rate_limited_only = False
+                        if isinstance(e, ProviderTimeout):
+                            slow.block(c.model.name)
+                    last_error = str(e)
+                    registry.record_call(
+                        agent=req.agent,
+                        model=c.model.name,
+                        version=c.version,
+                        provider=c.model.provider,
+                        run_id=req.run_id,
+                        latency_ms=latency,
+                        error=last_error,
+                    )
+                    log.warning("provider call failed: %s: %s", c.model.name, last_error[:200])
+                    continue
                 latency = int((time.monotonic() - started) * 1000)
-                if isinstance(e, RateLimited):
-                    cooldowns.block(c.model.provider)
-                else:
-                    rate_limited_only = False
-                    if isinstance(e, ProviderTimeout):
-                        slow.block(c.model.name)
-                last_error = str(e)
-                registry.record_call(
+                cost = estimate_cost(c.model, out.prompt_tokens, out.completion_tokens)
+                call_id = registry.record_call(
                     agent=req.agent,
                     model=c.model.name,
                     version=c.version,
                     provider=c.model.provider,
                     run_id=req.run_id,
+                    prompt_tokens=out.prompt_tokens,
+                    completion_tokens=out.completion_tokens,
+                    cost_usd=cost,
                     latency_ms=latency,
-                    error=last_error,
                 )
-                log.warning("provider call failed: %s: %s", c.model.name, last_error[:200])
-                continue
-            latency = int((time.monotonic() - started) * 1000)
-            cost = estimate_cost(c.model, out.prompt_tokens, out.completion_tokens)
-            budget.release(req.run_id, hold)
-            call_id = registry.record_call(
-                agent=req.agent,
-                model=c.model.name,
-                version=c.version,
-                provider=c.model.provider,
-                run_id=req.run_id,
-                prompt_tokens=out.prompt_tokens,
-                completion_tokens=out.completion_tokens,
-                cost_usd=cost,
-                latency_ms=latency,
-            )
-            return ChatResponse(
-                call_id=call_id,
-                model=c.model.name,
-                version=c.version,
-                provider=c.model.provider,
-                content=strip_thinking(out.content),
-                usage=Usage(prompt_tokens=out.prompt_tokens, completion_tokens=out.completion_tokens),
-                # What was billed: free tiers cost nothing (the registry keeps the list-price estimate for routing).
-                cost_usd=cost if catalog.paid(c.model) else 0.0,
-                latency_ms=latency,
-                routed=req.model is None,
-                cut_off=out.completion_tokens >= req.max_tokens,
-            )
+                return ChatResponse(
+                    call_id=call_id,
+                    model=c.model.name,
+                    version=c.version,
+                    provider=c.model.provider,
+                    content=strip_thinking(out.content),
+                    usage=Usage(prompt_tokens=out.prompt_tokens, completion_tokens=out.completion_tokens),
+                    # What was billed: free tiers cost nothing (the registry keeps the list-price estimate for routing).
+                    cost_usd=cost if catalog.paid(c.model) else 0.0,
+                    latency_ms=latency,
+                    routed=req.model is None,
+                    cut_off=out.completion_tokens >= req.max_tokens,
+                )
+            finally:
+                budget.release(req.run_id, hold)
         if over_budget:
             # The only models left would break a limit: say so, as that is what a person can act on.
             note = f" The free models could not answer: {last_error[:200]}" if called else ""

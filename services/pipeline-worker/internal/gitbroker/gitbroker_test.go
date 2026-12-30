@@ -22,6 +22,8 @@ type fakeGitHub struct {
 	bodies   map[string]map[string]any
 	tokens   []string
 	refTaken bool
+	prFails  bool
+	prOpen   bool // the taken branch already has an open pull request
 	tarball  []byte
 }
 
@@ -59,6 +61,16 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		reply(201, map[string]any{})
+	case key == "GET /repos/arun/app/pulls":
+		if f.prOpen && r.URL.Query().Get("head") == "arun:shipyard/story-42" && r.URL.Query().Get("state") == "open" {
+			reply(200, []map[string]any{{"number": 9, "html_url": "https://github.com/arun/app/pull/9"}})
+			return
+		}
+		reply(200, []map[string]any{})
+	case strings.HasSuffix(key, "/pulls") && f.prFails:
+		reply(502, map[string]any{"message": "Server Error"})
+	case r.Method == "DELETE" && strings.Contains(key, "/git/refs/heads/shipyard/"):
+		w.WriteHeader(204)
 	case strings.HasSuffix(key, "/pulls"):
 		reply(201, map[string]any{"number": 7, "html_url": "https://github.com/arun/app/pull/7"})
 	default:
@@ -157,6 +169,36 @@ func TestAnExistingBranchIsNeverMoved(t *testing.T) {
 	_, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", []Change{{Path: "a", Content: []byte("x")}})
 	if err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestARetryGetsTheSameOpenPullRequestBack(t *testing.T) {
+	f, b := setup(t)
+	f.refTaken, f.prOpen = true, true
+	pr, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", []Change{{Path: "a", Content: []byte("x")}})
+	if err != nil || pr.Number != 9 || pr.Branch != "shipyard/story-42" || pr.Files != 1 {
+		t.Fatalf("pr = %+v, err = %v", pr, err)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "DELETE") || c == "POST /repos/arun/app/pulls" {
+			t.Fatalf("unexpected call %q", c)
+		}
+	}
+}
+
+func TestAFailedPullRequestRemovesItsNewBranchSoARetryWorks(t *testing.T) {
+	f, b := setup(t)
+	f.prFails = true
+	changes := []Change{{Path: "a", Content: []byte("x")}}
+	if _, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", changes); err == nil {
+		t.Fatal("want the pull request error")
+	}
+	if last := f.calls[len(f.calls)-1]; last != "DELETE /repos/arun/app/git/refs/heads/shipyard/story-42" {
+		t.Fatalf("last call %q, want the new branch removed", last)
+	}
+	f.prFails = false
+	if _, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", changes); err != nil {
+		t.Fatalf("retry: %v", err)
 	}
 }
 

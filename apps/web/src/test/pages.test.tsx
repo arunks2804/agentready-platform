@@ -10,7 +10,7 @@ import { BacklogPage, SettingsPage } from "../pages/PlatformPages";
 import { RunDetailPage } from "../pages/RunDetailPage";
 import { RunsPage } from "../pages/RunsPage";
 import { STAGES } from "../stages";
-import { designFor, prdOutput } from "../mock/content";
+import { architectureFor, designFor, prdOutput } from "../mock/content";
 import type { TemplatedPRD } from "../api/prd";
 import { fakeApi, renderWith } from "./render";
 
@@ -91,7 +91,7 @@ describe("Runs", () => {
     renderWith(<RunsPage />, { api });
     expect(await screen.findByText("Receipts")).toBeInTheDocument();
     expect(screen.getByText("Awaiting approval")).toBeInTheDocument();
-    expect(screen.getByText(/PRD · 2 of 3/)).toBeInTheDocument();
+    expect(screen.getByText(/PRD · 2 of 15/)).toBeInTheDocument();
     expect(screen.getByRole("group", { name: "Filter runs" })).toHaveTextContent("Needs a person1");
   });
 
@@ -209,9 +209,9 @@ describe("New run", () => {
     const grid = screen.getByRole("group", { name: "Pause after these stages" });
     await userEvent.click(within(grid).getByLabelText("0 · MRD"));
     await userEvent.click(within(grid).getByLabelText("2 · Design"));
-    expect(within(grid).queryByLabelText("8 · Code")).not.toBeInTheDocument();
+    await userEvent.click(within(grid).getByLabelText("8 · Code"));
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ mode: "custom", pause_after: [1, 3, 4, 7, 12, 13] }));
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ mode: "custom", pause_after: [1, 3, 4, 7, 8, 12, 13] }));
   });
 
   it("says what's missing at the field when Start run is clicked", async () => {
@@ -492,26 +492,62 @@ describe("Waiting bell", () => {
   });
 });
 
-describe("Per-story stages", () => {
-  it("greys out the stages that aren't built yet", async () => {
+describe("Stages 3 to 14", () => {
+  it("opens every stage: none is greyed out", async () => {
     renderRun(stageDetail());
     const rail = await screen.findByRole("navigation", { name: "Pipeline stages" });
-    expect(within(rail).getByRole("button", { name: /^Stage 2, Design:/ })).toBeEnabled();
-    for (const n of [3, 8, 12, 14]) expect(within(rail).getByRole("button", { name: new RegExp(`^Stage ${n}, .*: coming soon`) })).toBeDisabled();
-    expect(within(rail).getByRole("button", { name: /^Stage 3, Architecture: coming soon/ })).toBeInTheDocument();
-    expect(within(rail).getByRole("button", { name: /^Stage 8, Code: coming soon/ })).toBeInTheDocument();
-    expect(within(rail).getByRole("button", { name: /^Stage 12, CI build and merge: coming soon/ })).toBeInTheDocument();
+    for (const n of [3, 8, 12, 14]) {
+      const b = within(rail).getByRole("button", { name: new RegExp(`^Stage ${n}, `) });
+      expect(b).toBeEnabled();
+      expect(b.getAttribute("aria-label") ?? b.textContent).not.toMatch(/coming soon/);
+    }
   });
 
-  it("says a stage is coming soon when it's opened by link", async () => {
-    const api = fakeApi({ getRun: vi.fn().mockResolvedValue(runDetail()), getStage: vi.fn().mockResolvedValue(stageDetail()) });
-    renderWith(<RunDetailPage />, { api, path: "/runs/r1?stage=8", route: "/runs/:runId" });
-    const card = await screen.findByRole("region", { name: "Coming soon" });
-    expect(within(card).getByText("Code")).toBeInTheDocument();
-    expect(within(card).getByText(/A run finishes when Design is approved/)).toBeInTheDocument();
-    expect(api.getStage).not.toHaveBeenCalledWith("r1", 8, expect.anything());
+  const open = (n: number, output: unknown, story = "") => {
+    const detail = stageDetail({ ...stage(n, { status: "waiting", agent: "a", current_version: 1, summary: "s", story_id: story }), output: output as StageDetail["output"], approvals: [] });
+    const api = fakeApi({ getRun: vi.fn().mockResolvedValue(runDetail({ current_stage: n })), getStage: vi.fn().mockResolvedValue(detail) });
+    renderWith(<ChatPanelProvider><RunDetailPage /></ChatPanelProvider>, { api, path: `/runs/r1?stage=${n}${story ? `&story=${story}` : ""}`, route: "/runs/:runId" });
+  };
+
+  it("shows the architecture: runtime, parts, decisions and data", async () => {
+    open(3, architectureFor("Receipts", 1));
+    expect(await screen.findByText("Python")).toBeInTheDocument();
+    expect(screen.getByText("Send after settlement, not at authorisation")).toBeInTheDocument();
+    expect(screen.getByText("receipt_settings")).toBeInTheDocument();
+    expect(screen.getByText(/Merchants can check and resend/)).toBeInTheDocument();
   });
 
+  it("says when the design has no architecture without a coming-soon box", async () => {
+    const d = { ...designFor("Receipts", 1), architecture: { nodes: [], edges: [] }, decisions: [], api_changes: [] };
+    open(2, d);
+    expect(await screen.findByText(/Approving the design lets the Architect/)).toBeInTheDocument();
+    expect(screen.queryByText(/Not produced yet/)).not.toBeInTheDocument();
+  });
+
+  const story = { id: "S-1", title: "List", service: "fitness" };
+  const pr = { number: 0, title: "S-1: change", url: "", repo: "fitness", branch: "shipyard/s-1", status: "draft", checks: "pending", additions: 3, deletions: 0, files: 1 };
+
+  it("without GitHub, CI says so and shows the change kept with the run", async () => {
+    open(12, {
+      story, pr, checks: [{ name: "Unit tests", status: "passed", seconds: 0 }], workflow_added: false, merge: { state: "blocked" },
+      github: false, note: "GitHub isn't connected, so the code stays with this run.", change_files: [{ path: "src/list.js", content: "export const list = []\n" }, { path: "src/db.js", content: "\u2026 (line hidden)", hidden_lines: 1 }],
+    }, "S-1");
+    expect(await screen.findByText("Not on GitHub.")).toBeInTheDocument();
+    expect(screen.getByText(/pull request not opened yet/)).toBeInTheDocument();
+    expect(screen.queryByText(/#0/)).not.toBeInTheDocument();
+    expect(screen.getByText("src/list.js")).toBeInTheDocument();
+    expect(screen.getByText(/1 line hidden: looks like a key or password/)).toBeInTheDocument();
+  });
+
+  it("says coverage isn't measured, and why a stage waits for a person", async () => {
+    open(9, {
+      story, pr, added: [{ file: "test/list.test.js", name: "lists items", status: "failed" }], totals: { passed: 0, failed: 1, skipped: 0, seconds: 2 },
+      coverage: { pct: 0, threshold: 0, covered: 0, changed: 1, files: [], measured: false }, trace: [], stop: "Tests fail in the sandbox.",
+    }, "S-1");
+    expect(await screen.findByText("Not measured")).toBeInTheDocument();
+    expect(screen.getByText("Waiting for a person.")).toBeInTheDocument();
+    expect(screen.getByText(/Tests fail in the sandbox/)).toBeInTheDocument();
+  });
 });
 
 describe("Platform pages", () => {

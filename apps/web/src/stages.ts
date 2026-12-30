@@ -22,18 +22,18 @@ export const STAGES: StageDef[] = [
   { number: 0, name: "MRD", short: "MRD", role: "pm", gate: "approval", agent: "research-agent", perStory: false, live: true },
   { number: 1, name: "PRD", short: "PRD", role: "pm", gate: "approval", agent: "prd-reviewer", perStory: false, live: true },
   { number: 2, name: "Design", short: "Design", role: "design-lead", gate: "approval", agent: "ux-designer", perStory: false, live: true },
-  { number: 3, name: "Architecture", short: "Architecture", role: "tech-lead", gate: "approval", agent: "architect", perStory: false, live: false },
-  { number: 4, name: "Breakdown", short: "Stories", role: "pm", gate: "approval", agent: "planning-agent", perStory: false, live: false },
-  { number: 5, name: "Service discovery", short: "Services", role: "tech-lead", gate: "auto", agent: "catalog-agent", perStory: false, live: false },
-  { number: 6, name: "Readiness", short: "Readiness", role: "service-owner", gate: "auto", agent: "gap-agent", perStory: true, live: false },
-  { number: 7, name: "Fix gaps", short: "Fix gaps", role: "service-owner", gate: "merge", agent: "fix-agent", perStory: true, live: false },
-  { number: 8, name: "Code", short: "Code", role: "tech-lead", gate: "auto", agent: "coding-agent", perStory: true, live: false },
-  { number: 9, name: "Unit tests", short: "Tests", role: "tech-lead", gate: "auto", agent: "test-agent", perStory: true, live: false },
-  { number: 10, name: "QA", short: "QA", role: "tech-lead", gate: "auto", agent: "qa-agent", perStory: true, live: false },
-  { number: 11, name: "Security and review", short: "Security", role: "tech-lead", gate: "auto", agent: "security-agent", perStory: true, live: false },
-  { number: 12, name: "CI build and merge", short: "CI + merge", role: "service-owner", gate: "merge", agent: "devops-agent", perStory: true, live: false },
-  { number: 13, name: "Deploy", short: "Deploy", role: "sre", gate: "promote", agent: "deployer", perStory: true, live: false },
-  { number: 14, name: "Verify and operate", short: "Verify", role: "sre", gate: "auto", agent: "ops-agent", perStory: true, live: false },
+  { number: 3, name: "Architecture", short: "Architecture", role: "tech-lead", gate: "approval", agent: "architect", perStory: false, live: true },
+  { number: 4, name: "Breakdown", short: "Stories", role: "pm", gate: "approval", agent: "planning-agent", perStory: false, live: true },
+  { number: 5, name: "Service discovery", short: "Services", role: "tech-lead", gate: "auto", agent: "catalog-agent", perStory: false, live: true },
+  { number: 6, name: "Readiness", short: "Readiness", role: "service-owner", gate: "auto", agent: "gap-agent", perStory: true, live: true },
+  { number: 7, name: "Fix gaps", short: "Fix gaps", role: "service-owner", gate: "merge", agent: "fix-agent", perStory: true, live: true },
+  { number: 8, name: "Code", short: "Code", role: "tech-lead", gate: "auto", agent: "coding-agent", perStory: true, live: true },
+  { number: 9, name: "Unit tests", short: "Tests", role: "tech-lead", gate: "auto", agent: "test-agent", perStory: true, live: true },
+  { number: 10, name: "QA", short: "QA", role: "tech-lead", gate: "auto", agent: "qa-agent", perStory: true, live: true },
+  { number: 11, name: "Security and review", short: "Security", role: "tech-lead", gate: "auto", agent: "security-agent", perStory: true, live: true },
+  { number: 12, name: "CI build and merge", short: "CI + merge", role: "service-owner", gate: "merge", agent: "devops-agent", perStory: true, live: true },
+  { number: 13, name: "Deploy", short: "Deploy", role: "sre", gate: "promote", agent: "deployer", perStory: true, live: true },
+  { number: 14, name: "Verify and operate", short: "Verify", role: "sre", gate: "auto", agent: "ops-agent", perStory: true, live: true },
 ];
 
 /** The last stage that runs today; a run is complete once it's approved. */
@@ -91,3 +91,12 @@ export const stageRole = (n: number) => STAGES[n]?.role ?? "pm";
 export const stageName = (n: number) => STAGES[n]?.name ?? `Stage ${n}`;
 export const isPerStory = (n: number) => !!STAGES[n]?.perStory;
 export const agentName = (a?: string) => (a ? (AGENT_NAME[a] ?? a) : "The agent");
+
+/** What a finished stage says it was: merged, promoted or approved. Fix gaps merges only when it opened pull
+ * requests of its own; otherwise its fixes go into the story's pull request at stage 12 and it was approved. */
+export function doneLabel(number: number, approved: boolean, out: unknown): string | undefined {
+  const gate = STAGES[number].gate;
+  if (!approved || gate === "auto") return undefined;
+  if (gate === "merge" && (number !== 7 || ((out as { prs?: unknown[] } | undefined)?.prs?.length ?? 0) > 0)) return "Merged";
+  return gate === "promote" ? "Promoted" : "Approved";
+}

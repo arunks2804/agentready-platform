@@ -60,13 +60,20 @@ func (f *fakeCluster) Delete(_ context.Context, name string) error {
 	return nil
 }
 
+const testKey = "test-sandbox-key"
+
 var now = time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
 
 func setup(t *testing.T) (*fakeCluster, *Server, *httptest.Server) {
 	t.Helper()
 	fc := &fakeCluster{pods: map[string]Pod{}}
-	s := &Server{Cluster: fc, Now: func() time.Time { return now }, Pods: PodConfig{ToolsImage: "tools:dev", ToolsPullPolicy: "Never", ProxyURL: "http://package-proxy:3128"}}
-	ts := httptest.NewServer(s.Routes())
+	s := &Server{Cluster: fc, Key: testKey, Now: func() time.Time { return now }, Pods: PodConfig{ToolsImage: "tools:dev", ToolsPullPolicy: "Never", ProxyURL: "http://package-proxy:3128"}}
+	routes := s.Routes()
+	// The tests below call as pipeline-worker does, with the key; TestTheKeyIsRequired calls without it.
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", "Bearer "+testKey)
+		routes.ServeHTTP(w, r)
+	}))
 	t.Cleanup(ts.Close)
 	return fc, s, ts
 }
@@ -182,5 +189,60 @@ func TestReapRemovesExpiredAndEnded(t *testing.T) {
 	s.Reap(context.Background())
 	if len(fc.pods) != 2 || fc.pods["sbx-000000000003"].Name == "" || fc.pods["package-proxy-abc"].Name == "" {
 		t.Fatalf("left %v", fc.pods)
+	}
+}
+
+func TestTheKeyIsRequired(t *testing.T) {
+	fc, s, _ := setup(t)
+	bare := httptest.NewServer(s.Routes())
+	t.Cleanup(bare.Close)
+	for _, key := range []string{"", "Bearer wrong", testKey} {
+		req, _ := http.NewRequest("POST", bare.URL+"/v1/sandboxes", strings.NewReader(`{"task":"t","runtime":"node"}`))
+		if key != "" {
+			req.Header.Set("Authorization", key)
+		}
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != http.StatusUnauthorized {
+			t.Errorf("key %q: got %d, want 401", key, res.StatusCode)
+		}
+	}
+	if len(fc.created) != 0 {
+		t.Fatal("a pod was created without the key")
+	}
+	empty := httptest.NewServer((&Server{Cluster: fc}).Routes())
+	t.Cleanup(empty.Close)
+	res, err := http.Get(empty.URL + "/v1/sandboxes")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusUnauthorized {
+		t.Errorf("no key configured: got %d, want 401", res.StatusCode)
+	}
+	if res, _ := http.Get(bare.URL + "/healthz"); res == nil || res.StatusCode != 200 {
+		t.Error("health check needs no key")
+	}
+}
+
+func TestCreatesAtTheSameMomentKeepTheLimit(t *testing.T) {
+	fc, _, ts := setup(t)
+	var wg sync.WaitGroup
+	for range 6 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			res, err := http.Post(ts.URL+"/v1/sandboxes", "application/json", strings.NewReader(`{"task":"story-1","runtime":"node"}`))
+			if err == nil {
+				_ = res.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+	if n := len(fc.created); n != MaxSandboxes {
+		t.Fatalf("%d boxes created at once, want %d", n, MaxSandboxes)
 	}
 }

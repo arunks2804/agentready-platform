@@ -23,6 +23,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 metadata = MetaData()
 
@@ -231,16 +232,36 @@ class Registry:
             v = c.execute(select(allowances.c.extra_usd).where(allowances.c.run_id == run_id)).scalar()
         return float(v or 0.0)
 
-    def add_allowance(self, run_id: str, extra_usd: float, updated_by: str) -> float:
-        with self.engine.begin() as c:
-            cur = c.execute(select(allowances.c.extra_usd).where(allowances.c.run_id == run_id)).scalar()
-            total = round(float(cur or 0.0) + extra_usd, 6)
-            values = {"extra_usd": total, "updated_by": updated_by[:100], "updated_at": datetime.now(UTC)}
-            if cur is None:
-                c.execute(allowances.insert().values(run_id=run_id, **values))
-            else:
-                c.execute(update(allowances).where(allowances.c.run_id == run_id).values(**values))
-        return total
+    def add_allowance(self, run_id: str, extra_usd: float, updated_by: str, most: float) -> float | None:
+        """Add to a run's extra money in one statement, so two people adding at once both count. None (nothing
+        added) if the total would go over `most`."""
+        values = {"updated_by": updated_by[:100], "updated_at": datetime.now(UTC)}
+        for _ in range(2):
+            with self.engine.begin() as c:
+                added = c.execute(
+                    update(allowances)
+                    .where(allowances.c.run_id == run_id, allowances.c.extra_usd + extra_usd <= most + 1e-9)
+                    .values(extra_usd=allowances.c.extra_usd + extra_usd, **values)
+                ).rowcount
+                if added:
+                    return self.allowance_in(c, run_id)
+                if c.execute(select(allowances.c.run_id).where(allowances.c.run_id == run_id)).first():
+                    return None  # the row is there: the add would go over the most
+                if extra_usd > most + 1e-9:
+                    return None
+            try:
+                with self.engine.begin() as c:
+                    c.execute(allowances.insert().values(run_id=run_id, extra_usd=extra_usd, **values))
+                    return self.allowance_in(c, run_id)
+            except IntegrityError:
+                continue  # someone else added the first amount at the same moment: add to theirs
+        return None
+
+    @staticmethod
+    def allowance_in(c, run_id: str) -> float:
+        return round(
+            float(c.execute(select(allowances.c.extra_usd).where(allowances.c.run_id == run_id)).scalar() or 0), 6
+        )
 
 
 def _f(v) -> float | None:

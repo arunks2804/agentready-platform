@@ -15,6 +15,7 @@ import (
 type Code struct {
 	Git       *gitbroker.Broker
 	Sandboxes *sandbox.Client
+	Boxes     BoxStore
 }
 
 type StartSandboxInput struct {

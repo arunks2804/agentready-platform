@@ -54,6 +54,11 @@ export function WaitingBell() {
             <span className="tiny muted">{count || "none"}</span>
           </div>
           {level !== "ok" && budget.data && <BudgetWarning b={budget.data} over={level === "over"} />}
+          {budget.isError && (
+            <div className="row tiny muted" role="status" style={{ gap: 8, padding: "8px 4px" }}>
+              <Coins size={14} aria-hidden /> Can't check the budget right now, so a spending warning may be missing.
+            </div>
+          )}
           {mine.length ? (
             <div className="list bell-list">
               {mine.slice(0, 6).map((a) => (

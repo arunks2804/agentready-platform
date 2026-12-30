@@ -63,11 +63,13 @@ paths:
       tags: [budget]
       operationId: setBudget
       summary: "Change the limits. Called only by platform-api, which checks the person is a platform admin"
+      security: [ { platformKey: [] } ]
       requestBody:
         required: true
         content: { application/json: { schema: { $ref: "#/components/schemas/BudgetIn" } } }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Budget" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
   /v1/runs/{run_id}/spend:
     parameters: [ { name: run_id, in: path, required: true, schema: { type: string, pattern: "^[A-Za-z0-9-]{1,64}$" } } ]
@@ -82,7 +84,8 @@ paths:
     post:
       tags: [budget]
       operationId: addRunAllowance
-      summary: "Let one run spend more than the cap (at most $1,000 extra in all)"
+      summary: "Let one run spend more than the cap (at most $1,000 extra in all). Called only by platform-api"
+      security: [ { platformKey: [] } ]
       requestBody:
         required: true
         content:
@@ -96,6 +99,7 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunSpend" } } } }
         "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
         "422": { $ref: "#/components/responses/Problem" }
   /v1/registry:
     get:
@@ -107,6 +111,12 @@ paths:
       responses:
         "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/RegistryEntry" } } } } }
 components:
+  securitySchemes:
+    platformKey:
+      type: apiKey
+      in: header
+      name: X-Admin-Token
+      description: "The key only platform-api holds (secret gateway-admin). Agents can call models but can't change spending"
   responses:
     Problem:
       description: Error
@@ -143,7 +153,7 @@ components:
         timeout_s: { type: number, minimum: 10, maximum: 900, description: "The caller's whole time budget; each model try gets what is left. Slow models get more time for long answers." }
         avoid: { type: array, maxItems: 10, items: { type: string }, description: "Models to skip this time when another can take the request, e.g. one whose last answer was cut off." }
         json_output: { type: boolean, default: false }
-        run_id: { type: string }
+        run_id: { type: string, pattern: "^[A-Za-z0-9-]{1,64}$" }
     Usage:
       type: object
       required: [prompt_tokens, completion_tokens]

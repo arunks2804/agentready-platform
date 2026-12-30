@@ -24,8 +24,7 @@ import type {
   StoryRef,
   TestsOutput,
   TraceStep,
-  VerifyOutput,
-} from "../api/outputs";
+  VerifyOutput, ArchitectureOutput } from "../api/outputs";
 
 const GH = "https://github.com/arunks2804";
 const topicOf = (title: string) => title.toLowerCase();
@@ -337,7 +336,40 @@ payments-service already publishes a **payment.settled** event. A new consumer i
   };
 }
 
-// ---------- 3 Breakdown ----------
+// ---------- 3 Architecture ----------
+export function architectureFor(title: string, v: number): ArchitectureOutput {
+  const topic = topicOf(title);
+  const d = designFor(title, v);
+  return {
+    doc: `# Architecture: ${title}
+
+## Overview
+payments-service already publishes **payment.settled**. A new consumer in payments-service builds the ${topic} from the payment and the merchant's settings, renders it per language and sends it through the email provider. ledger-service issues a signed, read-only link to the entry.
+
+## Main flows
+1. A payment settles → the consumer reads the merchant's settings → renders → sends → records the delivery.
+2. A merchant opens the delivery log → sees status → resends a failed one.
+
+## Risks
+- Deliverability: a dedicated sending domain with SPF, DKIM and DMARC.
+- Month-end spikes: the consumer scales on queue depth.${v > 1 ? "\n\n## Changed in v2\n- Retries back off for up to 24 hours before a delivery is marked failed." : ""}`,
+    runtime: "python",
+    architecture: d.architecture,
+    decisions: d.decisions,
+    api_changes: d.api_changes,
+    data_model: [
+      { name: "receipt_settings", change: "new", fields: ["merchant_id", "enabled", "logo_url", "languages"], note: "One row per merchant" },
+      { name: "receipt_deliveries", change: "new", fields: ["payment_id", "email", "status", "attempts", "sent_at"], note: "Kept 13 months" },
+    ],
+    goal_map: [
+      { goal: `Customers get a ${topic} within a minute`, covered_by: ["pay", "bus", "mail"] },
+      { goal: "Merchants can check and resend", covered_by: ["dash", "db"] },
+      { goal: "Finance can reconcile from the document", covered_by: ["led"] },
+    ],
+  };
+}
+
+// ---------- 4 Breakdown ----------
 export function breakdownFor(title: string): BreakdownOutput {
   const topic = topicOf(title);
   return {

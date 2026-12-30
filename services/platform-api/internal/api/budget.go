@@ -125,6 +125,9 @@ func (s *Server) gateway(w http.ResponseWriter, r *http.Request, method, path st
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if s.GatewayKey != "" {
+		req.Header.Set("X-Admin-Token", s.GatewayKey)
+	}
 	c := s.GatewayHTTP
 	if c == nil {
 		c = http.DefaultClient

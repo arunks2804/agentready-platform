@@ -8,13 +8,17 @@ from model_gateway.providers import Cooldowns
 
 FREE = ("nemotron-super-120b", "nemotron-lightning-30b", "gpt-oss-120b", "gpt-oss-20b")
 RUN = {**CHAT, "run_id": "run-1"}
+ADMIN = "test-admin-key"
 
 
 @pytest.fixture
 def paid(registry, backend, keys, monkeypatch):
     """A gateway with a paid provider (Anthropic) keyed as well as the free ones."""
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic")
-    return TestClient(create_app(catalog=load_catalog(), registry=registry, backend=backend, cooldowns=Cooldowns()))
+    app = create_app(
+        catalog=load_catalog(), registry=registry, backend=backend, cooldowns=Cooldowns(), admin_token=ADMIN
+    )
+    return TestClient(app, headers={"x-admin-token": ADMIN})
 
 
 def free_fail(backend):
@@ -145,3 +149,44 @@ def test_typical_run_is_the_average_billed_money_per_run(paid, backend):
     b = paid.get("/v1/budget").json()
     assert b["runs_counted"] == 2
     assert b["typical_run_usd"] == pytest.approx(r.json()["cost_usd"] / 2)
+
+
+def test_changing_spending_needs_the_platform_key(registry, backend, keys):
+    budget = {"run_cap_usd": 1000, "monthly_usd": 100000, "at_limit": "free_only", "updated_by": "agent"}
+    add = {"extra_usd": 100, "updated_by": "agent"}
+    keyed = create_app(catalog=load_catalog(), registry=registry, backend=backend, admin_token=ADMIN)
+    for headers in ({}, {"x-admin-token": "wrong"}):
+        c = TestClient(keyed, headers=headers)
+        assert c.put("/v1/budget", json=budget).status_code == 401
+        assert c.post("/v1/runs/run-1/allowance", json=add).status_code == 401
+        assert c.post("/v1/chat", json=CHAT).status_code == 200, "calling models needs no key"
+    # No key configured: nobody can change spending, not even with an empty header.
+    unkeyed = TestClient(create_app(catalog=load_catalog(), registry=registry, backend=backend, admin_token=""))
+    assert unkeyed.put("/v1/budget", json=budget, headers={"x-admin-token": ""}).status_code == 401
+    assert TestClient(keyed).get("/v1/budget").json()["run_cap_usd"] == 2.0
+
+
+def test_chat_run_id_must_be_a_plain_id(paid):
+    assert paid.post("/v1/chat", json={**CHAT, "run_id": "../run 1"}).status_code == 422
+
+
+def test_two_adds_both_count_and_the_most_holds(registry):
+    assert registry.add_allowance("run-9", 60, "priya", 100) == 60
+    assert registry.add_allowance("run-9", 30, "ada", 100) == 90
+    assert registry.add_allowance("run-9", 20, "ada", 100) is None, "would go over the most"
+    assert registry.allowance("run-9") == 90
+    assert registry.add_allowance("run-8", 101, "ada", 100) is None
+
+
+def test_the_hold_is_freed_when_a_call_crashes(registry, backend, keys, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic")
+    app = create_app(
+        catalog=load_catalog(), registry=registry, backend=backend, cooldowns=Cooldowns(), admin_token=ADMIN
+    )
+    c = TestClient(app, raise_server_exceptions=False)
+    free_fail(backend)
+    for m in ("claude-sonnet-5-5", "claude-haiku-5-5"):
+        backend.behaviour[m] = "crash"
+    assert c.post("/v1/chat", json=RUN).status_code == 500
+    b = app.state.budget
+    assert b._month_held == 0 and not b._run_held
