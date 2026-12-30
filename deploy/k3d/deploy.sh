@@ -41,6 +41,12 @@ args+=(--set "kubeAPI.cidrs={$(IFS=,; echo "${api[*]}")}")
 
 helm --kube-context "$CTX" dependency build deploy/helm/agentready >/dev/null
 echo "Installing the platform…"
+# The gateway updates by stopping first (singleCopy). A gateway installed before that still carries rolling-update
+# settings, which Kubernetes won't mix with Recreate: switch it over once (this doesn't restart it).
+if [ "$(kubectl --context "$CTX" -n platform get deploy model-gateway -o jsonpath='{.spec.strategy.type}' 2>/dev/null)" = "RollingUpdate" ]; then
+  kubectl --context "$CTX" -n platform patch deploy model-gateway --type=json \
+    -p='[{"op":"remove","path":"/spec/strategy/rollingUpdate"},{"op":"replace","path":"/spec/strategy/type","value":"Recreate"}]' >/dev/null
+fi
 helm --kube-context "$CTX" upgrade --install agentready deploy/helm/agentready -n platform --wait --timeout 5m "${args[@]}" >/dev/null
 # With a fixed local tag, restart so pods pick up the new images.
 [ "${1:-}" = "--local" ] && kubectl --context "$CTX" -n platform rollout restart deploy -l app.kubernetes.io/part-of=agentready >/dev/null \
