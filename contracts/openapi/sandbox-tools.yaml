@@ -1,0 +1,149 @@
+openapi: 3.1.0
+info:
+  title: Shipyard sandbox tools
+  version: 0.1.0
+  description: >-
+    The tool API inside each sandbox: read, write and list the repository's files, load or collect the whole
+    repository, and run a command. Reached only by agent-runtime (tool calls) and pipeline-worker (loading and
+    collecting code). The sandbox holds no secrets and reaches nothing but the package proxy. Paths are relative to the
+    repository and can't leave it.
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+servers:
+  - url: http://sandbox-pod:7070
+security: []
+tags:
+  - { name: health, description: Liveness }
+  - { name: repo, description: The whole repository }
+  - { name: files, description: Single files }
+  - { name: run, description: Commands }
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: health
+      summary: Liveness and readiness
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+  /v1/repo:
+    put:
+      tags: [repo]
+      operationId: loadRepo
+      summary: Replace the repository with a gzipped tar
+      description: Only plain files and folders are taken (no links or devices). Up to 300 MB and 50,000 files.
+      parameters:
+        - { name: strip, in: query, schema: { type: string, enum: ["1"] }, description: "Drop the tar's top folder (GitHub tarballs)" }
+      requestBody:
+        required: true
+        content: { application/gzip: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Loaded, content: { application/json: { schema: { $ref: "#/components/schemas/Loaded" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+    get:
+      tags: [repo]
+      operationId: collectRepo
+      summary: The repository as a gzipped tar, without installed packages, caches or links
+      responses:
+        "200": { description: OK, content: { application/gzip: { schema: { type: string, format: binary } } } }
+        "500": { $ref: "#/components/responses/Problem" }
+  /v1/files:
+    parameters:
+      - { name: path, in: query, required: true, schema: { type: string } }
+    get:
+      tags: [files]
+      operationId: readFile
+      summary: Read a file (up to 5 MB)
+      responses:
+        "200": { description: OK, content: { application/octet-stream: { schema: { type: string, format: binary } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [files]
+      operationId: writeFile
+      summary: Write a file (up to 5 MB), making its folders
+      requestBody:
+        required: true
+        content: { application/octet-stream: { schema: { type: string, format: binary } } }
+      responses:
+        "200": { description: Written, content: { application/json: { schema: { $ref: "#/components/schemas/Written" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "413": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [files]
+      operationId: deleteFile
+      summary: Delete a file or folder
+      responses:
+        "204": { description: Deleted }
+        "400": { $ref: "#/components/responses/Problem" }
+  /v1/tree:
+    get:
+      tags: [files]
+      operationId: listFiles
+      summary: Files and folders (up to 5,000), without installed packages and caches
+      parameters:
+        - { name: path, in: query, schema: { type: string } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Tree" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+  /v1/run:
+    post:
+      tags: [run]
+      operationId: run
+      summary: Run a command in the repository
+      description: One command at a time. The last 64 KB of output is kept. The whole process group stops at the timeout.
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/RunIn" } } }
+      responses:
+        "200": { description: Finished (any exit code), content: { application/json: { schema: { $ref: "#/components/schemas/RunOut" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+components:
+  responses:
+    Problem:
+      description: An error (RFC 9457)
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties: { status: { type: string, const: ok } }
+    Loaded:
+      type: object
+      properties: { files: { type: integer }, bytes: { type: integer } }
+    Written:
+      type: object
+      properties: { path: { type: string }, bytes: { type: integer } }
+    Tree:
+      type: object
+      required: [entries, truncated]
+      properties:
+        entries:
+          type: array
+          items:
+            type: object
+            required: [path]
+            properties: { path: { type: string }, dir: { type: boolean }, size: { type: integer } }
+        truncated: { type: boolean }
+    RunIn:
+      type: object
+      required: [argv]
+      properties:
+        argv: { type: array, minItems: 1, items: { type: string }, description: "The command and its arguments (no shell unless argv starts one)" }
+        dir: { type: string, description: A folder in the repository; default is its root }
+        timeout_s: { type: integer, minimum: 1, maximum: 1800, description: "Default 300; capped at 1800" }
+    RunOut:
+      type: object
+      required: [exit_code, stdout, stderr, timed_out, truncated, seconds]
+      properties:
+        exit_code: { type: integer, description: "-1 when stopped at the timeout; 127 when it couldn't start" }
+        stdout: { type: string }
+        stderr: { type: string }
+        timed_out: { type: boolean }
+        truncated: { type: boolean }
+        seconds: { type: number }
+    Problem:
+      type: object
+      properties:
+        status: { type: integer }
+        title: { type: string }
+        detail: { type: string }

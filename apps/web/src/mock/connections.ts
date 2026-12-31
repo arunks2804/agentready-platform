@@ -16,7 +16,7 @@ export const CONNECTIONS: Base[] = [
   map("mapbox", "Mapbox", "MAPBOX_ACCESS_TOKEN", "https://account.mapbox.com/access-tokens/", "Free tier a month; check its terms for this use"),
   map("esri", "Esri ArcGIS", "ESRI_API_KEY", "https://location.arcgis.com", "Free tier with a monthly allowance; sharp satellite imagery"),
   map("thunderforest", "Thunderforest", "THUNDERFOREST_API_KEY", "https://manage.thunderforest.com", "Free hobby plan"),
-  { id: "github", name: "GitHub", group: "code", used_by: "git-broker (Build stage)", keychain: "agentready-github", env: "GITHUB_TOKEN", get_key: "https://github.com/settings/personal-access-tokens", free: "Free; use a fine-grained token for the product repos only" },
+  { id: "github", name: "GitHub", group: "code", used_by: "git-broker in pipeline-worker (code stages; sandboxes never see it)", keychain: "agentready-github", env: "GITHUB_TOKEN", get_key: "https://github.com/settings/personal-access-tokens", free: "Free; use a fine-grained token for the product repos only" },
 ];
 
 const KEY = /^[A-Za-z0-9._~+/=:-]{8,512}$/;

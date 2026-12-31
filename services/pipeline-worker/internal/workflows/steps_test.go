@@ -144,3 +144,11 @@ func TestARevisionKeepsTheSectionsItDoesNotTouch(t *testing.T) {
 	}
 	require.True(t, sawKept, "people see which sections were kept")
 }
+
+func TestThePRDsFirstStepSaysWhatItReads(t *testing.T) {
+	prd := RunStages[1]
+	require.Equal(t, "Reading the MRD", prepareTitle(prd, "idea"))
+	require.Equal(t, "Reading the idea", prepareTitle(prd, "brief"))
+	require.Equal(t, "Reading your PRD", prepareTitle(prd, "prd"))
+	require.Equal(t, "Research", prepareTitle(RunStages[0], "idea"))
+}

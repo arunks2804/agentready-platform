@@ -1,0 +1,288 @@
+package gitbroker
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+const startSHA = "1111111111111111111111111111111111111111"
+
+// fakeGitHub records each call; it never sees a real token.
+type fakeGitHub struct {
+	mu       sync.Mutex
+	calls    []string
+	bodies   map[string]map[string]any
+	tokens   []string
+	refTaken bool
+	prFails  bool
+	prOpen   bool // the taken branch already has an open pull request
+	tarball  []byte
+}
+
+func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	key := r.Method + " " + r.URL.Path
+	f.calls = append(f.calls, key)
+	f.tokens = append(f.tokens, r.Header.Get("Authorization"))
+	var body map[string]any
+	_ = json.NewDecoder(r.Body).Decode(&body)
+	f.bodies[key] = body
+	reply := func(code int, v any) { w.WriteHeader(code); _ = json.NewEncoder(w).Encode(v) }
+	switch {
+	case key == "GET /user":
+		reply(200, map[string]any{"login": "arun"})
+	case key == "POST /user/repos" || strings.HasPrefix(key, "POST /orgs/"):
+		reply(201, map[string]any{"name": body["name"], "html_url": "https://github.com/arun/" + body["name"].(string), "default_branch": "main", "private": true, "owner": map[string]any{"login": "arun"}})
+	case strings.HasSuffix(key, "/git/ref/heads/main"):
+		reply(200, map[string]any{"object": map[string]any{"sha": startSHA}})
+	case strings.Contains(key, "/tarball/"):
+		w.WriteHeader(200)
+		_, _ = w.Write(f.tarball)
+	case strings.HasSuffix(key, "/git/commits/"+startSHA):
+		reply(200, map[string]any{"tree": map[string]any{"sha": "tree0"}})
+	case strings.HasSuffix(key, "/git/blobs"):
+		reply(201, map[string]any{"sha": "blob" + string(rune('a'+len(f.calls)))})
+	case strings.HasSuffix(key, "/git/trees"):
+		reply(201, map[string]any{"sha": "tree1"})
+	case strings.HasSuffix(key, "/git/commits") && r.Method == "POST":
+		reply(201, map[string]any{"sha": "2222222222222222222222222222222222222222"})
+	case strings.HasSuffix(key, "/git/refs"):
+		if f.refTaken {
+			reply(422, map[string]any{"message": "Reference already exists"})
+			return
+		}
+		reply(201, map[string]any{})
+	case key == "GET /repos/arun/app/pulls":
+		if f.prOpen && r.URL.Query().Get("head") == "arun:shipyard/story-42" && r.URL.Query().Get("state") == "open" {
+			reply(200, []map[string]any{{"number": 9, "html_url": "https://github.com/arun/app/pull/9"}})
+			return
+		}
+		reply(200, []map[string]any{})
+	case strings.HasSuffix(key, "/pulls") && f.prFails:
+		reply(502, map[string]any{"message": "Server Error"})
+	case r.Method == "DELETE" && strings.Contains(key, "/git/refs/heads/shipyard/"):
+		w.WriteHeader(204)
+	case strings.HasSuffix(key, "/pulls"):
+		reply(201, map[string]any{"number": 7, "html_url": "https://github.com/arun/app/pull/7"})
+	default:
+		reply(404, map[string]any{"message": "Not Found"})
+	}
+}
+
+func setup(t *testing.T) (*fakeGitHub, *Broker) {
+	t.Helper()
+	f := &fakeGitHub{bodies: map[string]map[string]any{}}
+	ts := httptest.NewServer(f)
+	t.Cleanup(ts.Close)
+	return f, &Broker{Token: "test-token", API: ts.URL, HTTP: ts.Client()}
+}
+
+type tf struct {
+	name, body string
+	mode       int64
+}
+
+func tgz(t *testing.T, files ...tf) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	for _, f := range files {
+		mode := f.mode
+		if mode == 0 {
+			mode = 0o644
+		}
+		_ = tw.WriteHeader(&tar.Header{Name: f.name, Mode: mode, Size: int64(len(f.body)), Typeflag: tar.TypeReg})
+		_, _ = io.WriteString(tw, f.body)
+	}
+	_ = tw.Close()
+	_ = gz.Close()
+	return buf.Bytes()
+}
+
+func TestCreateRepoIsPrivateUnderTheTokensAccount(t *testing.T) {
+	f, b := setup(t)
+	r, err := b.CreateRepo(t.Context(), "", "fitness-freak", "An app for fitness freaks")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := f.bodies["POST /user/repos"]
+	if body["private"] != true || body["auto_init"] != true || r.DefaultBranch != "main" || r.Owner != "arun" {
+		t.Fatalf("body %v, repo %+v", body, r)
+	}
+}
+
+func TestCreateRepoInAnOrganisation(t *testing.T) {
+	f, b := setup(t)
+	if _, err := b.CreateRepo(t.Context(), "nova", "receipts", ""); err != nil {
+		t.Fatal(err)
+	}
+	if f.calls[1] != "POST /orgs/nova/repos" {
+		t.Fatalf("calls %v", f.calls)
+	}
+}
+
+func TestOpenPullRequestBranchesFromTheLoadedCommit(t *testing.T) {
+	f, b := setup(t)
+	changes := []Change{{Path: "src/app.js", Content: []byte("x")}, {Path: "old.js", Deleted: true}, {Path: "run.sh", Content: []byte("#!/bin/sh"), Executable: true}}
+	pr, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "Add receipts", "Story S-42", changes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pr.Number != 7 || pr.Branch != "shipyard/story-42" || pr.Files != 3 {
+		t.Fatalf("pr %+v", pr)
+	}
+	commit := f.bodies["POST /repos/arun/app/git/commits"]
+	if parents := commit["parents"].([]any); parents[0] != startSHA {
+		t.Fatalf("parent = %v, want the loaded commit", parents)
+	}
+	tree := f.bodies["POST /repos/arun/app/git/trees"]
+	if tree["base_tree"] != "tree0" {
+		t.Fatalf("base_tree = %v", tree["base_tree"])
+	}
+	entries, _ := json.Marshal(tree["tree"])
+	if !strings.Contains(string(entries), `"path":"old.js","sha":null`) || !strings.Contains(string(entries), `"mode":"100755","path":"run.sh"`) {
+		t.Fatalf("tree entries %s", entries)
+	}
+	if f.bodies["POST /repos/arun/app/git/refs"]["ref"] != "refs/heads/shipyard/story-42" {
+		t.Fatal("wrong branch")
+	}
+	for _, c := range f.calls {
+		if strings.Contains(c, "/merge") || strings.Contains(c, "PATCH") {
+			t.Fatalf("the broker must never merge or move a branch: %s", c)
+		}
+	}
+}
+
+func TestAnExistingBranchIsNeverMoved(t *testing.T) {
+	f, b := setup(t)
+	f.refTaken = true
+	_, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", []Change{{Path: "a", Content: []byte("x")}})
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestARetryGetsTheSameOpenPullRequestBack(t *testing.T) {
+	f, b := setup(t)
+	f.refTaken, f.prOpen = true, true
+	pr, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", []Change{{Path: "a", Content: []byte("x")}})
+	if err != nil || pr.Number != 9 || pr.Branch != "shipyard/story-42" || pr.Files != 1 {
+		t.Fatalf("pr = %+v, err = %v", pr, err)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "DELETE") || c == "POST /repos/arun/app/pulls" {
+			t.Fatalf("unexpected call %q", c)
+		}
+	}
+}
+
+func TestAFailedPullRequestRemovesItsNewBranchSoARetryWorks(t *testing.T) {
+	f, b := setup(t)
+	f.prFails = true
+	changes := []Change{{Path: "a", Content: []byte("x")}}
+	if _, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", changes); err == nil {
+		t.Fatal("want the pull request error")
+	}
+	if last := f.calls[len(f.calls)-1]; last != "DELETE /repos/arun/app/git/refs/heads/shipyard/story-42" {
+		t.Fatalf("last call %q, want the new branch removed", last)
+	}
+	f.prFails = false
+	if _, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/story-42", "t", "", changes); err != nil {
+		t.Fatalf("retry: %v", err)
+	}
+}
+
+func TestOnlyShipyardBranches(t *testing.T) {
+	_, b := setup(t)
+	for _, br := range []string{"main", "feature/x", "shipyard/", "shipyard/../main", "shipyard/UPPER", "refs/heads/shipyard/x"} {
+		if _, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, br, "t", "", []Change{{Path: "a", Content: []byte("x")}}); err == nil {
+			t.Errorf("branch %q was allowed", br)
+		}
+	}
+}
+
+func TestCIWorkflowsAndCodeOwnersAreRefused(t *testing.T) {
+	f, b := setup(t)
+	for _, p := range []string{".github/workflows/ci.yml", ".GitHub/workflows/x.yml", "CODEOWNERS", "docs/CODEOWNERS", ".gitmodules"} {
+		_, err := b.OpenPullRequest(t.Context(), "arun", "app", "main", startSHA, "shipyard/s1", "t", "", []Change{{Path: "ok.js", Content: []byte("x")}, {Path: p, Content: []byte("x")}})
+		if err == nil || !strings.Contains(err.Error(), "may not change") {
+			t.Errorf("%s: err = %v", p, err)
+		}
+	}
+	if len(f.calls) != 0 {
+		t.Fatalf("GitHub was called for a refused change: %v", f.calls)
+	}
+}
+
+func TestTooBigChangesAreRefused(t *testing.T) {
+	big := make([]Change, MaxFiles+1)
+	for i := range big {
+		big[i] = Change{Path: "f" + string(rune('a'+i%26)), Content: []byte("x")}
+	}
+	if Check(big) == nil {
+		t.Error("too many files allowed")
+	}
+	if Check([]Change{{Path: "a", Content: make([]byte, MaxFileBytes+1)}}) == nil {
+		t.Error("too large a file allowed")
+	}
+	if Check([]Change{{Path: "../x", Content: []byte("x")}}) == nil {
+		t.Error("a path leaving the repository was allowed")
+	}
+}
+
+func TestNoKeyMeansNoCalls(t *testing.T) {
+	f, b := setup(t)
+	b.Token = ""
+	if _, err := b.CreateRepo(t.Context(), "", "x", ""); err != ErrNoKey {
+		t.Fatalf("err = %v", err)
+	}
+	if len(f.calls) != 0 {
+		t.Fatal("GitHub was called without a key")
+	}
+}
+
+func TestDiffFindsAddedChangedAndDeleted(t *testing.T) {
+	base := tgz(t, tf{name: "repo-sha/README.md", body: "hi"}, tf{name: "repo-sha/src/a.js", body: "1"}, tf{name: "repo-sha/gone.js", body: "x"},
+		tf{name: "repo-sha/node_modules/x/i.js", body: "pkg"}, tf{name: "repo-sha/run.sh", body: "echo"})
+	after := tgz(t, tf{name: "README.md", body: "hi"}, tf{name: "src/a.js", body: "2"}, tf{name: "src/b.js", body: "new"},
+		tf{name: "run.sh", body: "echo", mode: 0o755})
+	changes, err := Diff(base, after)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range changes {
+		s := c.Path
+		if c.Deleted {
+			s += " (deleted)"
+		}
+		if c.Executable {
+			s += " (exec)"
+		}
+		got = append(got, s)
+	}
+	// node_modules in the base is not a deletion: the sandbox leaves installed packages out.
+	if strings.Join(got, ", ") != "gone.js (deleted), run.sh (exec), src/a.js, src/b.js" {
+		t.Fatalf("changes: %v", got)
+	}
+}
+
+func TestTheTokenIsSentOnlyToTheAPI(t *testing.T) {
+	f, b := setup(t)
+	_, _ = b.CreateRepo(t.Context(), "", "x", "")
+	for _, tok := range f.tokens {
+		if tok != "Bearer test-token" {
+			t.Fatalf("token header = %q", tok)
+		}
+	}
+}

@@ -24,8 +24,7 @@ import type {
   StoryRef,
   TestsOutput,
   TraceStep,
-  VerifyOutput,
-} from "../api/outputs";
+  VerifyOutput, ArchitectureOutput } from "../api/outputs";
 
 const GH = "https://github.com/arunks2804";
 const topicOf = (title: string) => title.toLowerCase();
@@ -133,16 +132,32 @@ export function servicesInfo(): ServiceInfo[] {
 
 // ---------- 0 MRD and 1 PRD ----------
 /** The MRD as the template workflow writes it: every section, one checked step at a time. */
-export function mrdFor(title: string, brief: string): MRDOutput {
+/** A market entry for each new market, as the real MRD writes when a run enters markets the product doesn't serve. */
+const entryFor = (market: string) => ({
+  market,
+  localisation: `Receipts in the main languages of ${market}, with local date and number formats.`,
+  payments: `The payment methods most used in ${market}, shown by their local names on the receipt.`,
+  pricing: `Priced in the local currency, at or below what shops in ${market} pay for receipt tools today.`,
+  local_rules: `${market}'s record-keeping and consumer rules for receipts: what a receipt must show and how long it's kept.`,
+  devices: "Most customers open receipts on a phone; keep the email light and readable without images.",
+  local_competitors: ["Local receipt tools", "The payment terminal's own paper receipt"],
+  differences_within: `Big-city shops already send digital receipts; smaller towns in ${market} still mostly print.`,
+  sources: ["S4"],
+});
+
+export function mrdFor(title: string, brief: string, newMarkets: string[] = [], knownPersonas: string[] = []): MRDOutput {
   const legacy = legacyMrdFor(title, brief);
+  const mrd = templatedMrd(title, brief);
+  if (newMarkets.length) mrd.market_entry = { markets: newMarkets.map(entryFor) };
+  for (const p of mrd.personas.personas) p.reused = knownPersonas.includes(p.name);
   return {
     ...legacy,
     // The PRD stage writes the PRD now; the MRD no longer drafts one.
     prd_draft: undefined,
     prd_title: undefined,
     assumptions: undefined,
-    template: { id: "mrd", version: 1 },
-    mrd: templatedMrd(title, brief) as unknown as MRDOutput["mrd"],
+    template: { id: "mrd", version: 2 },
+    mrd: mrd as unknown as MRDOutput["mrd"],
     sources: [...legacy.sources, ...TEMPLATED_SOURCES_EXTRA],
     queries: [...legacy.queries, "online merchants Germany France Netherlands count", "receipt tools pricing small business", "EU e-invoicing rules 2026 merchants"],
   };
@@ -321,7 +336,40 @@ payments-service already publishes a **payment.settled** event. A new consumer i
   };
 }
 
-// ---------- 3 Breakdown ----------
+// ---------- 3 Architecture ----------
+export function architectureFor(title: string, v: number): ArchitectureOutput {
+  const topic = topicOf(title);
+  const d = designFor(title, v);
+  return {
+    doc: `# Architecture: ${title}
+
+## Overview
+payments-service already publishes **payment.settled**. A new consumer in payments-service builds the ${topic} from the payment and the merchant's settings, renders it per language and sends it through the email provider. ledger-service issues a signed, read-only link to the entry.
+
+## Main flows
+1. A payment settles → the consumer reads the merchant's settings → renders → sends → records the delivery.
+2. A merchant opens the delivery log → sees status → resends a failed one.
+
+## Risks
+- Deliverability: a dedicated sending domain with SPF, DKIM and DMARC.
+- Month-end spikes: the consumer scales on queue depth.${v > 1 ? "\n\n## Changed in v2\n- Retries back off for up to 24 hours before a delivery is marked failed." : ""}`,
+    runtime: "python",
+    architecture: d.architecture,
+    decisions: d.decisions,
+    api_changes: d.api_changes,
+    data_model: [
+      { name: "receipt_settings", change: "new", fields: ["merchant_id", "enabled", "logo_url", "languages"], note: "One row per merchant" },
+      { name: "receipt_deliveries", change: "new", fields: ["payment_id", "email", "status", "attempts", "sent_at"], note: "Kept 13 months" },
+    ],
+    goal_map: [
+      { goal: `Customers get a ${topic} within a minute`, covered_by: ["pay", "bus", "mail"] },
+      { goal: "Merchants can check and resend", covered_by: ["dash", "db"] },
+      { goal: "Finance can reconcile from the document", covered_by: ["led"] },
+    ],
+  };
+}
+
+// ---------- 4 Breakdown ----------
 export function breakdownFor(title: string): BreakdownOutput {
   const topic = topicOf(title);
   return {
@@ -591,29 +639,31 @@ export function preflightItems(n: number, ctx: { brief: string; story?: StoryRef
     case 2:
       return [art("prd.approved", "An approved PRD", "PRD v2 approved by priya."), { id: "prd.acceptance", kind: "content", title: "Every requirement has acceptance criteria", status: "pass", blocking: true, owner_role: "pm", evidence: "4 of 4 requirements." }, { id: "catalog.readable", kind: "access", title: "Service catalog is readable", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 catalog-info.yaml files." }, gw];
     case 3:
-      return [art("design.approved", "An approved design", "Design v1 approved by tom.", "tech-lead"), { id: "design.api", kind: "content", title: "API changes are listed", status: "pass", blocking: false, owner_role: "tech-lead", evidence: "4 endpoints." }, gw];
+      return [art("design.approved", "An approved design", "Design v1 approved by dana.", "design-lead"), { id: "catalog.readable", kind: "access", title: "Service catalog is readable", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 catalog-info.yaml files." }, gw];
     case 4:
-      return [art("stories.approved", "Approved stories", "3 stories approved."), { id: "github.read", kind: "access", title: "GitHub can read the Nova repositories", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 of 7 repositories." }, { id: "github.issues", kind: "access", title: "GitHub can create issues", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "Token has issues: write." }];
+      return [art("architecture.approved", "An approved architecture", "Architecture v1 approved by tom.", "tech-lead"), { id: "design.api", kind: "content", title: "API changes are listed", status: "pass", blocking: false, owner_role: "tech-lead", evidence: "4 endpoints." }, gw];
     case 5:
-      return [{ id: "repo.mapped", kind: "artifact", title: "The story is mapped to a service", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `${ctx.story?.id} \u2192 ${svc}.` }, { id: "repo.clone", kind: "access", title: "The repository can be cloned", status: "pass", blocking: true, owner_role: "platform-admin", evidence: `nova-${svc} cloned in 1.4 s.` }, { id: "sandbox.free", kind: "access", title: "A sandbox is free", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "1 of 1 sandbox slots free." }];
+      return [art("stories.approved", "Approved stories", "3 stories approved."), { id: "github.read", kind: "access", title: "GitHub can read the Nova repositories", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "7 of 7 repositories." }, { id: "github.issues", kind: "access", title: "GitHub can create issues", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "Token has issues: write." }];
     case 6:
-      return [{ id: "findings.present", kind: "artifact", title: "Readiness findings to fix", status: "pass", blocking: true, owner_role: "service-owner", evidence: "From stage 5." }, { id: "github.write", kind: "access", title: "GitHub can push branches and open pull requests", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "contents and pull_requests: write." }];
+      return [{ id: "repo.mapped", kind: "artifact", title: "The story is mapped to a service", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `${ctx.story?.id} \u2192 ${svc}.` }, { id: "repo.clone", kind: "access", title: "The repository can be cloned", status: "pass", blocking: true, owner_role: "platform-admin", evidence: `nova-${svc} cloned in 1.4 s.` }, { id: "sandbox.free", kind: "access", title: "A sandbox is free", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "1 of 1 sandbox slots free." }];
     case 7:
+      return [{ id: "findings.present", kind: "artifact", title: "Readiness findings to fix", status: "pass", blocking: true, owner_role: "service-owner", evidence: "From stage 6." }, { id: "github.write", kind: "access", title: "GitHub can push branches and open pull requests", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "contents and pull_requests: write." }];
+    case 8:
       return [
         { id: "story.acceptance", kind: "content", title: "The story has testable acceptance criteria", status: "pass", blocking: true, owner_role: "pm", evidence: "3 criteria, each Given/When/Then." },
         { id: "repo.agents_md", kind: "repo", title: "AGENTS.md tells the agent how to work in the repository", status: "pass", blocking: true, owner_role: "service-owner", evidence: "AGENTS.md (42 lines)." },
         { id: "repo.test_command", kind: "repo", title: "The repository says how to run its tests", status: "pass", blocking: true, owner_role: "service-owner", evidence: "AGENTS.md: `uv run pytest`." },
         { id: "sandbox.free", kind: "access", title: "A sandbox is free", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "1 of 1 sandbox slots free." },
       ];
-    case 8:
-      return [{ id: "pr.open", kind: "artifact", title: "The build pull request is open", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `#${prNo(ctx.story!)}.` }, { id: "repo.coverage", kind: "repo", title: "Coverage can be measured", status: "pass", blocking: false, owner_role: "service-owner", evidence: "pytest-cov in dev dependencies." }];
     case 9:
-      return [{ id: "image.built", kind: "artifact", title: "CI built an image for the pull request", status: "pass", blocking: true, owner_role: "service-owner", evidence: `ghcr.io/arunks2804/nova-${svc}:pr-${prNo(ctx.story!)}.` }, { id: "preview.ns", kind: "access", title: "A preview namespace can be created", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "RBAC allows namespaces preview-*." }];
+      return [{ id: "pr.open", kind: "artifact", title: "The build pull request is open", status: "pass", blocking: true, owner_role: "tech-lead", evidence: `#${prNo(ctx.story!)}.` }, { id: "repo.coverage", kind: "repo", title: "Coverage can be measured", status: "pass", blocking: false, owner_role: "service-owner", evidence: "pytest-cov in dev dependencies." }];
     case 10:
-      return [{ id: "scanners", kind: "access", title: "semgrep, gitleaks and Trivy are available", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "In the sandbox image." }];
+      return [{ id: "image.built", kind: "artifact", title: "CI built an image for the pull request", status: "pass", blocking: true, owner_role: "service-owner", evidence: `ghcr.io/arunks2804/nova-${svc}:pr-${prNo(ctx.story!)}.` }, { id: "preview.ns", kind: "access", title: "A preview namespace can be created", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "RBAC allows namespaces preview-*." }];
     case 11:
-      return [{ id: "ci.present", kind: "repo", title: "The repository runs CI on pull requests", status: "pass", blocking: false, owner_role: "service-owner", evidence: "ci.yml." }, { id: "github.merge", kind: "access", title: "GitHub can merge after approval", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "pull_requests: write." }];
+      return [{ id: "scanners", kind: "access", title: "semgrep, gitleaks and Trivy are available", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "In the sandbox image." }];
     case 12:
+      return [{ id: "ci.present", kind: "repo", title: "The repository runs CI on pull requests", status: "pass", blocking: false, owner_role: "service-owner", evidence: "ci.yml." }, { id: "github.merge", kind: "access", title: "GitHub can merge after approval", status: "pass", blocking: true, owner_role: "platform-admin", evidence: "pull_requests: write." }];
+    case 13:
       return [{ id: "ns.staging", kind: "access", title: "nova-staging namespace exists", status: "pass", blocking: true, owner_role: "sre", evidence: "Found." }, { id: "ns.prod", kind: "access", title: "nova-prod namespace exists", status: "pass", blocking: true, owner_role: "sre", evidence: "Found." }, { id: "chart.values", kind: "repo", title: "Helm values for the service", status: "pass", blocking: true, owner_role: "service-owner", evidence: "deploy/values.yaml." }];
     default:
       return [{ id: "metrics", kind: "access", title: "Prometheus has the service's metrics", status: "pass", blocking: true, owner_role: "sre", evidence: "http_requests_total, latency histogram." }, { id: "smoke.defined", kind: "content", title: "Smoke tests are defined", status: "pass", blocking: false, owner_role: "service-owner", evidence: "3 smoke tests from the acceptance criteria." }];
@@ -624,9 +674,9 @@ export const ASK_ANSWERS: Record<number, string> = {
   0: "The competitor list comes from sources S5 and S6. Mollie has no source, so treat its gap as unverified.",
   1: "Languages block design because the receipt templates, the translation workflow and the locale field on the payment all depend on it. If you answer \u201cEnglish only for now\u201d, design can start today.",
   2: "Rendering stays in payments-service (ADR-2) because a new service needs its own repo, pipeline and on-call. If volume grows past ~50 receipts a second, split it out.",
-  3: "S2 comes first because S1 reads the merchant's settings; without them S1 can't decide whether to send.",
-  4: "ledger-service was chosen for S3 because its catalog-info.yaml says it records every payment and refund, and it already exposes entries by id.",
-  7: "The consumer checks settings first so a merchant with receipts off never triggers a template render or a provider call.",
+  4: "S2 comes first because S1 reads the merchant's settings; without them S1 can't decide whether to send.",
+  5: "ledger-service was chosen for S3 because its catalog-info.yaml says it records every payment and refund, and it already exposes entries by id.",
+  8: "The consumer checks settings first so a merchant with receipts off never triggers a template render or a provider call.",
 };
 export const askAnswer = (n: number) => ASK_ANSWERS[n] ?? "The agent followed the story's acceptance criteria and the repository's AGENTS.md. The Trace tab shows each step it took.";
 
@@ -661,7 +711,7 @@ export function insights(): Insights {
       { label: "Agent cost this week", value: "$4.82", delta: "+$0.61", good: false, hint: "All providers" },
     ],
     runs_per_day: days.map((day, i) => ({ day, completed: [3, 4, 2, 5, 6, 1, 0][i], running: [1, 2, 2, 1, 3, 0, 1][i], blocked: [1, 0, 1, 2, 1, 0, 0][i] })),
-    time_by_stage: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].map((stage) => ({ stage, agent_minutes: [1.2, 0.4, 1.6, 0.5, 0.3, 0.9, 2.3, 5.2, 2, 2.8, 1.5, 4, 1.3, 2.2][stage], waiting_minutes: [22, 95, 64, 30, 0, 0, 180, 0, 0, 0, 0, 120, 45, 0][stage] })),
+    time_by_stage: [0, 1, 2].map((stage) => ({ stage, agent_minutes: [1.2, 0.4, 1.6][stage], waiting_minutes: [22, 95, 64][stage] })),
     blockers: [
       { item: "The brief says who has the problem", agent: "Research Agent", count: 6, owner: "pm" },
       { item: "The repository says how to run its tests", agent: "Coding Agent", count: 5, owner: "service-owner" },
@@ -688,7 +738,7 @@ export function settings(): Settings {
       { name: "OpenAI", models: ["gpt-5.2-mini"], status: "missing", secret: "agentready-openai" },
     ],
     github: { connected: true, account: "arunks2804", repos: SERVICES.map((s) => `nova-${s.name}`), scopes: ["contents: write", "pull_requests: write", "issues: write", "actions: read", "workflows: write"], secret: "agentready-github" },
-    defaults: { mode: "review", autopilot_promotes: false, autopilot_merges: true, budget_usd: 2, sandbox_minutes: 20 },
+    defaults: { mode: "review", autopilot_promotes: false, autopilot_merges: true, sandbox_minutes: 20 },
     people: [
       { name: "priya", email: "priya@nova.test", roles: ["pm"] },
       { name: "tom", email: "tom@nova.test", roles: ["tech-lead"] },

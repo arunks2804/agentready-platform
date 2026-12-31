@@ -5,7 +5,7 @@ from sqlalchemy.pool import StaticPool
 
 from model_gateway.catalog import load_catalog
 from model_gateway.main import create_app
-from model_gateway.providers import Completion, Cooldowns, ProviderError, RateLimited, TooLarge
+from model_gateway.providers import Completion, Cooldowns, ProviderError, ProviderTimeout, RateLimited, TooLarge
 from model_gateway.registry import Registry
 
 
@@ -27,6 +27,10 @@ class FakeBackend:
             raise TooLarge("RateLimitError: Request too large for model")
         if b == "error":
             raise ProviderError("APIError: 500")
+        if b == "crash":
+            raise RuntimeError("something nobody expected")
+        if b == "slow":
+            raise ProviderTimeout("Timeout: no answer within 120s")
         return Completion(
             content=f"<think>hidden</think>reply from {model.name}", prompt_tokens=100, completion_tokens=50
         )

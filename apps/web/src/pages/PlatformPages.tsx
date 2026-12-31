@@ -26,6 +26,7 @@ import { ago, money, plural } from "../format";
 import { useSession } from "../session";
 import { stageName, STAGES } from "../stages";
 import { useToast } from "../toast";
+import { BudgetSection } from "./BudgetSection";
 import { ConnectionsSection } from "./ConnectionsSection";
 
 function PageHead({ eyebrow, title, children }: { eyebrow: string; title: string; children?: React.ReactNode }) {
@@ -49,11 +50,11 @@ function Loadingish() {
 
 // ---------- Backlog ----------
 const COLUMNS: { key: string; label: string; stages: number[]; hint: string }[] = [
-  { key: "planned", label: "Planned", stages: [3, 4], hint: "Broken down, not started" },
-  { key: "ready", label: "Readiness", stages: [5, 6], hint: "Repository checked and fixed" },
-  { key: "build", label: "Building", stages: [7, 8, 9, 10], hint: "Code, tests, QA, security" },
-  { key: "merge", label: "Merging", stages: [11], hint: "Waiting for CI and the owner" },
-  { key: "ship", label: "Shipping", stages: [12, 13], hint: "Staging, production, watch" },
+  { key: "planned", label: "Planned", stages: [4, 5], hint: "Broken down, not started" },
+  { key: "ready", label: "Readiness", stages: [6, 7], hint: "Repository checked and fixed" },
+  { key: "build", label: "Coding", stages: [8, 9, 10, 11], hint: "Code, tests, QA, security" },
+  { key: "merge", label: "Merging", stages: [12], hint: "CI builds it, then the owner merges" },
+  { key: "ship", label: "Shipping", stages: [13, 14], hint: "Staging, production, watch" },
 ];
 
 export function BacklogPage() {
@@ -63,10 +64,10 @@ export function BacklogPage() {
   const all = q.data ?? [];
   const services = [...new Set(all.map((s) => s.service))].sort();
   const items = all.filter((s) => svc === "all" || s.service === svc);
-  const delivered = items.filter((s) => s.stage === 13 && s.status === "done");
-  const planned = (s: StoryItem) => s.stage <= 5 && s.status === "pending";
+  const delivered = items.filter((s) => s.stage === 14 && s.status === "done");
+  const planned = (s: StoryItem) => s.stage <= 6 && s.status === "pending";
   const col = (c: (typeof COLUMNS)[number]) =>
-    items.filter((s) => (c.key === "planned" ? planned(s) : c.stages.includes(s.stage) && !planned(s)) && !(s.stage === 13 && s.status === "done"));
+    items.filter((s) => (c.key === "planned" ? planned(s) : c.stages.includes(s.stage) && !planned(s)) && !(s.stage === 14 && s.status === "done"));
   return (
     <div className="page page-wide">
       <PageHead eyebrow="Backlog" title="Every story, wherever it is">
@@ -478,10 +479,11 @@ export function SettingsPage() {
   const s = q.data;
   return (
     <div className="page">
-      <PageHead eyebrow="Settings" title="Connections, models and defaults">
+      <PageHead eyebrow="Settings" title="Connections, spending and defaults">
         Keys are write-only: add one once and it goes into a cluster secret that only the service using it can read.
       </PageHead>
       <ConnectionsSection />
+      <BudgetSection />
       {q.isError ? (
         <ErrorBox error={q.error} />
       ) : !s ? (
@@ -536,7 +538,7 @@ export function SettingsPage() {
                 ))}
               </div>
               <div className="tiny muted" style={{ marginTop: 8 }}>
-                Token permissions: {s.github.scopes.join(", ")}. Merges happen only after a service owner approves in the inbox.
+                Token permissions: {s.github.scopes.join(", ")}. Merges happen only after a service owner approves it.
               </div>
             </div>
           </section>
@@ -567,10 +569,6 @@ export function SettingsPage() {
                   Autopilot promotes to production
                   <small>Off: an SRE approves every production deploy.</small>
                 </span>
-              </label>
-              <label>
-                <span>Budget per run (USD)</span>
-                <input className="input" type="number" min={0} step={1} disabled={!admin || save.isPending} defaultValue={s.defaults.budget_usd} onBlur={(e) => Number(e.target.value) !== s.defaults.budget_usd && save.mutate({ budget_usd: Number(e.target.value) })} />
               </label>
               <label>
                 <span>Sandbox time limit (minutes)</span>

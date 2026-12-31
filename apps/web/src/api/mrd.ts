@@ -23,6 +23,11 @@ export interface Persona {
   name: string; role: string; age_range: string; location: string; segment: string; type: "buyer" | "user" | "both" | "consumer";
   goals: string[]; frustrations: string[]; day_in_life: string; tools: string[]; decides_and_buys: string; success: string;
   quote: string; sources: string[]; assumptions: string[];
+  reused?: boolean; // one of the product's earlier personas
+}
+export interface MarketEntryItem {
+  market: string; localisation: string; payments: string; pricing: string; local_rules: string; devices: string;
+  local_competitors: string[]; differences_within: string; sources: string[];
 }
 export interface TemplatedMRD {
   summary: string;
@@ -35,6 +40,7 @@ export interface TemplatedMRD {
   differentiation: { points: { text: string; segment: string; beats: string[]; sources: string[] }[] };
   business_model: { who_pays: string; pricing_model: string; price_points: string[]; revenue_streams: string[]; rationale: Claim };
   go_to_market: { channels: { segment: string; channels: string[]; first_step: string }[] };
+  market_entry?: { markets: MarketEntryItem[] }; // only for runs entering new markets
   regulation: { relevant: boolean; items: { rule: string; region: string; impact: string; sources: string[] }[]; not_relevant_why: string };
   risks: { risks: { risk: string; likelihood: "low" | "medium" | "high"; impact: "low" | "medium" | "high"; mitigation: string; sources: string[] }[] };
   success_measures: { measures: { metric: string; target: string; timeframe: string; why: string }[] };
@@ -57,6 +63,7 @@ export const MRD_SECTION_TITLES: [string, string][] = [
   ["differentiation", "How we win"],
   ["business_model", "Business model and pricing"],
   ["go_to_market", "Go-to-market"],
+  ["market_entry", "Market entry by region"],
   ["regulation", "Rules and regulation"],
   ["risks", "Risks"],
   ["success_measures", "Success measures"],

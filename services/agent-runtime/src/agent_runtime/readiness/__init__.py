@@ -14,7 +14,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 
-from ..gateway import GatewayClient, GatewayError
+from ..gateway import BudgetReached, GatewayClient, GatewayError
 from ..prd_sections import mrd_of, prd_markdown
 from ..runner import AgentOutputError, run_json_agent
 from ..schemas import Judgement
@@ -149,6 +149,13 @@ async def _prd_present(ctx: Context, _req: dict) -> tuple[bool, str]:
     p = ctx.prd_text().strip()
     if not p and ctx.stage == 1 and mrd_of(ctx.stage_output(0)):
         return True, "The PRD will be written from the MRD."
+    if (
+        not p
+        and ctx.stage == 1
+        and ctx.inputs.get("start_from") == "brief"
+        and str(ctx.inputs.get("brief") or "").strip()
+    ):
+        return True, "The PRD will be written straight from the idea."
     return bool(
         p
     ), f"PRD has {len(p.split())} words." if p else "There is no PRD: none was supplied and none was drafted."
@@ -269,6 +276,8 @@ async def preflight(spec: Spec, ctx: Context) -> Report:
                 if fn is None:
                     raise SpecError(f"no readiness check named {req['id']}")
                 ok, item.evidence = await fn(ctx, req)
+        except BudgetReached:
+            raise  # a spending limit stops the stage; it isn't a gap in the inputs
         except (GatewayError, AgentOutputError) as e:
             ok, item.evidence = False, f"Could not check: {e}"
         if not ok:

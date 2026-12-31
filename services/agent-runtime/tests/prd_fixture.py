@@ -129,7 +129,12 @@ PRD_SECTIONS = {
                 ("privacy", "Emails used only for receipts", "No marketing use, 6-year retention", ""),
                 ("accessibility", "Receipts and dashboard work with screen readers", "WCAG 2.2 AA", ""),
                 ("scale", "Busy shops", "1,000 receipts an hour per shop", ""),
-                ("localisation", "", "", "UK and English only at launch"),
+                (
+                    "localisation",
+                    "Receipts in English; in India also Hindi, amounts in rupees",
+                    "English and Hindi",
+                    "",
+                ),
                 ("compatibility", "Works in common email apps", "Gmail, Outlook and Apple Mail", ""),
             ]
         ],

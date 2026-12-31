@@ -85,3 +85,13 @@ func TestVerifyRejects(t *testing.T) {
 func TestAdminHasEveryRole(t *testing.T) {
 	require.True(t, User{Roles: []string{"platform-admin"}}.Has("sre"))
 }
+
+func TestReadOnlyIgnoresKeycloakDefaultRoles(t *testing.T) {
+	kc := []string{"default-roles-agentready", "offline_access", "uma_authorization"}
+	require.True(t, User{Roles: append([]string{"viewer"}, kc...)}.ReadOnly(), "a viewer with Keycloak's own roles is still read-only")
+	require.True(t, User{Roles: kc}.ReadOnly(), "no working role means read-only")
+	require.True(t, User{}.ReadOnly())
+	require.False(t, User{Roles: append([]string{"pm"}, kc...)}.ReadOnly())
+	require.False(t, User{Roles: []string{"viewer", "design-lead"}}.ReadOnly())
+	require.False(t, User{Roles: []string{"platform-admin"}}.ReadOnly())
+}

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +53,13 @@ func (f *fakeStore) CreateRun(_ context.Context, n db.NewRun) (db.Run, error) {
 	return r, nil
 }
 func (f *fakeStore) MarkRunFailed(_ context.Context, id, _ string) error { f.failed = id; return nil }
-func (f *fakeStore) ListRuns(context.Context, int) ([]db.Run, error)     { return nil, nil }
+func (f *fakeStore) ListRuns(context.Context, int) ([]db.Run, error) {
+	out := []db.Run{}
+	for _, r := range f.runs {
+		out = append(out, r.Run)
+	}
+	return out, nil
+}
 func (f *fakeStore) GetRun(_ context.Context, id string) (db.RunDetail, error) {
 	r, ok := f.runs[id]
 	if !ok {
@@ -212,6 +219,52 @@ func TestCreateRunFromIdea(t *testing.T) {
 	require.Equal(t, "autopilot", or.started[0].Mode)
 }
 
+func TestCreateRunStraightToThePRDKeepsItsScope(t *testing.T) {
+	st, or, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "WhatsApp receipts", "start_from": "brief",
+		"brief": "Merchants want to send receipts by WhatsApp", "product_id": "merchant-dashboard", "goal_id": "trust",
+		"markets": []string{"India", " india ", "UK"}, "origin": map[string]any{"run_id": runID, "note": "Suggested in a chat"}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Equal(t, "brief", or.started[0].StartFrom)
+	var scope struct {
+		Kind string `json:"kind"`
+		Goal struct {
+			ID, Title string
+		} `json:"goal"`
+		Markets []string `json:"markets"`
+		Origin  struct {
+			RunID string `json:"run_id"`
+		} `json:"origin"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[0].Scope, &scope))
+	require.Equal(t, "feature", scope.Kind, "an existing product's run defaults to a feature")
+	require.Equal(t, "Merchants trust us with their money", scope.Goal.Title, "the goal is copied in")
+	require.Equal(t, []string{"India", "UK"}, scope.Markets, "markets are trimmed and de-duplicated")
+	require.Equal(t, runID, scope.Origin.RunID)
+}
+
+func TestARunForANewProductIsAProductByDefault(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Bloomwell", "start_from": "idea", "brief": "A wellness app for busy parents", "product_id": "bloomwell-app"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var sc struct {
+		Kind        string `json:"kind"`
+		GoalOptions []struct {
+			ID string `json:"id"`
+		} `json:"goal_options"`
+		Principles []companyGoal `json:"principles"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[0].Scope, &sc))
+	require.Equal(t, "product", sc.Kind)
+	require.Len(t, sc.GoalOptions, 5, "with no goal chosen, the agents get the company's goals to pick from")
+	require.Len(t, sc.Principles, 3, "engineering goals are the bar every run meets, not options")
+
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Push", "start_from": "idea", "brief": "Cut support costs by a third", "kind": "initiative"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(st.created[1].Scope, &sc))
+	require.Equal(t, "initiative", sc.Kind)
+}
+
 func TestCreateRunNeedsPMRole(t *testing.T) {
 	_, or, h := setup()
 	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs", "viewer", map[string]any{"title": "x", "prd": "y"}).Code)
@@ -221,14 +274,18 @@ func TestCreateRunNeedsPMRole(t *testing.T) {
 func TestCreateRunValidation(t *testing.T) {
 	_, or, h := setup()
 	for name, body := range map[string]any{
-		"no title":        map[string]any{"title": "", "prd": "x"},
-		"no prd":          map[string]any{"title": "t", "prd": "  "},
-		"short brief":     map[string]any{"title": "t", "start_from": "idea", "brief": "short"},
-		"bad start":       map[string]any{"title": "t", "start_from": "dream", "prd": "x"},
-		"bad mode":        map[string]any{"title": "t", "prd": "x", "mode": "yolo"},
-		"bad stage":       map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{99}},
-		"duplicate stage": map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{1, 1}},
-		"unknown field":   map[string]any{"title": "t", "prd": "x", "evil": true},
+		"title too long":   map[string]any{"title": strings.Repeat("x", 201), "prd": "x"},
+		"no prd":           map[string]any{"title": "t", "prd": "  "},
+		"short brief":      map[string]any{"title": "t", "start_from": "idea", "brief": "short"},
+		"bad start":        map[string]any{"title": "t", "start_from": "dream", "prd": "x"},
+		"brief, no idea":   map[string]any{"title": "t", "start_from": "brief", "brief": " "},
+		"bad kind":         map[string]any{"title": "t", "prd": "x", "kind": "epic"},
+		"unknown goal":     map[string]any{"title": "t", "prd": "x", "goal_id": "world-peace"},
+		"too many markets": map[string]any{"title": "t", "prd": "x", "markets": []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k"}},
+		"bad mode":         map[string]any{"title": "t", "prd": "x", "mode": "yolo"},
+		"bad stage":        map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{99}},
+		"duplicate stage":  map[string]any{"title": "t", "prd": "x", "mode": "custom", "pause_after": []int{1, 1}},
+		"unknown field":    map[string]any{"title": "t", "prd": "x", "evil": true},
 	} {
 		require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs", "pm", body).Code, name)
 	}
@@ -249,7 +306,7 @@ func TestGetRunAndStage(t *testing.T) {
 	rec := do(h, "GET", "/v1/runs/"+runID+"/stages/1", "viewer", nil)
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Contains(t, rec.Body.String(), `"versions":[]`)
-	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/14", "viewer", nil).Code)
+	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/15", "viewer", nil).Code)
 	require.Equal(t, http.StatusOK, do(h, "GET", "/v1/runs/"+runID+"/stages/1/versions/1", "viewer", nil).Code)
 	require.Equal(t, http.StatusNotFound, do(h, "GET", "/v1/runs/"+runID+"/stages/1/versions/7", "viewer", nil).Code)
 }
@@ -266,8 +323,10 @@ func TestStageEventPermissionsAndValidation(t *testing.T) {
 	st, or, h := setup()
 	path := "/v1/runs/" + runID + "/stages/2/events"
 	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "viewer", map[string]any{"kind": "change", "text": "x"}).Code)
-	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "tl", map[string]any{"kind": "change", "text": "x"}).Code, "tech lead owns design")
-	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs/"+runID+"/stages/12/events", "tl", map[string]any{"kind": "change", "text": "x"}).Code, "deploy belongs to sre")
+	require.Equal(t, http.StatusAccepted, do(h, "POST", path, "dl", map[string]any{"kind": "change", "text": "x"}).Code, "the design lead owns design")
+	require.Equal(t, http.StatusForbidden, do(h, "POST", path, "tl", map[string]any{"kind": "change", "text": "x"}).Code, "design isn't the tech lead's")
+	require.Equal(t, http.StatusAccepted, do(h, "POST", "/v1/runs/"+runID+"/stages/3/events", "tl", map[string]any{"kind": "change", "text": "x"}).Code, "the tech lead owns architecture")
+	require.Equal(t, http.StatusForbidden, do(h, "POST", "/v1/runs/"+runID+"/stages/13/events", "tl", map[string]any{"kind": "change", "text": "x"}).Code, "deploy belongs to sre")
 	for name, body := range map[string]any{
 		"empty change": map[string]any{"kind": "change"},
 		"bad kind":     map[string]any{"kind": "delete", "text": "x"},
@@ -279,7 +338,7 @@ func TestStageEventPermissionsAndValidation(t *testing.T) {
 	}
 	st.runs[runID] = db.RunDetail{Run: db.Run{ID: runID, Status: "completed"}}
 	require.Equal(t, http.StatusConflict, do(h, "POST", path, "pm", map[string]any{"kind": "change", "text": "x"}).Code)
-	require.Len(t, or.signals, 1)
+	require.Len(t, or.signals, 2)
 }
 
 func TestEditAndAnswerAndResolve(t *testing.T) {
@@ -389,6 +448,37 @@ func TestCreateRunKeepsAProductSnapshot(t *testing.T) {
 	require.Nil(t, st.created[len(st.created)-1].Product)
 }
 
+func TestTheSnapshotCarriesTheDesignBriefAndDecisions(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Streaks", "prd": "# PRD", "product_id": "bloomwell-app"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var snap struct {
+		Brief map[string]string `json:"design_brief"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[len(st.created)-1].Product, &snap))
+	require.Equal(t, "Gentle, warm, encouraging", snap.Brief["feel"])
+	require.Contains(t, snap.Brief["avoid"], "diet-culture")
+
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Points", "prd": "# PRD", "product_id": "loyalty"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var snap2 struct {
+		Decisions []productDecision `json:"decisions"`
+		Brief     map[string]string `json:"design_brief"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[len(st.created)-1].Product, &snap2))
+	require.Len(t, snap2.Decisions, 1)
+	d := snap2.Decisions[0]
+	require.Equal(t, "proposed", d.Status, "nobody chose yet, so it's the recommendation, marked open")
+	require.Equal(t, "Use Nova Merchant v2", d.Choice)
+	require.Nil(t, snap2.Brief, "no design system, no brief")
+
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/products/loyalty/decisions/d-loyalty-ds", "pm", map[string]any{"option": "new"}).Code)
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "Points 2", "prd": "# PRD", "product_id": "loyalty"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.NoError(t, json.Unmarshal(st.created[len(st.created)-1].Product, &snap2))
+	require.Equal(t, productDecision{Question: d.Question, Status: "decided", Choice: "A new consumer design system", Why: d.Why, By: "priya", Option: "new"}, snap2.Decisions[0])
+}
+
 func TestRunningStageShowsWhatTheAgentIsDoing(t *testing.T) {
 	st, or, h := setup()
 	path := "/v1/runs/" + runID + "/stages/1"
@@ -397,4 +487,54 @@ func TestRunningStageShowsWhatTheAgentIsDoing(t *testing.T) {
 	st.stage.Status = "running"
 	rec := do(h, "GET", path, "viewer", nil)
 	require.Contains(t, rec.Body.String(), `"progress":{"attempt":2,"max_attempts":3,"try":2,"tries":2,"note":"answer cut off"}`)
+}
+
+func TestTheTitleIsOptional(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"start_from": "idea", "brief": "let merchants send a branded receipt by email. Support re-sends them today."})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Equal(t, "Let merchants send a branded receipt by email", st.created[len(st.created)-1].Title)
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"prd": "# PRD: Depot heatmap\n\nBody"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Equal(t, "Depot heatmap", st.created[len(st.created)-1].Title)
+}
+
+func TestTypedGoalsByCategory(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "t", "prd": "x", "goals": []map[string]any{
+		{"category": "customers", "text": "Fewer receipt tickets", "main": true},
+		{"category": "business", "text": "More repeat buyers"},
+		{"category": "trust", "text": "  "},
+	}})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	var sc struct {
+		Goals []runGoal   `json:"goals"`
+		Goal  companyGoal `json:"goal"`
+	}
+	require.NoError(t, json.Unmarshal(st.created[len(st.created)-1].Scope, &sc))
+	require.Len(t, sc.Goals, 2, "blank goals are dropped")
+	require.Equal(t, "Fewer receipt tickets", sc.Goal.Title)
+	for name, goals := range map[string]any{
+		"bad category": []map[string]any{{"category": "vibes", "text": "x"}},
+		"two mains":    []map[string]any{{"category": "business", "text": "a", "main": true}, {"category": "customers", "text": "b", "main": true}},
+	} {
+		require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "t", "prd": "x", "goals": goals}).Code, name)
+	}
+}
+
+func TestAChangeRevisesTheFeaturesApprovedPRD(t *testing.T) {
+	st, _, h := setup()
+	st.runs[runID] = db.RunDetail{Run: db.Run{ID: runID, Title: "Branded receipts", Status: "completed"}, Stages: []db.Stage{{Number: 1, ApprovedVersion: 1}}}
+	rec := do(h, "POST", "/v1/runs", "pm", map[string]any{"kind": "change", "feature": runID, "brief": "Add the receipt number"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	n := st.created[len(st.created)-1]
+	require.Equal(t, "Change to Branded receipts", n.Title)
+	require.Equal(t, "prd", n.StartFrom)
+	require.Equal(t, `{"a":1}`, n.PRD, "the approved PRD version is the starting PRD")
+	require.Contains(t, string(n.Scope), `"feature":"`+runID+`"`)
+
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs", "pm", map[string]any{"kind": "change", "feature": runID, "brief": " "}).Code, "say what changes")
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs", "pm", map[string]any{"kind": "change", "feature": "nope", "brief": "x"}).Code)
+	st.runs[runID] = db.RunDetail{Run: db.Run{ID: runID, Title: "Draft"}, Stages: []db.Stage{{Number: 1}}}
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs", "pm", map[string]any{"kind": "change", "feature": runID, "brief": "x"}).Code, "no approved PRD yet")
 }

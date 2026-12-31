@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Stage } from "../api/client";
-import { STAGES } from "../stages";
+import { COMING_SOON, LAST_LIVE, STAGES } from "../stages";
 
 type Tone = "sage" | "honey" | "rose" | "lav" | "stone" | "grad";
 const STATUS: Record<string, { label: string; tone: Tone; Icon: LucideIcon }> = {
@@ -65,9 +65,9 @@ export function Avatar({ name, ring = false, size = 28 }: { name: string; ring?:
 
 export const GROUPS = [
   { label: "Discover", from: 0, span: 2 },
-  { label: "Plan", from: 2, span: 3 },
-  { label: "Build · per story", from: 5, span: 7 },
-  { label: "Ship", from: 12, span: 2 },
+  { label: "Plan", from: 2, span: 4 },
+  { label: "Build · per story", from: 6, span: 7 },
+  { label: "Ship", from: 13, span: 2 },
 ];
 
 const RING_ICON: Record<string, LucideIcon> = { done: Check, rejected: X, failed: X, stale: RotateCcw, needs_input: CircleHelp };
@@ -104,7 +104,7 @@ export function Rail({ stages, selected, onSelect }: { stages: Stage[]; selected
       <div>
         <div className="rail-groups" aria-hidden>
           {GROUPS.map((g) => (
-            <div key={g.label} className="rail-group" style={{ gridColumn: `${g.from + 1} / span ${g.span}` }}>
+            <div key={g.label} className={`rail-group${STAGES.slice(g.from, g.from + g.span).some((d) => d.live) ? "" : " soon"}`} style={{ gridColumn: `${g.from + 1} / span ${g.span}` }}>
               {g.label}
             </div>
           ))}
@@ -113,13 +113,16 @@ export function Rail({ stages, selected, onSelect }: { stages: Stage[]; selected
           {nodes.map((s) => {
             const Icon = RING_ICON[s.status];
             const live = ["running", "checking"].includes(s.status);
-            const label = s.status === "partial" ? `${s.done} of ${s.total} stories done` : meta(s.status).label;
+            const soon = !STAGES[s.number].live;
+            const label = soon ? "coming soon" : s.status === "partial" ? `${s.done} of ${s.total} stories done` : meta(s.status).label;
             return (
               <li key={s.number} style={{ display: "contents" }}>
                 <button
                   type="button"
-                  className={`node n-${s.status}${selected === s.number ? " sel" : ""}${s.number <= reached ? " reached" : ""}${s.status === "pending" ? " future" : ""}`}
+                  className={`node n-${s.status}${selected === s.number ? " sel" : ""}${s.number <= reached ? " reached" : ""}${s.status === "pending" ? " future" : ""}${soon ? " soon" : ""}`}
                   onClick={() => onSelect?.(s.number)}
+                  disabled={soon}
+                  title={soon ? COMING_SOON : undefined}
                   aria-current={selected === s.number ? "step" : undefined}
                   aria-label={`Stage ${s.number}, ${STAGES[s.number].name}: ${label}`}
                 >
@@ -127,6 +130,7 @@ export function Rail({ stages, selected, onSelect }: { stages: Stage[]; selected
                     <span className="ring-in">{live ? <Sparkles aria-hidden /> : Icon ? <Icon aria-hidden /> : s.number}</span>
                   </span>
                   <span className="node-name">{s.name}</span>
+                  {soon && <span className="node-soon">Soon</span>}
                   {s.total > 1 ? (
                     <span className="node-ver num">
                       {s.done}/{s.total}
@@ -158,8 +162,8 @@ export function StatusDot({ status }: { status: string }) {
 /** A compact progress strip for run cards and lists. */
 export function MiniRail({ current, status }: { current: number; status: string }) {
   return (
-    <div className="mini" aria-label={`Stage ${current} of 13`} role="img">
-      {Array.from({ length: 14 }, (_, i) => {
+    <div className="mini" aria-label={`Stage ${current + 1} of ${LAST_LIVE + 1}`} role="img">
+      {Array.from({ length: LAST_LIVE + 1 }, (_, i) => {
         const cls = i < current || (i === current && status === "completed") ? "done" : i === current ? (["needs_input", "rejected", "failed"].includes(status) ? "block" : "now") : "";
         return <i key={i} className={cls} />;
       })}

@@ -1,0 +1,149 @@
+# Sandboxes (ADR 0005): agent-written code runs here, one short-lived pod per task, created only by
+# sandbox-controller. The namespace enforces Kubernetes' strictest pod rules ("restricted"), and its network rules let
+# a sandbox talk to nothing but the package proxy, and be reached only by agent-runtime and pipeline-worker.
+{{- $sc := index .Values "sandbox-controller" }}
+{{- $ns := .Values.sandboxes.namespace }}
+{{- $private := list "10.0.0.0/8" "172.16.0.0/12" "192.168.0.0/16" "169.254.0.0/16" "127.0.0.0/8" "100.64.0.0/10" }}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ $ns }}
+  labels:
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/warn: restricted
+---
+# Caps for the whole namespace, whatever the controller asks for: at most a few pods and 3 GB of memory
+# (docs/PRD.md §8.2).
+apiVersion: v1
+kind: ResourceQuota
+metadata:
+  name: sandboxes
+  namespace: {{ $ns }}
+spec:
+  hard:
+    pods: "4"
+    limits.memory: 3Gi
+    limits.cpu: "3"
+    limits.ephemeral-storage: 6Gi
+    services: "1"
+    secrets: "0"
+    configmaps: "1"
+    persistentvolumeclaims: "0"
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: {{ $ns }}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress, Egress]
+---
+# A sandbox: reached only by agent-runtime (tool calls) and pipeline-worker (loading and collecting the code);
+# it reaches only DNS and the package proxy. No internet, no cluster, no computer.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: sandbox
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: sandbox }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: {{ .Release.Namespace }} } }
+          podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [agent-runtime, pipeline-worker] }
+      ports:
+        - { port: 7070 }
+  egress:
+    - to:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: package-proxy } }
+      ports:
+        - { port: 3128 }
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+---
+# The package proxy: reached only by sandboxes; it reaches package registries (public addresses on 443) only, and
+# checks each host against its list itself.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: package-proxy
+  namespace: {{ $ns }}
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: package-proxy }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app.kubernetes.io/name: sandbox } }
+      ports:
+        - { port: 3128 }
+  egress:
+    - to:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { k8s-app: kube-dns } }
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    - to:
+        - ipBlock: { cidr: 0.0.0.0/0, except: {{ toJson $private }} }
+      ports:
+        - { port: 443 }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: package-proxy
+  namespace: {{ $ns }}
+  labels: { app.kubernetes.io/name: package-proxy, app.kubernetes.io/part-of: agentready }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: package-proxy }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: package-proxy, app.kubernetes.io/part-of: agentready }
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: proxy
+          image: "{{ $sc.image.repository }}:{{ $sc.image.tag }}"
+          imagePullPolicy: {{ $sc.image.pullPolicy | default "IfNotPresent" }}
+          args: [proxy]
+          ports:
+            - { name: proxy, containerPort: 3128 }
+          readinessProbe:
+            httpGet: { path: /healthz, port: proxy }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 10m, memory: 16Mi, ephemeral-storage: 16Mi }
+            limits: { cpu: 500m, memory: 64Mi, ephemeral-storage: 64Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            runAsNonRoot: true
+            capabilities: { drop: [ALL] }
+            seccompProfile: { type: RuntimeDefault }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: package-proxy
+  namespace: {{ $ns }}
+spec:
+  selector: { app.kubernetes.io/name: package-proxy }
+  ports:
+    - { name: proxy, port: 3128, targetPort: proxy }

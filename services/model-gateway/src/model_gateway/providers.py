@@ -30,6 +30,10 @@ class ProviderError(Exception):
     """Any other provider failure."""
 
 
+class ProviderTimeout(ProviderError):
+    """The model gave no answer in time. The gateway rests it for a while instead of trying it again at once."""
+
+
 class TooLarge(ProviderError):
     """The request is too big for this model (its context or per-request limit). Only this model is skipped."""
 
@@ -79,7 +83,7 @@ class LiteLLMBackend:
             # Hard cap per model, so a slow provider can't use up the caller's whole budget.
             r = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout + 5)
         except TimeoutError:
-            raise ProviderError(f"Timeout: no answer within {timeout:.0f}s") from None
+            raise ProviderTimeout(f"Timeout: no answer within {timeout:.0f}s") from None
         except Exception as e:  # noqa: BLE001 — normalise every provider failure
             msg = _safe(e)
             # Groq reports "request too large" as a rate limit, but waiting won't help: only this model can't take it.

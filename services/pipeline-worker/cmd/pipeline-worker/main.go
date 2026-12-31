@@ -11,6 +11,8 @@ import (
 	"go.temporal.io/sdk/worker"
 
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/activities"
+	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/gitbroker"
+	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/sandbox"
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/store"
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/workflows"
 )
@@ -45,7 +47,17 @@ func run(logger *slog.Logger) error {
 	w.RegisterWorkflow(workflows.RunWorkflow)
 	w.RegisterWorkflow(workflows.AskWorkflow)
 	w.RegisterWorkflow(workflows.AgentTaskWorkflow)
-	w.RegisterActivity(&activities.Activities{Store: &store.Store{DB: pool}})
+	w.RegisterWorkflow(workflows.StoryWorkflow)
+	db := &store.Store{DB: pool}
+	w.RegisterActivity(&activities.Activities{Store: db})
+	sandboxes := sandbox.New(getenv("SANDBOX_CONTROLLER_URL", "http://sandbox-controller:8080"))
+	sandboxes.Key = os.Getenv("SANDBOX_KEY")
+	// The code stages' activities: sandboxes, and the git broker (the only holder of the GitHub token).
+	w.RegisterActivity(&activities.Code{
+		Git:       gitbroker.New(os.Getenv("GITHUB_TOKEN")),
+		Sandboxes: sandboxes,
+		Boxes:     db,
+	})
 	logger.Info("pipeline-worker started", "task_queue", workflows.TaskQueue)
 	return w.Run(worker.InterruptCh())
 }

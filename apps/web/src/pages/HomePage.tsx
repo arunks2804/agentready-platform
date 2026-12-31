@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowRight, Coffee, FileText, Lightbulb, Sparkles } from "lucide-react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { InboxRow } from "../components/InboxItem";
 import { RunCard } from "../components/RunCard";
@@ -19,6 +20,8 @@ export function HomePage() {
   const inbox = useQuery({ queryKey: ["inbox"], queryFn: api.inbox, refetchInterval: 4000 });
   const runs = useQuery({ queryKey: ["runs"], queryFn: api.listRuns, refetchInterval: 4000 });
   const mine = (inbox.data ?? []).filter((a) => has(a.role));
+  const [scope, setScope] = useState<"mine" | "all">("mine");
+  const shown = scope === "mine" ? mine : (inbox.data ?? []);
   const active = (runs.data ?? []).filter((r) => ACTIVE.includes(r.status));
   const working = active.filter((r) => r.status === "running").length;
   const finished = (runs.data ?? []).filter((r) => !ACTIVE.includes(r.status)).slice(0, 4);
@@ -56,17 +59,20 @@ export function HomePage() {
           <h2 id="needs-you">
             <span className="dot" style={{ background: "var(--magenta)" }} /> Needs you
           </h2>
-          {mine.length > 0 && (
-            <Link to="/inbox" className="small muted" style={{ textDecoration: "none" }}>
-              Open inbox <ArrowRight size={13} style={{ verticalAlign: -2 }} />
-            </Link>
-          )}
+          <div className="seg seg-sm" role="group" aria-label="Whose items">
+            <button type="button" aria-pressed={scope === "mine"} onClick={() => setScope("mine")}>
+              For me
+            </button>
+            <button type="button" aria-pressed={scope === "all"} onClick={() => setScope("all")}>
+              Everyone
+            </button>
+          </div>
         </div>
         {inbox.isPending ? (
           <Skeleton h={128} r={18} />
-        ) : mine.length ? (
+        ) : shown.length ? (
           <div className="list">
-            {mine.slice(0, 5).map((a) => (
+            {shown.map((a) => (
               <InboxRow key={a.id} a={a} />
             ))}
           </div>
@@ -76,8 +82,8 @@ export function HomePage() {
               <Coffee aria-hidden />
             </span>
             <div>
-              <div className="item-title">You're all caught up</div>
-              <div className="small muted">When an agent needs a decision or information from you, it shows up here.</div>
+              <div className="item-title">{scope === "mine" ? "You're all caught up" : "Nothing is waiting on anyone"}</div>
+              <div className="small muted">When an agent needs a decision or information, it shows up here and on the bell.</div>
             </div>
           </div>
         )}

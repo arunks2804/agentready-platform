@@ -7,7 +7,7 @@
 #  - Keys added in the app (Settings → Connections) live in the "-app" secrets; this script creates them empty once
 #    and never touches them again, so it never overwrites a key added in the app.
 #  - key-sources (a config map) lists which keys came from the Keychain: names only, never values.
-#  - Database, Keycloak admin and Grafana passwords: generated once per cluster.
+#  - Database, Keycloak admin and Grafana passwords, and the keys between services: generated once per cluster.
 #  - Test-user login password: generated once and stored in the Keychain as agentready-dev-login.
 set -euo pipefail
 # Always act on the Shipyard cluster (k3d name: agentready), whatever the current kubectl context is.
@@ -79,7 +79,21 @@ else
   echo "Search provider tavily: no key (agentready-tavily not in Keychain); web search uses DuckDuckGo"
 fi
 unset v
-if security find-generic-password -s agentready-github -w >/dev/null 2>&1; then sources+=("--from-literal=GITHUB_TOKEN=keychain"); fi
+# GitHub key (optional): only pipeline-worker gets it (its git broker opens pull requests; sandboxes never see it).
+if v=$(security find-generic-password -s agentready-github -w 2>/dev/null) && [ -n "$v" ]; then
+  printf 'GITHUB_TOKEN=%s\n' "$v" | apply_secret platform github
+  sources+=("--from-literal=GITHUB_TOKEN=keychain")
+  echo "GitHub: key found in Keychain"
+else
+  kubectl --context "$CTX" create secret generic github -n platform --dry-run=client -o yaml | kubectl --context "$CTX" apply -f - >/dev/null
+  echo "GitHub: no key (agentready-github not in Keychain); add one in Settings → Connections for the code stages"
+fi
+unset v
+
+# Keys between services, generated once per cluster: gateway-admin lets platform-api (and nobody else) change
+# spending in the model gateway; sandbox-key lets pipeline-worker (and nobody else) use the sandbox service.
+kubectl --context "$CTX" -n platform get secret gateway-admin >/dev/null 2>&1 || printf 'GATEWAY_ADMIN_TOKEN=%s\n' "$(rand)" | apply_secret platform gateway-admin
+kubectl --context "$CTX" -n platform get secret sandbox-key >/dev/null 2>&1 || printf 'SANDBOX_KEY=%s\n' "$(rand)" | apply_secret platform sandbox-key
 
 # Secrets for keys added in the app: created empty once, never overwritten here.
 for s in provider-keys-app map-keys-app github-app search-keys-app; do
@@ -92,6 +106,7 @@ kubectl --context "$CTX" -n platform get deploy platform-api >/dev/null 2>&1 && 
 # Pick up changed keys if the gateway and search service are already running.
 kubectl --context "$CTX" -n platform get deploy model-gateway >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/model-gateway >/dev/null || true
 kubectl --context "$CTX" -n platform get deploy web-research >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/web-research >/dev/null || true
+kubectl --context "$CTX" -n platform get deploy pipeline-worker >/dev/null 2>&1 && kubectl --context "$CTX" -n platform rollout restart deploy/pipeline-worker >/dev/null || true
 
 if ! security find-generic-password -s agentready-dev-login -w >/dev/null 2>&1; then
   security add-generic-password -a agentready -s agentready-dev-login -w "$(openssl rand -base64 18 | tr -d '/+=')" -U

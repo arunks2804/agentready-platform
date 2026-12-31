@@ -25,7 +25,7 @@ jobs:
         id: f
         with:
           filters: |
-            go: ['services/platform-api/**', 'services/pipeline-worker/**', '.github/workflows/ci.yml']
+            go: ['services/platform-api/**', 'services/pipeline-worker/**', 'services/sandbox-controller/**', '.github/workflows/ci.yml']
             python: ['services/agent-runtime/**', 'services/model-gateway/**', 'services/web-research/**', 'agents/**', 'skills/**', '.github/workflows/ci.yml']
             web: ['apps/web/**', 'contracts/openapi/platform-api.yaml', '.github/workflows/ci.yml']
             contracts: ['contracts/**', 'redocly.yaml', '.github/workflows/ci.yml']
@@ -37,7 +37,7 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
-      matrix: { service: [platform-api, pipeline-worker] }
+      matrix: { service: [platform-api, pipeline-worker, sandbox-controller] }
     defaults:
       run:
         working-directory: services/${{ matrix.service }}

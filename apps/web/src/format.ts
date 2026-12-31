@@ -18,6 +18,11 @@ export function agentFailure(raw: string | undefined, name: (agent: string) => s
   const e = (raw ?? "").toLowerCase();
   const agent = /([a-z]+(?:-[a-z]+)+):\s*invalid output/.exec(raw ?? "")?.[1];
   const who = agent ? name(agent) : "The agent";
+  const budget = budgetStop(raw);
+  if (budget === "run")
+    return { what: "This run reached its spending cap, and only paid models could answer.", next: "Add money to this run and retry, or retry later when a free model is free." };
+  if (budget === "month")
+    return { what: "This month's budget for paid models is used up.", next: "A platform admin can raise it in Settings, then retry." };
   if (e.includes("no json") || e.includes("invalid output") || e.includes("invalidagentoutput"))
     return { what: `${who}'s answer was cut off or wasn't in the shape the platform expects.`, next: "Retry: it often works the next time. If it keeps failing, shorten the input." };
   if (e.includes("timeout") || e.includes("deadline") || e.includes("timed out"))
@@ -27,4 +32,11 @@ export function agentFailure(raw: string | undefined, name: (agent: string) => s
   if (e.includes("no provider") || e.includes("503") || e.includes("unavailable"))
     return { what: "No model provider could be reached.", next: "Check Settings → Connections, then retry." };
   return { what: "Something went wrong while the agent worked.", next: "Retry. If it fails again, open Details and share them." };
+}
+
+/** Whether an agent stopped at a spending limit: the run's cap or the month's budget. */
+export function budgetStop(raw: string | undefined): "run" | "month" | null {
+  const e = (raw ?? "").toLowerCase();
+  if (!e.includes("budget reached") && !e.includes("budgetreached")) return null;
+  return e.includes("this run has used") ? "run" : "month";
 }

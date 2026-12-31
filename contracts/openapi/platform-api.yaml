@@ -124,6 +124,107 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/stages/{stage}/restore:
+    post:
+      tags: [stages]
+      operationId: restoreVersion
+      summary: Make a new version that copies an earlier one, or one part of it (an MRD or PRD section)
+      parameters: [ { $ref: "#/components/parameters/RunId" }, { $ref: "#/components/parameters/Stage" } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [version]
+              properties:
+                version: { type: integer, minimum: 1 }
+                part: { type: string, maxLength: 100 }
+      responses:
+        "202": { description: Sent to the pipeline }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/chat/{thread}:
+    parameters: [ { $ref: "#/components/parameters/Thread" } ]
+    get:
+      tags: [chat]
+      operationId: getChat
+      summary: The chat on a page
+      responses:
+        "200": { description: The thread, content: { application/json: { schema: { $ref: "#/components/schemas/ChatThread" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [chat]
+      operationId: sendChat
+      summary: Send a message; the agent answers or proposes a change, and nothing changes until a person makes it
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [message]
+              properties:
+                mode: { type: string, enum: [auto, ask, plan] }
+                message: { type: string, minLength: 1, maxLength: 5000 }
+                pointed_at: { type: array, maxItems: 20, items: { type: string, maxLength: 100 } }
+                stage: { type: integer, minimum: 0, maximum: 2, description: "In a run's chat: the stage being looked at" }
+      responses:
+        "200": { description: The message and the reply, content: { application/json: { schema: { $ref: "#/components/schemas/ChatEntry" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /v1/chat/{thread}/{msg}/apply:
+    parameters: [ { $ref: "#/components/parameters/Thread" }, { $ref: "#/components/parameters/Msg" } ]
+    post:
+      tags: [chat]
+      operationId: applyChat
+      summary: Make a proposed change; each stage's part goes to the run's workflow, earliest first
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                choice: { type: string, enum: [all, here, just_this_run] }
+                reason: { type: string, maxLength: 400 }
+      responses:
+        "200": { description: Applied, content: { application/json: { schema: { $ref: "#/components/schemas/ChatEntry" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/chat/{thread}/{msg}/decline:
+    parameters: [ { $ref: "#/components/parameters/Thread" }, { $ref: "#/components/parameters/Msg" } ]
+    post:
+      tags: [chat]
+      operationId: declineChat
+      summary: Not now; nothing changes
+      responses:
+        "200": { description: Declined, content: { application/json: { schema: { $ref: "#/components/schemas/ChatEntry" } } } }
+        "409": { $ref: "#/components/responses/Problem" }
+  /v1/chat/{thread}/{msg}/undo:
+    parameters: [ { $ref: "#/components/parameters/Thread" }, { $ref: "#/components/parameters/Msg" } ]
+    post:
+      tags: [chat]
+      operationId: undoChat
+      summary: Undo an applied change, one stage, one part, or all of it; writes the earlier content as a new version
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                stage: { type: integer, minimum: 0, maximum: 2 }
+                part: { type: string, maxLength: 100 }
+      responses:
+        "200": { description: Undone, content: { application/json: { schema: { $ref: "#/components/schemas/ChatEntry" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
   /v1/inbox:
     get:
       tags: [inbox]
@@ -234,6 +335,52 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/budget:
+    get:
+      tags: [settings]
+      operationId: getBudget
+      summary: "The spending limits on paid models and this month's spend. Kept and enforced by the model gateway"
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Budget" } } } }
+        "401": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    put:
+      tags: [settings]
+      operationId: updateBudget
+      summary: Change the spending limits (platform-admin)
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BudgetIn" } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Budget" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/budget:
+    parameters: [ { $ref: "#/components/parameters/RunId" } ]
+    get:
+      tags: [runs]
+      operationId: getRunBudget
+      summary: What the run spent on paid models, and its cap
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunSpend" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "503": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [runs]
+      operationId: addRunBudget
+      summary: "Let a run that reached its cap spend more (pm or platform-admin); then retry the stage"
+      requestBody:
+        required: true
+        content: { application/json: { schema: { type: object, required: [extra_usd], properties: { extra_usd: { type: number, minimum: 0.01, maximum: 100 } } } } }
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/RunSpend" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { $ref: "#/components/responses/Problem" }
         "503": { $ref: "#/components/responses/Problem" }
   /v1/map-tiles/{provider}/{z}/{x}/{y}:
     get:
@@ -359,9 +506,9 @@ paths:
       parameters: [ { name: id, in: path, required: true, schema: { type: string } }, { name: component, in: path, required: true, schema: { type: string } } ]
       requestBody:
         required: true
-        content: { application/json: { schema: { type: object, required: [question], properties: { question: { type: string, maxLength: 1000 }, settings: { type: object, additionalProperties: { type: string } } } } } }
+        content: { application/json: { schema: { type: object, required: [question], properties: { question: { type: string, maxLength: 1000 }, settings: { type: object, additionalProperties: { type: string } }, history: { type: array, maxItems: 20, description: "Earlier questions and answers about this component; the last 6 are used.", items: { type: object, required: [question], properties: { question: { type: string }, reply: { type: string } } } } } } } }
       responses:
-        "200": { description: OK, content: { application/json: { schema: { type: object, required: [settings, reply], properties: { settings: { type: object, additionalProperties: { type: string } }, reply: { type: string }, model: { type: string } } } } } }
+        "200": { description: OK, content: { application/json: { schema: { type: object, required: [settings, reply], properties: { settings: { type: object, additionalProperties: { type: string } }, reply: { type: string }, beyond: { type: boolean, description: "The request needs more than this component; ask in the design system chat." }, model: { type: string } } } } } }
         "400": { $ref: "#/components/responses/Problem" }
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
@@ -600,6 +747,18 @@ paths:
                 tech_profile: { $ref: "#/components/schemas/Pin" }
                 addons: { type: array, maxItems: 4, items: { $ref: "#/components/schemas/Addon" } }
                 adjustments: { type: array, maxItems: 50, items: { $ref: "#/components/schemas/Adjustment" } }
+                markets: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 60 }, description: "Where it's sold today (pm only). The next MRD plans entry only for markets beyond these." }
+                personas:
+                  type: array
+                  maxItems: 20
+                  description: Its personas so far (pm only); the next MRD reuses those that fit.
+                  items:
+                    type: object
+                    required: [name, segment]
+                    properties:
+                      name: { type: string, maxLength: 60 }
+                      segment: { type: string, maxLength: 120 }
+                      summary: { type: string, maxLength: 300 }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
         "400": { $ref: "#/components/responses/Problem" }
@@ -679,13 +838,101 @@ components:
       openIdConnectUrl: http://localhost:8080/auth/realms/agentready/.well-known/openid-configuration
   parameters:
     RunId: { name: runId, in: path, required: true, schema: { type: string, format: uuid } }
-    Stage: { name: stage, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 13 } }
-    StoryId: { name: story_id, in: query, required: false, schema: { type: string }, description: For stages 5 to 13 }
+    Stage: { name: stage, in: path, required: true, schema: { type: integer, minimum: 0, maximum: 14 } }
+    Thread:
+      name: thread
+      in: path
+      required: true
+      description: "run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run"
+      schema: { type: string, maxLength: 120 }
+    Msg: { name: msg, in: path, required: true, schema: { type: string } }
+    StoryId: { name: story_id, in: query, required: false, schema: { type: string }, description: For stages 6 to 14 }
   responses:
     Problem:
       description: Error
       content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
   schemas:
+    ChatThread:
+      type: object
+      required: [id, messages]
+      properties:
+        id: { type: string }
+        messages: { type: array, items: { $ref: "#/components/schemas/ChatEntry" } }
+    ChatEntry:
+      type: object
+      required: [id, user, text, mode, pointed_at, reply, at]
+      properties:
+        id: { type: string }
+        user: { type: string }
+        text: { type: string }
+        mode: { type: string, enum: [auto, ask, plan] }
+        pointed_at: { type: array, items: { type: string } }
+        stage: { type: integer }
+        reply: { $ref: "#/components/schemas/ChatReply" }
+        model: { type: string }
+        status: { type: string, enum: [proposed, applied, declined, undone, partly_undone] }
+        choice: { type: string }
+        reason: { type: string }
+        at: { type: string }
+        applied:
+          type: object
+          required: [by, at, stages, before]
+          properties:
+            by: { type: string }
+            at: { type: string }
+            stages: { type: array, items: { type: integer } }
+            before: { type: object, additionalProperties: { type: integer } }
+        undone:
+          type: array
+          items:
+            type: object
+            required: [stage, by, at]
+            properties:
+              stage: { type: integer }
+              part: { type: string }
+              by: { type: string }
+              at: { type: string }
+    ChatReply:
+      type: object
+      required: [kind, answer, changes, plan]
+      properties:
+        kind: { type: string, enum: [answer, change, new_run] }
+        answer: { type: string }
+        why: { type: string }
+        plan: { type: boolean, description: The change touches more than one stage }
+        goto: { type: [integer, "null"], description: "The stage the change starts at, when it isn't this page" }
+        changes:
+          type: array
+          items:
+            type: object
+            required: [stage, name, parts, summary, request]
+            properties:
+              stage: { type: integer }
+              name: { type: string }
+              parts: { type: array, items: { type: string } }
+              summary: { type: string }
+              request: { type: string }
+        design:
+          type: [object, "null"]
+          required: [route, touches, what]
+          properties:
+            route: { type: string, enum: [none, deviation, design_system] }
+            touches: { type: string, enum: [none, component, brand] }
+            what: { type: string }
+            components: { type: array, items: { type: string } }
+            everywhere: { type: boolean }
+            styles: { type: object, additionalProperties: { type: object, additionalProperties: { type: string } } }
+            brand: { type: object, additionalProperties: { type: string } }
+        new_run:
+          type: [object, "null"]
+          properties:
+            kind: { type: string, enum: [product, initiative, feature, change] }
+            start: { type: string, enum: [idea, brief, prd] }
+            feature: { type: string }
+            feature_run: { type: string, description: "For a change: the run of the feature, matched from its name" }
+            title: { type: string }
+            idea: { type: string }
+            markets: { type: array, items: { type: string } }
     Connections:
       type: object
       required: [connections, log, can_change, managed]
@@ -851,22 +1098,92 @@ components:
       description: "review pauses after every stage; autopilot never pauses except for missing information; custom pauses after the stages in pause_after"
     CreateRun:
       type: object
-      required: [title]
       properties:
-        title: { type: string, minLength: 1, maxLength: 200 }
-        start_from: { type: string, enum: [idea, prd], default: prd }
-        brief: { type: string, maxLength: 5000, description: "The idea, when start_from is idea" }
+        title: { type: string, maxLength: 200, description: "Optional: without one, the run is named from the idea or the PRD's first heading." }
+        start_from:
+          type: string
+          enum: [idea, brief, prd]
+          default: prd
+          description: "idea: research the market first (MRD, then PRD). brief: straight to the PRD, written from the idea. prd: a PRD you supply."
+        brief: { type: string, maxLength: 5000, description: "The idea, when start_from is idea or brief" }
         prd: { type: string, maxLength: 200000, description: "PRD in Markdown, when start_from is prd" }
         mode: { $ref: "#/components/schemas/Mode" }
-        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 14 }, uniqueItems: true }
         product_id: { type: string, description: "The product it's for. The run keeps a snapshot of the product and its combined design system." }
+        kind: { $ref: "#/components/schemas/RunKind" }
+        goal_id: { type: string, maxLength: 64, description: "The company goal it serves. Empty: the agents pick one and say which." }
+        markets: { type: array, maxItems: 10, items: { type: string, maxLength: 60 }, description: "Target markets, such as India. Empty: the agents work them out." }
+        origin: { $ref: "#/components/schemas/RunOrigin" }
+        goals: { type: array, maxItems: 10, items: { $ref: "#/components/schemas/RunGoal" }, description: "Goals typed on New Run, by category. They replace goal_id." }
+        feature: { type: string, description: "For kind change: the run whose approved PRD the change revises. The change itself goes in brief." }
+    RunGoal:
+      type: object
+      required: [category, text]
+      properties:
+        category: { $ref: "#/components/schemas/GoalCategory" }
+        text: { type: string, maxLength: 200 }
+        main: { type: boolean, description: At most one goal is the main goal. }
+    GoalCategory:
+      type: string
+      enum: [business, customers, operations, trust, engineering]
+      description: "Business growth, Customers, Operations, Trust and compliance, Engineering quality. Engineering goals are principles: the bar every run meets."
+    RunKind:
+      type: string
+      enum: [product, initiative, feature, change]
+      description: "product: a new product. initiative: a bigger push toward a company goal, with several features. feature: one feature. change: a change to a built feature, revising its approved PRD. Defaults to product for a product with no code yet, otherwise feature."
+    RunOrigin:
+      type: object
+      description: Where the run came from, such as a chat in another run that suggested starting it.
+      properties:
+        run_id: { type: string, maxLength: 64 }
+        note: { type: string, maxLength: 200 }
+    RunScope:
+      type: object
+      required: [kind]
+      description: What the run is and what it serves. Missing on runs started before it existed, which read as features.
+      properties:
+        kind: { $ref: "#/components/schemas/RunKind" }
+        goal:
+          type: object
+          required: [title]
+          description: The company goal chosen when the run started (or the main typed goal), copied so later edits to the goals don't change it.
+          properties:
+            id: { type: string }
+            category: { $ref: "#/components/schemas/GoalCategory" }
+            title: { type: string }
+            why: { type: string }
+        goal_options:
+          type: array
+          description: With no goal chosen, the company's goals (most important first) for the agents to pick from.
+          items:
+            type: object
+            required: [id, title]
+            properties:
+              id: { type: string }
+              title: { type: string }
+              why: { type: string }
+        markets: { type: array, items: { type: string } }
+        origin: { $ref: "#/components/schemas/RunOrigin" }
+        goals: { type: array, items: { $ref: "#/components/schemas/RunGoal" } }
+        feature: { type: string, description: "For a change, the run it changes." }
+        principles:
+          type: array
+          description: The company's engineering principles, which NFRs and tech decisions must meet.
+          items:
+            type: object
+            required: [title]
+            properties:
+              title: { type: string }
+              why: { type: string }
+              measure: { type: string }
+              target: { type: string }
     Control:
       type: object
       required: [action]
       properties:
         action: { type: string, enum: [pause, resume, mode] }
         mode: { $ref: "#/components/schemas/Mode" }
-        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 13 }, uniqueItems: true }
+        pause_after: { type: array, items: { type: integer, minimum: 0, maximum: 14 }, uniqueItems: true }
     RunStatus:
       type: string
       enum: [running, waiting, needs_input, completed, rejected, failed]
@@ -877,8 +1194,8 @@ components:
         id: { type: string, format: uuid }
         title: { type: string }
         status: { $ref: "#/components/schemas/RunStatus" }
-        current_stage: { type: integer, minimum: 0, maximum: 13 }
-        start_from: { type: string, enum: [idea, prd] }
+        current_stage: { type: integer, minimum: 0, maximum: 14 }
+        start_from: { type: string, enum: [idea, brief, prd] }
         mode: { $ref: "#/components/schemas/Mode" }
         pause_after: { type: array, items: { type: integer } }
         paused: { type: boolean }
@@ -886,6 +1203,7 @@ components:
         created_at: { type: string, format: date-time }
         cost_usd: { type: number }
         product_id: { type: string, description: Empty for a run without a product }
+        scope: { $ref: "#/components/schemas/RunScope" }
     StageStatus:
       type: string
       enum: [pending, checking, needs_input, running, waiting, done, stale, rejected, failed, skipped]
@@ -893,7 +1211,7 @@ components:
       type: object
       required: [number, story_id, name, status, current_version, approved_version, cost_usd]
       properties:
-        number: { type: integer, minimum: 0, maximum: 13 }
+        number: { type: integer, minimum: 0, maximum: 14 }
         story_id: { type: string }
         name: { type: string }
         status: { $ref: "#/components/schemas/StageStatus" }
@@ -1056,6 +1374,35 @@ components:
         reason: { type: string }
         created_at: { type: string, format: date-time }
         decided_at: { type: string, format: date-time }
+    BudgetIn:
+      type: object
+      required: [run_cap_usd, monthly_usd, at_limit]
+      properties:
+        run_cap_usd: { type: number, minimum: 0, maximum: 1000, description: "Most a run may spend on paid models; at the cap paid models stop for that run (free ones keep working)" }
+        monthly_usd: { type: number, minimum: 0, maximum: 100000, description: Most all runs may spend on paid models in a calendar month (UTC) }
+        at_limit: { type: string, enum: [free_only, pause], description: "When the month's budget is used: keep going on free models only, or pause every model call" }
+    Budget:
+      allOf:
+        - { $ref: "#/components/schemas/BudgetIn" }
+        - type: object
+          required: [warn_at, month_spent_usd, month_start, paid_models, typical_run_usd, runs_counted]
+          properties:
+            warn_at: { type: number, description: "Share of the monthly budget at which people are warned (0.8)" }
+            month_spent_usd: { type: number }
+            month_start: { type: string, format: date-time }
+            paid_models: { type: array, items: { type: string }, description: "Paid models with a key; used only when no free model can answer" }
+            typical_run_usd: { type: number, description: "Average billed per run on paid models over the last 90 days: the estimate before a run starts" }
+            runs_counted: { type: integer }
+            updated_by: { type: [string, "null"] }
+            updated_at: { type: [string, "null"], format: date-time }
+    RunSpend:
+      type: object
+      required: [run_id, spent_usd, cap_usd, extra_usd]
+      properties:
+        run_id: { type: string }
+        spent_usd: { type: number, description: Billed so far on paid models }
+        cap_usd: { type: number, description: The cap plus any extra added to this run }
+        extra_usd: { type: number }
     Decision:
       type: object
       required: [decision]

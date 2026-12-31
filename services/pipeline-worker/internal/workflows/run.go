@@ -40,24 +40,47 @@ type StageDef struct {
 	// PrepareTitle is empty; no finish step shown when FinishTitle is empty).
 	PrepareTitle string `json:"prepare_title,omitempty"`
 	FinishTitle  string `json:"finish_title,omitempty"`
+	// Gate "auto" means the stage moves on by itself in review mode (a person checks it only in custom mode, or
+	// when its output says stop); every other stage waits for a person in review mode.
+	Gate string `json:"gate,omitempty"`
+	// Box stages run in the story's sandbox: the worker starts (or restores) it first and gives the agent its address.
+	Box bool `json:"box,omitempty"`
 }
 
 // RunStages are the stages that run once per run, in order. Stage 2 designs a working prototype from the approved
-// PRD with the product's combined design system; the stages after it aren't connected yet, so a run completes there.
+// PRD with the product's combined design system; 3 to 5 turn it into an architecture, stories and the repository
+// they go to. Then each story runs StoryStages in its own child workflow (see story.go).
 var RunStages = []StageDef{
 	{Number: 0, Key: "mrd", Name: "MRD", Agent: "research-agent", Role: "pm", Template: "mrd"},
 	{Number: 1, Key: "prd", Name: "PRD", Agent: "prd-reviewer", Role: "pm", Deps: []int{0}, Template: "prd",
 		PrepareTitle: "Reading the MRD", FinishTitle: "Review and product readiness"},
-	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "tech-lead", Deps: []int{1}},
+	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "design-lead", Deps: []int{1}, Template: "design",
+		PrepareTitle: "Planning the screens", FinishTitle: "Putting it together and checking"},
+	{Number: 3, Key: "architecture", Name: "Architecture", Agent: "architect", Role: "tech-lead", Deps: []int{1, 2}},
+	{Number: 4, Key: "breakdown", Name: "Breakdown", Agent: "planning-agent", Role: "pm", Deps: []int{1, 2, 3}},
+	{Number: 5, Key: "discovery", Name: "Service discovery", Agent: "catalog-agent", Role: "tech-lead", Deps: []int{3, 4}, Gate: "auto"},
+}
+
+// StoryStages run once per story, in the story's sandbox. Deps name run-level stages (3 to 5) and the story's own.
+var StoryStages = []StageDef{
+	{Number: 6, Key: "readiness", Name: "Readiness", Agent: "gap-agent", Role: "service-owner", Deps: []int{3, 4, 5}, Gate: "auto", Box: true},
+	{Number: 7, Key: "fix", Name: "Fix gaps", Agent: "fix-agent", Role: "service-owner", Deps: []int{3, 4, 5, 6}, Box: true},
+	{Number: 8, Key: "code", Name: "Code", Agent: "coding-agent", Role: "tech-lead", Deps: []int{3, 4, 5, 7}, Gate: "auto", Box: true},
+	{Number: 9, Key: "tests", Name: "Unit tests", Agent: "test-agent", Role: "tech-lead", Deps: []int{4, 5, 8}, Gate: "auto", Box: true},
+	{Number: 10, Key: "qa", Name: "QA", Agent: "qa-agent", Role: "tech-lead", Deps: []int{4, 5, 9}, Gate: "auto", Box: true},
+	{Number: 11, Key: "security", Name: "Security and review", Agent: "security-agent", Role: "tech-lead", Deps: []int{4, 5, 7, 8, 9, 10}, Gate: "auto", Box: true},
+	{Number: 12, Key: "ci", Name: "CI build and merge", Agent: "devops-agent", Role: "service-owner", Deps: []int{4, 5, 7, 8, 9, 10, 11}, Box: true},
+	{Number: 13, Key: "deploy", Name: "Deploy", Agent: "deployer", Role: "sre", Deps: []int{4, 5, 7, 8, 9, 10, 11, 12}, Box: true},
+	{Number: 14, Key: "verify", Name: "Verify and operate", Agent: "ops-agent", Role: "sre", Deps: []int{4, 5, 13}, Gate: "auto", Box: true},
 }
 
 // DefaultPauseAfter is what "custom" starts from: the checkpoints the design calls for.
-var DefaultPauseAfter = []int{0, 1, 2, 3, 6, 11, 12}
+var DefaultPauseAfter = []int{0, 1, 2, 3, 4, 7, 12, 13}
 
 type RunInput struct {
 	RunID      string       `json:"run_id"`
 	Title      string       `json:"title"`
-	StartFrom  string       `json:"start_from"` // idea | prd
+	StartFrom  string       `json:"start_from"` // idea (MRD first) | brief (straight to the PRD) | prd
 	Brief      string       `json:"brief"`
 	PRD        string       `json:"prd"`
 	Mode       string       `json:"mode"` // review | autopilot | custom
@@ -77,15 +100,21 @@ type Event struct {
 	Output        json.RawMessage `json:"output,omitempty"`
 	Mode          string          `json:"mode,omitempty"`
 	PauseAfter    []int           `json:"pause_after,omitempty"`
-	User          string          `json:"user"`
+	// Parts, on a change, names the parts to redo (section keys or screen titles); empty means the whole stage.
+	Parts []string `json:"parts,omitempty"`
+	// Deviation, on a Design change, is a deviation from the design system the person approved for this run.
+	Deviation json.RawMessage `json:"deviation,omitempty"`
+	User      string          `json:"user"`
 }
 
 // Request is a change request, answer or note that the next agent run must take into account.
 type Request struct {
-	Type    string          `json:"type"`
-	Text    string          `json:"text,omitempty"`
-	Answers json.RawMessage `json:"answers,omitempty"`
-	User    string          `json:"user"`
+	Type      string          `json:"type"`
+	Text      string          `json:"text,omitempty"`
+	Answers   json.RawMessage `json:"answers,omitempty"`
+	Parts     []string        `json:"parts,omitempty"`
+	Deviation json.RawMessage `json:"deviation,omitempty"`
+	User      string          `json:"user"`
 }
 
 type StageState struct {
@@ -96,10 +125,14 @@ type StageState struct {
 	Requests    []Request         `json:"requests,omitempty"`
 	Resolutions []json.RawMessage `json:"resolutions,omitempty"` // answers and accepted risks for the readiness check
 	PendingEdit json.RawMessage   `json:"pending_edit,omitempty"`
+	EditNote    string            `json:"edit_note,omitempty"`
 	EditUser    string            `json:"edit_user,omitempty"`
 	// Steps and Partial are a templated stage's progress; Partial is dropped once its version is saved.
 	Steps   []StepState `json:"steps,omitempty"`
 	Partial *Partial    `json:"partial,omitempty"`
+	// Stop is set when the latest output says a person must look (tests fail, a security blocker): the stage then
+	// waits at its checkpoint even in autopilot.
+	Stop string `json:"stop,omitempty"`
 }
 
 type EngineState struct {
@@ -108,6 +141,11 @@ type EngineState struct {
 	PauseAfter []int               `json:"pause_after"`
 	Paused     bool                `json:"paused"`
 	Cursor     int                 `json:"cursor"`
+	// The story phase (parent run only): stories in build order, and how each ended.
+	Stories   []string          `json:"stories,omitempty"`
+	StoryDone map[string]string `json:"story_done,omitempty"`
+	// The story's sandbox (story workflows only).
+	Box *activities.BoxInfo `json:"box,omitempty"`
 }
 
 // State is what the `state` query returns.
@@ -130,6 +168,7 @@ const (
 type engine struct {
 	ctx    workflow.Context
 	in     RunInput
+	story  string // "" for the run's own stages
 	st     *EngineState
 	stages []StageDef
 	events workflow.ReceiveChannel
@@ -140,6 +179,9 @@ type engine struct {
 	a        *activities.Activities
 	db       workflow.Context
 	agent    workflow.Context
+	long     workflow.Context // box stages: an agent's edit-and-test rounds take longer
+	boxes    workflow.Context // starting, saving and stopping sandboxes
+	code     *activities.Code
 }
 
 // RunWorkflow runs the stages in order: readiness check, agent, checkpoint. Change requests can rewind it.
@@ -159,6 +201,17 @@ func RunWorkflow(ctx workflow.Context, in RunInput) (string, error) {
 			return "", err
 		}
 	}
+	status, err := e.loop(func(next RunInput) error { return workflow.NewContinueAsNewError(ctx, RunWorkflow, next) })
+	if err != nil || status != "" {
+		return status, err
+	}
+	return e.storyPhase()
+}
+
+// loop runs the engine's stages in order. It returns a status ("rejected", or "design-only" for runs started
+// before stages 3 to 5 existed) to finish with, or "" when every stage is approved.
+func (e *engine) loop(continueAsNew func(RunInput) error) (string, error) {
+	ctx, in := e.ctx, e.in
 	for e.st.Cursor < len(e.stages) {
 		e.drain()
 		if e.rewind != nil {
@@ -168,13 +221,17 @@ func RunWorkflow(ctx workflow.Context, in RunInput) (string, error) {
 		if workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
 			next := in
 			next.State = e.st
-			return "", workflow.NewContinueAsNewError(ctx, RunWorkflow, next)
+			return "", continueAsNew(next)
 		}
 		if e.st.Paused {
 			e.waitResume()
 			continue
 		}
 		def := e.stages[e.st.Cursor]
+		// Runs that finished Design before stages 3 to 5 existed end there when replayed (a query of an old run).
+		if e.story == "" && def.Number == 3 && workflow.GetVersion(ctx, "stages-after-design", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+			return e.finish("completed")
+		}
 		ss := e.stage(def.Number)
 		if ss.Approved > 0 && ss.PendingEdit == nil && len(ss.Requests) == 0 && !e.inputsChanged(def) {
 			e.st.Cursor++
@@ -203,7 +260,7 @@ func RunWorkflow(ctx workflow.Context, in RunInput) (string, error) {
 			// handled at the top of the loop
 		}
 	}
-	return e.finish("completed")
+	return "", nil
 }
 
 func newEngine(ctx workflow.Context, in RunInput) *engine {
@@ -239,6 +296,21 @@ func newEngine(ctx workflow.Context, in RunInput) *engine {
 			MaximumAttempts:        3,
 			NonRetryableErrorTypes: []string{"InvalidInput", "SpecError"},
 		},
+	})
+	e.long = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		TaskQueue:           AgentsQueue,
+		StartToCloseTimeout: 60 * time.Minute,
+		RetryPolicy: &temporal.RetryPolicy{
+			InitialInterval:    10 * time.Second,
+			BackoffCoefficient: 2,
+			MaximumAttempts:    2,
+			// A sandbox that went away is restored by the worker on the person's retry, not retried blind.
+			NonRetryableErrorTypes: []string{"InvalidInput", "SpecError", "SandboxError", "BudgetReached"},
+		},
+	})
+	e.boxes = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
+		StartToCloseTimeout: 10 * time.Minute,
+		RetryPolicy:         &temporal.RetryPolicy{InitialInterval: 5 * time.Second, MaximumAttempts: 3},
 	})
 	return e
 }
@@ -286,7 +358,9 @@ func (e *engine) pauses(n int) bool {
 	case "custom":
 		return slices.Contains(e.st.PauseAfter, n)
 	default:
-		return true
+		// Review: every stage a person checks; automatic stages (gate "auto") move on unless they say stop.
+		d, _, _ := e.def(n)
+		return d.Gate != "auto"
 	}
 }
 
@@ -310,13 +384,13 @@ func (e *engine) setStatus(stage int, status, msg string) error {
 	}
 	name := ""
 	agent := ""
-	for _, d := range RunStages {
+	for _, d := range append(slices.Clone(RunStages), StoryStages...) {
 		if d.Number == stage {
 			name, agent = d.Name, d.Agent
 		}
 	}
 	return workflow.ExecuteActivity(e.db, e.a.SetStageStatus, activities.SetStageStatusInput{
-		RunID: e.in.RunID, Stage: stage, Name: name, Agent: agent, Status: status, RunStatus: runStatus, Error: msg,
+		RunID: e.in.RunID, StoryID: e.story, Stage: stage, Name: name, Agent: agent, Status: status, RunStatus: runStatus, Error: msg,
 	}).Get(e.ctx, nil)
 }
 
@@ -332,10 +406,17 @@ func (e *engine) runStage(def StageDef) (outcome, error) {
 		}
 		if ss.PendingEdit != nil {
 			// A person edited this stage's output: that becomes the candidate version, no agent run.
-			if err := e.saveVersion(def, activities.SaveVersionInput{Source: "human", Output: ss.PendingEdit, CreatedBy: ss.EditUser, Summary: "Edited by " + ss.EditUser}); err != nil {
+			summary := ss.EditNote
+			if summary == "" {
+				summary = "Edited by " + ss.EditUser
+			}
+			edited := e.recheck(def, ss.PendingEdit)
+			if err := e.saveVersion(def, activities.SaveVersionInput{Source: "human", Output: edited, CreatedBy: ss.EditUser, Summary: summary, Reason: ss.EditNote}); err != nil {
 				return 0, err
 			}
-			ss.PendingEdit, ss.EditUser = nil, ""
+			// The edit was made against the inputs as they are now, so it doesn't need redoing for them.
+			ss.Inputs = e.depVersions(def)
+			ss.PendingEdit, ss.EditUser, ss.EditNote = nil, "", ""
 		} else {
 			inputs, err := e.loadInputs(def)
 			if err != nil {
@@ -365,8 +446,29 @@ func (e *engine) runStage(def StageDef) (outcome, error) {
 
 func (e *engine) loadInputs(def StageDef) (activities.Inputs, error) {
 	var in activities.Inputs
-	err := workflow.ExecuteActivity(e.db, e.a.LoadInputs, activities.LoadInputsInput{RunID: e.in.RunID, Stage: def.Number, Deps: def.Deps}).Get(e.ctx, &in)
+	err := workflow.ExecuteActivity(e.db, e.a.LoadInputs, activities.LoadInputsInput{RunID: e.in.RunID, StoryID: e.story, Stage: def.Number, Deps: def.Deps}).Get(e.ctx, &in)
 	return in, err
+}
+
+// recheck works out a templated stage's code checks again on a person's edit (the PRD's product readiness), so the
+// scores people see match what they wrote. No model runs. If it fails, the edit is saved as it was.
+func (e *engine) recheck(def StageDef, edited json.RawMessage) json.RawMessage {
+	if def.Template == "" || workflow.GetVersion(e.ctx, "recheck-after-edit", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+		return edited
+	}
+	inputs, err := e.loadInputs(def)
+	if err != nil {
+		return edited
+	}
+	var out json.RawMessage
+	err = workflow.ExecuteActivity(e.agent, ActStageRecheck, StepInput{
+		RunID: e.in.RunID, Stage: def.Number, Agent: def.Agent, Template: def.Template, Inputs: inputs, Previous: edited,
+	}).Get(e.ctx, &out)
+	if err != nil || len(out) == 0 || string(out) == "null" {
+		workflow.GetLogger(e.ctx).Warn("recheck after edit failed; saving the edit as it is", "stage", def.Number, "error", err)
+		return edited
+	}
+	return out
 }
 
 // preflight runs the stage's readiness check. Returns true when the agent may run.
@@ -377,14 +479,14 @@ func (e *engine) preflight(def StageDef, inputs activities.Inputs) (bool, error)
 	}
 	var rep activities.ReadinessReport
 	err := workflow.ExecuteActivity(e.agent, ActPreflight, activities.PreflightInput{
-		RunID: e.in.RunID, Stage: def.Number, Agent: def.Agent, Inputs: inputs, Resolutions: ss.Resolutions,
+		RunID: e.in.RunID, StoryID: e.story, Stage: def.Number, Agent: def.Agent, Inputs: inputs, Resolutions: ss.Resolutions,
 	}).Get(e.ctx, &rep)
 	if err != nil {
 		// A readiness check that cannot run is itself a blocker: say so rather than skipping it.
 		rep = activities.ReadinessReport{Ready: false, Items: json.RawMessage(`[{"id":"preflight.error","kind":"access","title":"The readiness check could not run","status":"fail","blocking":true,"evidence":` + jsonString(err.Error()) + `,"owner_role":"platform-admin","resolutions":["retry"]}]`), OwnerRole: "platform-admin", Summary: "Readiness check failed to run"}
 	}
 	rep.ID = e.newID()
-	rep.RunID, rep.Stage, rep.Agent = e.in.RunID, def.Number, def.Agent
+	rep.RunID, rep.StoryID, rep.Stage, rep.Agent = e.in.RunID, e.story, def.Number, def.Agent
 	if err := workflow.ExecuteActivity(e.db, e.a.SaveReadiness, rep).Get(e.ctx, nil); err != nil {
 		return false, err
 	}
@@ -432,7 +534,7 @@ func (e *engine) runAgent(def StageDef, inputs activities.Inputs) (bool, error) 
 	}
 	var prev json.RawMessage
 	if ss.Version > 0 {
-		_ = workflow.ExecuteActivity(e.db, e.a.LoadVersion, activities.LoadVersionInput{RunID: e.in.RunID, Stage: def.Number, Version: ss.Version}).Get(e.ctx, &prev)
+		_ = workflow.ExecuteActivity(e.db, e.a.LoadVersion, activities.LoadVersionInput{RunID: e.in.RunID, StoryID: e.story, Stage: def.Number, Version: ss.Version}).Get(e.ctx, &prev)
 	}
 	var res activities.AgentResult
 	var err error
@@ -442,14 +544,29 @@ func (e *engine) runAgent(def StageDef, inputs activities.Inputs) (bool, error) 
 			Previous: prev, Requests: mustJSON(ss.Requests), Resolutions: ss.Resolutions,
 		})
 	} else {
-		err = workflow.ExecuteActivity(e.agent, ActRunStage, activities.RunStageInput{
-			RunID: e.in.RunID, Stage: def.Number, Agent: def.Agent, Inputs: inputs,
+		actx := e.agent
+		if def.Box {
+			box, berr := e.prepareBox(def, ss)
+			if berr != nil {
+				return false, e.agentFailed(def, berr)
+			}
+			inputs.Box = box
+			actx = e.long
+		}
+		err = workflow.ExecuteActivity(actx, ActRunStage, activities.RunStageInput{
+			RunID: e.in.RunID, StoryID: e.story, Stage: def.Number, Agent: def.Agent, Inputs: inputs,
 			Previous: prev, Requests: mustJSON(ss.Requests), Resolutions: ss.Resolutions,
 		}).Get(e.ctx, &res)
 	}
 	if err != nil {
 		return false, e.agentFailed(def, err)
 	}
+	if def.Box {
+		if err := e.saveBox(def); err != nil {
+			return false, e.agentFailed(def, err)
+		}
+	}
+	ss.Stop = stopReason(res.Output)
 	input := map[int]int{}
 	for _, d := range def.Deps {
 		input[d] = e.stage(d).Approved
@@ -490,7 +607,7 @@ func (e *engine) agentFailed(def StageDef, cause error) error {
 		e.rejected = true
 		return e.closeApproval(approvalID, "rejected")
 	case "change", "answer":
-		e.stage(def.Number).Requests = append(e.stage(def.Number).Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, User: ev.User})
+		e.stage(def.Number).Requests = append(e.stage(def.Number).Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, Parts: ev.Parts, Deviation: ev.Deviation, User: ev.User})
 		// A new request changes what every section should say: write them again. A plain retry keeps them.
 		e.stage(def.Number).Partial = nil
 	}
@@ -499,7 +616,7 @@ func (e *engine) agentFailed(def StageDef, cause error) error {
 
 func (e *engine) saveVersion(def StageDef, in activities.SaveVersionInput) error {
 	ss := e.stage(def.Number)
-	in.RunID, in.Stage, in.Version = e.in.RunID, def.Number, ss.Version+1
+	in.RunID, in.StoryID, in.Stage, in.Version = e.in.RunID, e.story, def.Number, ss.Version+1
 	if err := workflow.ExecuteActivity(e.db, e.a.SaveVersion, in).Get(e.ctx, nil); err != nil {
 		return err
 	}
@@ -510,11 +627,11 @@ func (e *engine) saveVersion(def StageDef, in activities.SaveVersionInput) error
 // checkpoint approves the latest version, automatically or by a person. again=true means run the stage again.
 func (e *engine) checkpoint(def StageDef) (res outcome, again bool, err error) {
 	ss := e.stage(def.Number)
-	if !e.pauses(def.Number) {
+	if !e.pauses(def.Number) && ss.Stop == "" {
 		return approved, false, e.approve(def, "", Autopilot)
 	}
 	approvalID := e.newID()
-	if err := e.createApproval(def, approvalID, "approval", def.Role, "", ss.Version); err != nil {
+	if err := e.createApproval(def, approvalID, "approval", def.Role, truncate(ss.Stop, 300), ss.Version); err != nil {
 		return 0, false, err
 	}
 	if err := e.setStatus(def.Number, "waiting", ""); err != nil {
@@ -531,7 +648,7 @@ func (e *engine) checkpoint(def StageDef) (res outcome, again bool, err error) {
 		case "reject":
 			return rejected, false, e.closeApproval(approvalID, "rejected")
 		case "change", "answer":
-			ss.Requests = append(ss.Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, User: ev.User})
+			ss.Requests = append(ss.Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, Parts: ev.Parts, Deviation: ev.Deviation, User: ev.User})
 			return 0, true, e.closeApproval(approvalID, "superseded")
 		case "edit":
 			if err := e.saveVersion(def, activities.SaveVersionInput{Source: "human", Output: ev.Output, CreatedBy: ev.User, Summary: "Edited by " + ev.User, Reason: ev.Text}); err != nil {
@@ -547,19 +664,20 @@ func (e *engine) checkpoint(def StageDef) (res outcome, again bool, err error) {
 func (e *engine) approve(def StageDef, approvalID, user string) error {
 	ss := e.stage(def.Number)
 	if err := workflow.ExecuteActivity(e.db, e.a.ApproveVersion, activities.ApproveVersionInput{
-		RunID: e.in.RunID, Stage: def.Number, Version: ss.Version, ApprovalID: approvalID, User: user,
+		RunID: e.in.RunID, StoryID: e.story, Stage: def.Number, Version: ss.Version, ApprovalID: approvalID, User: user,
 	}).Get(e.ctx, nil); err != nil {
 		return err
 	}
 	ss.Approved = ss.Version
 	ss.Status = "done"
 	ss.Resolutions = nil
+	ss.Stop = ""
 	return nil
 }
 
 func (e *engine) createApproval(def StageDef, id, kind, role, summary string, version int) error {
 	return workflow.ExecuteActivity(e.db, e.a.CreateApproval, activities.CreateApprovalInput{
-		ApprovalID: id, RunID: e.in.RunID, Stage: def.Number, Kind: kind, Role: role, Summary: summary, Version: version,
+		ApprovalID: id, RunID: e.in.RunID, StoryID: e.story, Stage: def.Number, Kind: kind, Role: role, Summary: summary, Version: version,
 	}).Get(e.ctx, nil)
 }
 
@@ -585,13 +703,16 @@ func (e *engine) waitFor(def StageDef, approvalID string, atCheckpoint bool) (Ev
 			return Event{Type: "reject", User: "system", Text: "timed out"}, true
 		}
 		if e.global(ev) {
-			if atCheckpoint && !e.pauses(def.Number) {
+			if atCheckpoint && !e.pauses(def.Number) && e.stage(def.Number).Stop == "" {
 				return Event{Type: "approve", ApprovalID: approvalID, User: Autopilot}, true
 			}
 			continue
 		}
 		if ev.Stage < def.Number && e.routeEarlier(ev) {
 			return Event{}, false
+		}
+		if ev.Stage > def.Number && e.queueLater(ev) {
+			continue
 		}
 		if ev.Stage != def.Number {
 			workflow.GetLogger(e.ctx).Warn("ignoring event for another stage", "stage", ev.Stage, "type", ev.Type)
@@ -637,15 +758,42 @@ func (e *engine) routeEarlier(ev Event) bool {
 	ss := e.stage(ev.Stage)
 	switch ev.Type {
 	case "change", "answer":
-		ss.Requests = append(ss.Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, User: ev.User})
+		ss.Requests = append(ss.Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, Parts: ev.Parts, Deviation: ev.Deviation, User: ev.User})
 	case "edit":
-		ss.PendingEdit, ss.EditUser = ev.Output, ev.User
+		ss.PendingEdit, ss.EditUser, ss.EditNote = ev.Output, ev.User, ev.Text
 	default:
 		return false
 	}
 	n := ev.Stage
 	e.rewind = &n
 	return true
+}
+
+// queueLater keeps a change or edit for a stage after the current one, so a change plan (the PRD, then Design) can
+// be sent at once: the later stage applies it when its turn comes, instead of the request being dropped.
+func (e *engine) queueLater(ev Event) bool {
+	if _, _, ok := e.def(ev.Stage); !ok {
+		return false
+	}
+	ss := e.stage(ev.Stage)
+	switch ev.Type {
+	case "change", "answer":
+		ss.Requests = append(ss.Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, Parts: ev.Parts, Deviation: ev.Deviation, User: ev.User})
+	case "edit":
+		ss.PendingEdit, ss.EditUser, ss.EditNote = ev.Output, ev.User, ev.Text
+	default:
+		return false
+	}
+	return true
+}
+
+// depVersions are the approved versions of a stage's inputs right now.
+func (e *engine) depVersions(def StageDef) map[int]int {
+	input := map[int]int{}
+	for _, d := range def.Deps {
+		input[d] = e.stage(d).Approved
+	}
+	return input
 }
 
 // drain applies events that arrived while an activity was running.
@@ -662,11 +810,18 @@ func (e *engine) drain() {
 		if e.st.Cursor < len(e.stages) {
 			cur = e.stages[e.st.Cursor].Number
 		}
+		// While moving back to an earlier stage, every stage from there on runs again, so events for them are kept.
+		if e.rewind != nil && ev.Stage >= *e.rewind && e.queueLater(ev) {
+			continue
+		}
 		if ev.Stage < cur && e.routeEarlier(ev) {
 			continue
 		}
+		if ev.Stage > cur && e.queueLater(ev) {
+			continue
+		}
 		if ev.Stage == cur && (ev.Type == "change" || ev.Type == "answer") {
-			e.stage(cur).Requests = append(e.stage(cur).Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, User: ev.User})
+			e.stage(cur).Requests = append(e.stage(cur).Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, Parts: ev.Parts, Deviation: ev.Deviation, User: ev.User})
 		}
 	}
 }
@@ -686,8 +841,22 @@ func (e *engine) waitResume() {
 
 func (e *engine) finish(status string) (string, error) {
 	e.status = status
+	if e.story != "" {
+		return status, nil // the run finishes in the parent, after every story
+	}
 	err := workflow.ExecuteActivity(e.db, e.a.FinishRun, activities.FinishRunInput{RunID: e.in.RunID, RunStatus: status}).Get(e.ctx, nil)
 	return status, err
+}
+
+// stopReason is the output's "stop" text: why a person must look before the stage moves on.
+func stopReason(out json.RawMessage) string {
+	var o struct {
+		Stop string `json:"stop"`
+	}
+	if json.Unmarshal(out, &o) != nil {
+		return ""
+	}
+	return o.Stop
 }
 
 func mustJSON(v any) json.RawMessage {

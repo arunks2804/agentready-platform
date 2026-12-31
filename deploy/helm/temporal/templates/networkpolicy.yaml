@@ -1,0 +1,22 @@
+# Temporal: only the platform's services use it (the UI is reached through the ingress); it calls nothing.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: temporal
+spec:
+  podSelector:
+    matchLabels: { app: temporal }
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: platform } }
+          podSelector:
+            matchExpressions:
+              - { key: app.kubernetes.io/name, operator: In, values: [platform-api, pipeline-worker, agent-runtime] }
+      ports:
+        - { port: 7233 }
+    - from:
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }
+          podSelector: { matchLabels: { app.kubernetes.io/name: traefik } }
+      ports:
+        - { port: 8233 }

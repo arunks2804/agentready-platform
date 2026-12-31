@@ -18,7 +18,9 @@ A generic stage engine. For each stage, in order:
 1. **Readiness check** (`preflight`). If a blocking item fails, the stage is `needs_input` and a `needs_input` inbox item goes to the item's owner role. The workflow waits for a `resolve` event, then checks again.
 2. **Agent** (`run_stage`). The result is saved as the stage's next version. If the agent fails after retries, a `failed` inbox item offers retry, change or reject.
    A stage with a **template** (the MRD, `templates/mrd.json`, and the PRD, `templates/prd.json`) runs as separate steps instead: `stage_prepare` (the MRD plans and researches; the PRD reads the MRD or a pasted PRD and, for a revision, returns the sections it keeps unchanged as `keep`), then `stage_section` once per template section in order (the section is written, checked in code, and redone with the problems found, up to 3 attempts), then `stage_finish` (assemble, check nothing is missing; the PRD also runs its review and scores product readiness, shown as a last "finish" step). Each step's progress is saved with `SetStageSteps` for the run page. A section that still fails after 3 attempts raises the `failed` inbox item naming it; a retry keeps the sections already finished, while a change request writes them all again.
-3. **Checkpoint.** Set by the run mode: `review` pauses after every stage, `autopilot` never pauses, and `custom` pauses after the stages in `pause_after`. Autopilot still stops for blocking readiness items.
+3. **Checkpoint.** Set by the run mode: `review` pauses after every stage a person checks (all but the automatic ones: 5, 6, 8, 9, 10, 11 and 14), `autopilot` never pauses, and `custom` pauses after the stages in `pause_after`. Autopilot still stops for blocking readiness items, and at any stage whose output has a `stop` reason (tests fail, a security blocker, it doesn't start): the inbox item's summary is that reason.
+
+**Stages.** Run-level: 0 MRD, 1 PRD, 2 Design, 3 Architecture, 4 Breakdown (stories, with a build `order`), 5 Service discovery (the repository and runtime). Runs that finished Design before stages 3 to 5 existed still end after Design (`GetVersion("stages-after-design")`). Then the **story phase**: each story in `order`, one at a time, runs `StoryWorkflow` (below). A rejected story ends the run as rejected; the run completes when every story has.
 
 At any time, a `change`, `answer` or `edit` for an earlier stage rewinds the run to that stage. A stage whose inputs changed since it last ran is marked `stale` and re-runs with an `inputs_changed` request. The workflow continues as new when Temporal suggests it, passing `state`.
 
@@ -42,6 +44,12 @@ Input:
 `approve` and `reject` must carry the open approval's `approval_id`; others are ignored. `edit` saves `output` as a human version.
 
 **Query `state`** returns `{ "stage": 1, "status": "...", "mode": "...", "paused": false, "stages": { "1": { "status", "version", "approved", ... } } }`.
+
+### `StoryWorkflow` (queue `pipeline`, child of the run, workflow ID `run-<run_id>-story-<story_id>`)
+
+The same engine over the per-story stages 6 Readiness, 7 Fix gaps, 8 Code, 9 Unit tests, 10 QA, 11 Security and review, 12 CI build and merge, 13 Deploy, 14 Verify; every activity carries the `story_id`. Input `{ run, story_id, title, repo, new_repo, runtime, mode, pause_after, paused, state }`; result `completed` or `rejected` (the run finishes in its parent). The parent passes on `pause`, `resume` and `mode` events, and events whose `story_id` is this story; it ignores changes to run-level stages while stories are being built.
+
+Each story has a **box** (a sandbox, ADR 0005). Before each stage the worker makes sure it's ready (`PrepareBox`): the running box, or a new one with the story's saved files, or the first time the repository from GitHub (created if `new_repo`) or an empty project without GitHub. The agent gets the box as `inputs.box` (`{ id, address, runtime, repo, github, note, … }`, never a token) and works through its tool API. After stages 7 to 11 the files are saved (`SaveBox`, table `story_boxes`). Before stage 12, `FinishCode` works out the change: with GitHub, a pull request on branch `shipyard/<story>-<run8>-v<n>` (never merged by Shipyard; a retry of the same try keeps the pull request already opened instead of opening another); without, the changed text files go into `inputs.box.change_files` and stage 12's output, where lines that look like a key or password are hidden (`hidden_lines`). Saved files over 50 MB packed fail as `BoxTooBig` (not retried) with a plain message. The box is removed when the story ends (`StopBox`). Box stages run up to 60 minutes; a box that went away fails as `SandboxError` and is restored on retry.
 
 ### `AskWorkflow` (queue `pipeline`, workflow ID `ask-<uuid>`)
 
@@ -71,12 +79,14 @@ Runs one agent task outside a run and returns its result. Input `{ task, input }
 | `ask_stage` | `{ run_id, story_id, stage, agent, question, output, history }` | `{ answer, model, cost_usd }` |
 | `agent_task` | `{ task, input }` | `{ output, model, cost_usd }` |
 
-`inputs` is `{ title, start_from, brief, prd, product, stages: { "<n>": <approved output of stage n> } }`. `product` is the snapshot taken when the run started (`{ id, name, description, kind, repos, look }`, where `look` is the product's combined design system), without uploaded map files; it's absent for a run with no product. Stage 2 (`ux-designer`) copies `look.brand`, `look.styles` and `look.maps` onto the prototype. `requests` are the change requests and answers since the last version; `resolutions` are the `resolve` events for the current readiness check.
+`inputs` is `{ title, start_from, brief, prd, product, stages: { "<n>": <approved output of stage n> }, box? }`. For a story's stages, `stages` holds the run-level stages it depends on and the story's own. `product` is the snapshot taken when the run started (`{ id, name, description, kind, repos, look }`, where `look` is the product's combined design system), without uploaded map files; it's absent for a run with no product. Stage 2 (`ux-designer`) copies `look.brand`, `look.styles` and `look.maps` onto the prototype. `requests` are the change requests and answers since the last version; `resolutions` are the `resolve` events for the current readiness check.
 
 Readiness item status is `pass`, `fail`, `warn` (non-blocking failure), `resolved` (answered) or `accepted` (risk accepted with a reason).
 
-Errors use `ApplicationError` types `InvalidInput`, `SpecError` (not retryable), `GatewayError` (retryable unless the gateway returned a 4xx other than 429), `InvalidAgentOutput` and `WebError` (retryable).
+Errors use `ApplicationError` types `InvalidInput`, `SpecError` (not retryable), `GatewayError` (retryable unless the gateway returned a 4xx other than 429), `InvalidAgentOutput` and `WebError` (retryable), and `SandboxError` (the box went away or refused a call; not retried blind).
+
+Stage outputs are in `apps/web/src/api/outputs.ts`. Any output may carry `stop` (text): the reason the stage waits for a person even in autopilot.
 
 ## Go activities (queue `pipeline`)
 
-`SetStageStatus`, `LoadInputs`, `LoadVersion`, `SaveReadiness`, `SaveVersion`, `ApproveVersion`, `CreateApproval`, `CloseApproval`, `SetApprovalVersion`, `SetRunControl`, `FinishRun`. Their structs are in `services/pipeline-worker/internal/activities`. All are idempotent: IDs come from the workflow (`SideEffect`), and inserts ignore duplicates.
+`SetStageStatus`, `LoadInputs`, `LoadVersion`, `SaveReadiness`, `SaveVersion`, `ApproveVersion`, `CreateApproval`, `CloseApproval`, `SetApprovalVersion`, `SetRunControl`, `FinishRun`; for stories' boxes `PrepareBox`, `SaveBox`, `FinishCode`, `StopBox` (the only holders of the GitHub token and the sandbox service's key). Their structs are in `services/pipeline-worker/internal/activities`. All are idempotent: IDs come from the workflow (`SideEffect`), and inserts ignore duplicates.

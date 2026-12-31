@@ -5,6 +5,10 @@ metadata:
   labels: {{- include "svc.labels" . | nindent 4 }}
 spec:
   replicas: 1
+  {{- if .Values.singleCopy }}
+  # Never two copies, not even while updating: the old one stops before the new one starts.
+  strategy: { type: Recreate }
+  {{- end }}
   selector:
     matchLabels: { app.kubernetes.io/name: {{ include "svc.name" . }} }
   template:

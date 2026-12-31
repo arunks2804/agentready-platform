@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 
+from .chat import chat_reply
 from .gateway import GatewayClient
 from .runner import AgentResult, run_json_agent
 from .schemas import ComponentEdit, ComponentSpec, DesignBrief, DesignSystemProposal, GapCheck, ProductBriefDraft
@@ -206,12 +207,24 @@ async def ask_component(inp: dict, gateway: GatewayClient) -> AgentResult:
             data("component", _dump(options[comp], 4000)),
             data("current_settings", _dump(inp.get("settings") or {}, 1000)),
             data("other_components", _dump(others, 3000)),
+            data("earlier", _dump(_turns(inp.get("history")), 3000)),
             data("request", str(inp.get("question") or "")[:1000]),
             f"Answer the request about the `{comp}` component (see 'Ask about one component'). "
-            "Return only a ComponentEdit JSON object: component, settings (only options that change), reply.",
+            "Return only a ComponentEdit JSON object: component, settings (only options that change), reply, beyond.",
         ]
     )
     return await run_json_agent(spec, ComponentEdit, user, gateway=gateway)
+
+
+def _turns(history: object) -> list[dict]:
+    """The last few questions and answers about this component, so a follow-up like "a bit smaller" makes sense."""
+    if not isinstance(history, list):
+        return []
+    out = []
+    for t in history[-6:]:
+        if isinstance(t, dict) and str(t.get("question") or "").strip():
+            out.append({"question": str(t["question"])[:1000], "reply": str(t.get("reply") or "")[:400]})
+    return out
 
 
 def _catalog_components() -> list[dict]:
@@ -299,4 +312,5 @@ TASKS: dict[str, Callable[[dict, GatewayClient], Awaitable[AgentResult]]] = {
     "design_system.component_spec": component_spec,
     "design_system.gap_check": gap_check,
     "design_system.draft_product_brief": draft_product_brief,
+    "chat.reply": chat_reply,
 }

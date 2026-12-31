@@ -9,11 +9,13 @@ import httpx
 from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
-from .gateway import GatewayClient, GatewayError
+from .gateway import BudgetReached, GatewayClient, GatewayError
 from .readiness import Context, preflight
 from .runner import AgentOutputError, run_text_agent
+from .sandbox import BoxError
 from .specs import SpecError, load_spec
 from .stages import HANDLERS, STEPS, Deps, StageInput
+from .stages.build import BoxNeeded
 from .tasks import TASKS, TaskError
 from .web import WebClient, WebError
 
@@ -82,12 +84,19 @@ def _app_error(e: Exception) -> ApplicationError:
         return ApplicationError(str(e), type="InvalidInput", non_retryable=True)
     if isinstance(e, SpecError):
         return ApplicationError(str(e), type="SpecError", non_retryable=True)
+    if isinstance(e, BudgetReached):
+        return ApplicationError(str(e), type="BudgetReached", non_retryable=True)
     if isinstance(e, GatewayError):
         return ApplicationError(str(e), type="GatewayError", non_retryable=not e.retryable)
     if isinstance(e, AgentOutputError):
         return ApplicationError(str(e), type="InvalidAgentOutput")
     if isinstance(e, WebError):
         return ApplicationError(str(e), type="WebError")
+    if isinstance(e, BoxNeeded):
+        return ApplicationError(str(e), type="InvalidInput", non_retryable=True)
+    if isinstance(e, BoxError):
+        # The sandbox went away or answered badly: the worker starts a new one on retry.
+        return ApplicationError(str(e), type="SandboxError", non_retryable=True)
     raise e
 
 
@@ -148,7 +157,7 @@ class Activities:
         )
         try:
             res = await handler(si, Deps(self.gateway, self.web))
-        except (SpecError, GatewayError, AgentOutputError, WebError) as e:
+        except (SpecError, GatewayError, AgentOutputError, WebError, BoxError, BoxNeeded) as e:
             raise _app_error(e) from None
         return res.to_dict(inp.agent)
 
@@ -198,6 +207,13 @@ class Activities:
         except (SpecError, GatewayError, AgentOutputError, WebError) as e:
             raise _app_error(e) from None
         return res.to_dict(inp.agent)
+
+    @activity.defn(name="stage_recheck")
+    async def stage_recheck(self, inp: StepInput) -> dict:
+        """A person's edit of a templated stage, with its code checks worked out again (no model call)."""
+        si = self._step_input(inp)
+        fn = STEPS[inp.template].recheck
+        return fn(si) if fn else dict(si.previous or {})
 
     @activity.defn(name="ask_stage")
     async def ask_stage(self, inp: AskInput) -> dict:

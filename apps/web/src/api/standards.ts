@@ -5,10 +5,21 @@
 export type ItemStatus = "proposed" | "guidance" | "implemented";
 
 // ---------- Company goals and context (shared by every standard and agent) ----------
+export type GoalCategory = "business" | "customers" | "operations" | "trust" | "engineering";
+export const GOAL_CATEGORIES: { key: GoalCategory; label: string; hint: string }[] = [
+  { key: "business", label: "Business growth", hint: "Revenue, new customers, new markets" },
+  { key: "customers", label: "Customers", hint: "What customers feel: fewer tickets, coming back" },
+  { key: "operations", label: "Operations", hint: "Less manual work, faster processes" },
+  { key: "trust", label: "Trust and compliance", hint: "Security, privacy, regulation, reputation" },
+  { key: "engineering", label: "Engineering quality", hint: "Principles every run meets, such as cost or portability" },
+];
 export interface Goal {
   id: string;
   title: string; // "Stay cloud-agnostic"
   why: string;
+  category?: GoalCategory; // engineering goals are principles: the bar every run meets, not a goal to pick
+  measure?: string; // "Weekly active merchants"
+  target?: string; // "60% of merchants"
 }
 export interface CompanyContext {
   name: string;
@@ -458,7 +469,10 @@ export interface Product {
   addons?: Addon[]; // component families from other design systems
   adjustments?: Adjustment[]; // small per-product changes to component options
   requests?: ComponentRequest[]; // components asked of the design team
+  markets?: string[]; // where it's sold today; the next MRD plans entry only for markets beyond these
+  personas?: ProductPersona[]; // its personas so far; the next MRD reuses those that fit
 }
+export interface ProductPersona { name: string; segment: string; summary?: string }
 
 // ---------- A product's combined look ----------
 export type Family = "core" | "charts" | "maps" | "live" | "media" | "content" | "navigation" | "input" | "booking" | "account" | "commerce" | "social" | "ai";
@@ -499,7 +513,14 @@ export interface Look {
 export interface ComponentAnswer {
   settings: Record<string, string>;
   reply: string;
+  /** the request needs more than this component: ask in the design system chat */
+  beyond?: boolean;
   model?: string;
+}
+/** One earlier question and answer about the same component, so a follow-up ("a bit smaller") makes sense. */
+export interface ComponentTurn {
+  question: string;
+  reply: string;
 }
 
 /** What a person can change on a design system draft. */

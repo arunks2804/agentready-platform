@@ -176,7 +176,7 @@ export function BuildView({ out }: { out: BuildOutput }) {
         </section>
       </div>
       <section>
-        <SecTitle icon={MessageSquareCode} aside={<a className="tiny" href={out.pr.url} target="_blank" rel="noreferrer noopener">Full diff on GitHub <ExternalLink size={11} aria-hidden /></a>}>
+        <SecTitle icon={MessageSquareCode} aside={out.pr.url ? <a className="tiny" href={out.pr.url} target="_blank" rel="noreferrer noopener">Full diff on GitHub <ExternalLink size={11} aria-hidden /></a> : undefined}>
           The key change
         </SecTitle>
         <Diff text={out.diff} />
@@ -192,7 +192,11 @@ export function TestsView({ out }: { out: TestsOutput }) {
       <div className="stats">
         <Stat label="Tests added" value={out.added.length} sub={`${out.totals.passed} passing in the suite`} />
         <Stat label="Failed" value={out.totals.failed} tone={out.totals.failed ? "rose" : "sage"} sub={`${out.totals.skipped} skipped · ${out.totals.seconds}s`} />
-        <Stat label="Changed lines covered" value={`${c.pct}%`} tone={c.pct >= c.threshold ? "sage" : "rose"} sub={`${c.covered} of ${c.changed} · needs ${c.threshold}%`} />
+        {c.measured === false ? (
+          <Stat label="Changed lines covered" value="Not measured" sub={`${plural(c.changed, "changed file")}; coverage isn't measured in the sandbox yet`} />
+        ) : (
+          <Stat label="Changed lines covered" value={`${c.pct}%`} tone={c.pct >= c.threshold ? "sage" : "rose"} sub={`${c.covered} of ${c.changed} · needs ${c.threshold}%`} />
+        )}
       </div>
       <div className="two-col">
         <section>
@@ -207,7 +211,7 @@ export function TestsView({ out }: { out: TestsOutput }) {
             ))}
           </ul>
         </section>
-        <section>
+        {c.files.length > 0 && <section>
           <SecTitle icon={Activity}>Coverage of changed lines</SecTitle>
           <div className="stack" style={{ gap: 10 }}>
             {c.files.map((f) => (
@@ -223,7 +227,7 @@ export function TestsView({ out }: { out: TestsOutput }) {
               </div>
             ))}
           </div>
-        </section>
+        </section>}
       </div>
     </div>
   );
@@ -239,9 +243,13 @@ export function QAView({ out }: { out: QAOutput }) {
         </span>
         <div className="grow">
           <div style={{ fontWeight: 600 }}>Preview deploy</div>
-          <a href={out.preview.url} target="_blank" rel="noreferrer noopener" className="mono small">
-            {out.preview.url} <ExternalLink size={11} aria-hidden />
-          </a>
+          {out.preview.url ? (
+            <a href={out.preview.url} target="_blank" rel="noreferrer noopener" className="mono small">
+              {out.preview.url} <ExternalLink size={11} aria-hidden />
+            </a>
+          ) : (
+            <div className="small muted">Tested inside the story's sandbox; it has no public address.</div>
+          )}
           <div className="tiny muted mono">
             {out.preview.namespace} · {out.preview.image}
           </div>
@@ -369,6 +377,10 @@ export function CIView({ out }: { out: CIOutput }) {
             <>
               <b>Ready to merge.</b> All checks pass. The service owner merges; the platform never merges on its own without approval.
             </>
+          ) : out.github === false ? (
+            <>
+              <b>Not on GitHub.</b> {out.note || "Connect GitHub in Settings → Connections to open a pull request."} The change is kept with this run.
+            </>
           ) : (
             <>
               <b>Blocked.</b> Fix the failing checks first.
@@ -376,6 +388,25 @@ export function CIView({ out }: { out: CIOutput }) {
           )}
         </div>
       </div>
+      {out.change_files && out.change_files.length > 0 && (
+        <section>
+          <SecTitle icon={FileCode2} aside={<span className="tiny muted">{plural(out.change_files.length, "file")}</span>}>
+            The change, kept with the run
+          </SecTitle>
+          <div className="stack" style={{ gap: 8 }}>
+            {out.change_files.map((f) => (
+              <details key={f.path} className="card card-pad">
+                <summary className="mono small" style={{ cursor: "pointer" }}>
+                  {f.path}
+                  {f.deleted ? " (deleted)" : ""}
+                  {f.hidden_lines ? <span className="tiny muted"> · {plural(f.hidden_lines, "line")} hidden: looks like a key or password</span> : null}
+                </summary>
+                {!f.deleted && <pre className="mono tiny" style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflow: "auto", margin: "10px 0 0" }}>{f.content}</pre>}
+              </details>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }
@@ -399,11 +430,20 @@ export function DeployView({ out }: { out: DeployOutput }) {
               <div className="mono small" style={{ marginTop: 10 }}>
                 {out.release.version}
               </div>
-              <a href={e.url} target="_blank" rel="noreferrer noopener" className="tiny mono">
-                {e.url}
-              </a>
+              {e.url && (
+                <a href={e.url} target="_blank" rel="noreferrer noopener" className="tiny mono">
+                  {e.url}
+                </a>
+              )}
               <div className="tiny muted" style={{ marginTop: 8 }}>
-                {e.status === "deployed" ? `Revision ${e.revision} · ${e.replicas.ready}/${e.replicas.total} pods ready${e.at ? ` · ${ago(e.at)}` : ""}` : `${e.replicas.total} pods after promotion`}
+                {e.why ??
+                  (e.where && e.status === "deployed"
+                    ? `Running in ${e.where}${e.at ? ` · ${ago(e.at)}` : ""}`
+                    : e.status === "deployed"
+                      ? `Revision ${e.revision} · ${e.replicas.ready}/${e.replicas.total} pods ready${e.at ? ` · ${ago(e.at)}` : ""}`
+                      : e.where
+                        ? `Didn't start in ${e.where}`
+                        : `${e.replicas.total} pods after promotion`)}
               </div>
             </article>
             {i < out.envs.length - 1 && <ArrowRight className="muted env-arrow" aria-hidden />}

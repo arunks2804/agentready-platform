@@ -23,6 +23,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import IntegrityError
 
 metadata = MetaData()
 
@@ -44,6 +45,29 @@ calls = Table(
     Column("success", Boolean),
     Column("f1", Float),
     Column("created_at", DateTime(timezone=True), nullable=False),
+)
+
+
+# The spending limits, one row (id 1). Missing means the defaults in budget.py.
+budgets = Table(
+    "budget",
+    metadata,
+    Column("id", Integer, primary_key=True),
+    Column("run_cap_usd", Float, nullable=False),
+    Column("monthly_usd", Float, nullable=False),
+    Column("at_limit", String(20), nullable=False),
+    Column("updated_by", String(100)),
+    Column("updated_at", DateTime(timezone=True)),
+)
+
+# Extra money a person allowed one run after it reached its cap.
+allowances = Table(
+    "run_allowances",
+    metadata,
+    Column("run_id", String(64), primary_key=True),
+    Column("extra_usd", Float, nullable=False),
+    Column("updated_by", String(100)),
+    Column("updated_at", DateTime(timezone=True)),
 )
 
 
@@ -148,6 +172,96 @@ class Registry:
             )
             for r in rows
         ]
+
+    # Spending: only successful calls to paid providers count; free tiers bill nothing.
+
+    def spent(
+        self,
+        paid_providers: list[str],
+        *,
+        run_id: str | None = None,
+        since: datetime | None = None,
+        runs_only: bool = False,
+    ) -> float:
+        if not paid_providers:
+            return 0.0
+        q = select(func.coalesce(func.sum(calls.c.cost_usd), 0.0)).where(
+            calls.c.provider.in_(paid_providers), calls.c.error.is_(None)
+        )
+        if runs_only:
+            q = q.where(calls.c.run_id.is_not(None))
+        if run_id is not None:
+            q = q.where(calls.c.run_id == run_id)
+        if since is not None:
+            q = q.where(calls.c.created_at >= since)
+        with self.engine.connect() as c:
+            return float(c.execute(q).scalar_one())
+
+    def typical_run(self, paid_providers: list[str], since: datetime) -> tuple[float, int]:
+        """Average billed money per run since a date, and how many runs that is."""
+        with self.engine.connect() as c:
+            runs = c.execute(
+                select(func.count(func.distinct(calls.c.run_id))).where(
+                    calls.c.run_id.is_not(None), calls.c.created_at >= since
+                )
+            ).scalar_one()
+        if not runs:
+            return 0.0, 0
+        total = self.spent(paid_providers, since=since, runs_only=True)
+        return total / runs, int(runs)
+
+    def get_budget(self) -> dict | None:
+        with self.engine.connect() as c:
+            r = c.execute(select(budgets).where(budgets.c.id == 1)).mappings().first()
+        return dict(r) if r else None
+
+    def set_budget(self, *, run_cap_usd: float, monthly_usd: float, at_limit: str, updated_by: str) -> None:
+        values = {
+            "run_cap_usd": run_cap_usd,
+            "monthly_usd": monthly_usd,
+            "at_limit": at_limit,
+            "updated_by": updated_by[:100],
+            "updated_at": datetime.now(UTC),
+        }
+        with self.engine.begin() as c:
+            if c.execute(update(budgets).where(budgets.c.id == 1).values(**values)).rowcount == 0:
+                c.execute(budgets.insert().values(id=1, **values))
+
+    def allowance(self, run_id: str) -> float:
+        with self.engine.connect() as c:
+            v = c.execute(select(allowances.c.extra_usd).where(allowances.c.run_id == run_id)).scalar()
+        return float(v or 0.0)
+
+    def add_allowance(self, run_id: str, extra_usd: float, updated_by: str, most: float) -> float | None:
+        """Add to a run's extra money in one statement, so two people adding at once both count. None (nothing
+        added) if the total would go over `most`."""
+        values = {"updated_by": updated_by[:100], "updated_at": datetime.now(UTC)}
+        for _ in range(2):
+            with self.engine.begin() as c:
+                added = c.execute(
+                    update(allowances)
+                    .where(allowances.c.run_id == run_id, allowances.c.extra_usd + extra_usd <= most + 1e-9)
+                    .values(extra_usd=allowances.c.extra_usd + extra_usd, **values)
+                ).rowcount
+                if added:
+                    return self.allowance_in(c, run_id)
+                if c.execute(select(allowances.c.run_id).where(allowances.c.run_id == run_id)).first():
+                    return None  # the row is there: the add would go over the most
+                if extra_usd > most + 1e-9:
+                    return None
+            try:
+                with self.engine.begin() as c:
+                    c.execute(allowances.insert().values(run_id=run_id, extra_usd=extra_usd, **values))
+                    return self.allowance_in(c, run_id)
+            except IntegrityError:
+                continue  # someone else added the first amount at the same moment: add to theirs
+        return None
+
+    @staticmethod
+    def allowance_in(c, run_id: str) -> float:
+        return round(
+            float(c.execute(select(allowances.c.extra_usd).where(allowances.c.run_id == run_id)).scalar() or 0), 6
+        )
 
 
 def _f(v) -> float | None:

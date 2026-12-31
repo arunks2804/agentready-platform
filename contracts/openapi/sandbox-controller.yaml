@@ -1,0 +1,101 @@
+openapi: 3.1.0
+info:
+  title: Shipyard sandbox controller
+  version: 0.1.0
+  description: >-
+    Creates and removes sandboxes: one short-lived, locked-down pod per task, where agent-written code runs (ADR 0005).
+    Only pipeline-worker may call it: the network policy lets only it in, and every call but /healthz needs the key
+    only it holds (secret sandbox-key). Callers choose a runtime by name, never an image.
+  license: { name: Apache-2.0, identifier: Apache-2.0 }
+servers:
+  - url: http://sandbox-controller.platform.svc:8080
+security: [ { platformKey: [] } ]
+tags:
+  - { name: health, description: Liveness }
+  - { name: sandboxes, description: Sandbox lifecycle }
+paths:
+  /healthz:
+    get:
+      tags: [health]
+      operationId: health
+      summary: Liveness and readiness
+      security: []
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Health" } } } }
+  /v1/sandboxes:
+    get:
+      tags: [sandboxes]
+      operationId: listSandboxes
+      summary: Sandboxes that exist now
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { type: array, items: { $ref: "#/components/schemas/Sandbox" } } } } }
+        "502": { $ref: "#/components/responses/Problem" }
+    post:
+      tags: [sandboxes]
+      operationId: createSandbox
+      summary: Start a sandbox for a task
+      description: Returns at once with status "starting"; poll getSandbox until it is "ready" and has an address.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NewSandbox" }
+      responses:
+        "201": { description: Created, content: { application/json: { schema: { $ref: "#/components/schemas/Sandbox" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "429": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+  /v1/sandboxes/{id}:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, pattern: "^sbx-[0-9a-f]{12}$" } }
+    get:
+      tags: [sandboxes]
+      operationId: getSandbox
+      summary: A sandbox's status and, once ready, its tool API address
+      responses:
+        "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Sandbox" } } } }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+    delete:
+      tags: [sandboxes]
+      operationId: deleteSandbox
+      summary: Remove a sandbox and everything in it
+      responses:
+        "204": { description: Removed (or already gone) }
+        "404": { $ref: "#/components/responses/Problem" }
+        "502": { $ref: "#/components/responses/Problem" }
+components:
+  securitySchemes:
+    platformKey: { type: http, scheme: bearer, description: The key only pipeline-worker holds }
+  responses:
+    Problem:
+      description: An error (RFC 9457)
+      content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } }
+  schemas:
+    Health:
+      type: object
+      required: [status]
+      properties: { status: { type: string, const: ok } }
+    NewSandbox:
+      type: object
+      required: [task, runtime]
+      properties:
+        task: { type: string, pattern: "^[a-z0-9]([a-z0-9.-]{0,61}[a-z0-9])?$", description: The task or story it is for }
+        runtime: { type: string, enum: [node, python, go] }
+        ttl_minutes: { type: integer, minimum: 0, maximum: 120, description: "Lifetime; 0 or absent is 60. Longer values are capped at 120." }
+    Sandbox:
+      type: object
+      required: [id, task, runtime, status, expires_at]
+      properties:
+        id: { type: string }
+        task: { type: string }
+        runtime: { type: string }
+        status: { type: string, enum: [starting, ready, ended] }
+        address: { type: string, format: uri, description: "The tool API (sandbox-tools.yaml), once ready" }
+        expires_at: { type: string, format: date-time }
+    Problem:
+      type: object
+      properties:
+        status: { type: integer }
+        title: { type: string }
+        detail: { type: string }

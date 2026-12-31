@@ -1,7 +1,7 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
-import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
+import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentTurn, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, ProductPersona, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
 
 export type Run = components["schemas"]["Run"];
 export type RunDetail = components["schemas"]["RunDetail"];
@@ -10,6 +10,9 @@ export type Approval = components["schemas"]["Approval"];
 export type CreateRun = components["schemas"]["CreateRun"];
 export type Decision = components["schemas"]["Decision"];
 export type Mode = components["schemas"]["Mode"];
+export type RunKind = components["schemas"]["RunKind"];
+export type RunScope = components["schemas"]["RunScope"];
+export type StartFrom = NonNullable<CreateRun["start_from"]>;
 export type Control = components["schemas"]["Control"];
 export type StageDetail = components["schemas"]["StageDetail"];
 export type Version = components["schemas"]["Version"];
@@ -18,6 +21,20 @@ export type Readiness = components["schemas"]["Readiness"];
 export type ReadinessItem = components["schemas"]["ReadinessItem"];
 export type StageEvent = components["schemas"]["StageEvent"];
 export type StageEventIn = components["schemas"]["StageEventIn"];
+export type Budget = components["schemas"]["Budget"];
+export type BudgetIn = components["schemas"]["BudgetIn"];
+export type RunSpend = components["schemas"]["RunSpend"];
+export type ChatThread = components["schemas"]["ChatThread"];
+export type ChatEntry = components["schemas"]["ChatEntry"];
+export type ChatReply = components["schemas"]["ChatReply"];
+export type ChatMode = ChatEntry["mode"];
+export type ChatChoice = "all" | "here" | "just_this_run";
+export interface ChatSend {
+  message: string;
+  mode?: ChatMode;
+  pointed_at?: string[];
+  stage?: number;
+}
 
 export class ApiError extends Error {
   status: number;
@@ -91,11 +108,26 @@ export function createApi(getToken: TokenSource, base = "/api") {
     stageEvent: (id: string, n: number, body: StageEventIn) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/events`, body),
     ask: (id: string, n: number, question: string, story = "") =>
       call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/ask`, story ? { question, story_id: story } : { question }),
+    // The chat on every page. thread: run.<id>, product.<id>, design-system.<id> or new-run.
+    getChat: (thread: string) => call<ChatThread>("GET", `/v1/chat/${encodeURIComponent(thread)}`),
+    sendChat: (thread: string, body: ChatSend) => call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}`, body),
+    applyChat: (thread: string, msg: string, body: { choice?: ChatChoice; reason?: string }) =>
+      call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}/${encodeURIComponent(msg)}/apply`, body),
+    declineChat: (thread: string, msg: string) => call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}/${encodeURIComponent(msg)}/decline`),
+    undoChat: (thread: string, msg: string, body: { stage?: number; part?: string }) =>
+      call<ChatEntry>("POST", `/v1/chat/${encodeURIComponent(thread)}/${encodeURIComponent(msg)}/undo`, body),
+    restoreVersion: (id: string, n: number, body: { version: number; part?: string }) =>
+      call<void>("POST", `/v1/runs/${encodeURIComponent(id)}/stages/${n}/restore`, body),
     // Platform pages (contract to follow, from apps/web/src/api/outputs.ts).
     listStories: () => call<StoryItem[]>("GET", "/v1/stories"),
     listServices: () => call<ServiceInfo[]>("GET", "/v1/services"),
     listAgents: () => call<AgentInfo[]>("GET", "/v1/agents"),
     insights: () => call<Insights>("GET", "/v1/insights"),
+    // Spending limits on paid models (kept and enforced by the model gateway).
+    getBudget: () => call<Budget>("GET", "/v1/budget"),
+    updateBudget: (body: BudgetIn) => call<Budget>("PUT", "/v1/budget", body),
+    getRunBudget: (id: string) => call<RunSpend>("GET", `/v1/runs/${encodeURIComponent(id)}/budget`),
+    addRunBudget: (id: string, extra_usd: number) => call<RunSpend>("POST", `/v1/runs/${encodeURIComponent(id)}/budget`, { extra_usd }),
     getSettings: () => call<Settings>("GET", "/v1/settings"),
     updateSettings: (body: Partial<Settings["defaults"]>) => call<Settings>("PATCH", "/v1/settings", body),
     // Company standards: goals, design systems, tech profiles, products (contract to follow, from api/standards.ts).
@@ -127,8 +159,8 @@ export function createApi(getToken: TokenSource, base = "/api") {
       call<GapCheck>("POST", `/v1/design-systems/${encodeURIComponent(id)}/gap-check`, {
         components: components.map((c) => ({ id: c.id, name: c.name, stage: c.stage ?? c.status, custom: !!c.custom, family: c.family ?? "", about: (c.about ?? "").slice(0, 300) })),
       }),
-    askComponent: (id: string, component: string, question: string, settings: Record<string, string>) =>
-      call<ComponentAnswer>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/${encodeURIComponent(component)}/ask`, { question, settings }),
+    askComponent: (id: string, component: string, question: string, settings: Record<string, string>, history: ComponentTurn[] = []) =>
+      call<ComponentAnswer>("POST", `/v1/design-systems/${encodeURIComponent(id)}/components/${encodeURIComponent(component)}/ask`, { question, settings, history: history.slice(-6) }),
     listTechProfiles: () => call<TechProfile[]>("GET", "/v1/tech-profiles"),
     getTechProfile: (id: string) => call<TechProfile>("GET", `/v1/tech-profiles/${encodeURIComponent(id)}`),
     saveTechProfileDraft: (id: string, choices: TechChoice[]) => call<TechProfile>("PATCH", `/v1/tech-profiles/${encodeURIComponent(id)}/draft`, { choices }),
@@ -136,7 +168,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
     listProducts: () => call<Product[]>("GET", "/v1/products"),
     createProduct: (body: NewProduct) => call<Product>("POST", "/v1/products", body),
     getProduct: (id: string) => call<Product>("GET", `/v1/products/${encodeURIComponent(id)}`),
-    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[] }) =>
+    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[]; markets?: string[]; personas?: ProductPersona[] }) =>
       call<Product>("PATCH", `/v1/products/${encodeURIComponent(id)}`, body),
     productLook: (id: string) => call<Look>("GET", `/v1/products/${encodeURIComponent(id)}/look`),
     approveAdjustment: (id: string, component: string) =>

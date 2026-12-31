@@ -35,7 +35,7 @@ export function mainText(stage: number, output: unknown): string {
     const { doc, ...rest } = o;
     return doc + "\n\n" + JSON.stringify(rest, null, 2);
   }
-  if (stage === 3 && Array.isArray(o.stories))
+  if (stage === 4 && Array.isArray(o.stories))
     return (o.stories as { id: string; title: string; user_story: string; size: string; acceptance: string[] }[])
       .map((s) => [`${s.id} ${s.title} (${s.size})`, s.user_story, ...s.acceptance.map((a) => `  - ${a}`)].join("\n"))
       .join("\n\n");

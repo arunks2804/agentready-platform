@@ -10,12 +10,22 @@ import asyncio
 import json
 import logging
 
-from ..mrd_sections import check_section, clean_sources, load_template, missing_sections, write_order
+from ..mrd_sections import applicable, check_section, clean_sources, load_template, missing_sections, write_order
 from ..runner import AgentOutputError, run_json_agent
 from ..schemas import MRDSection, ResearchPlan
 from ..specs import SpecError, load_spec
 from ..web import WebError
-from . import Deps, StageInput, StageResult, data, product_block, requests_block
+from . import (
+    Deps,
+    StageInput,
+    StageResult,
+    data,
+    product_block,
+    product_of,
+    requested_parts,
+    requests_block,
+    scope_of,
+)
 
 log = logging.getLogger(__name__)
 
@@ -74,8 +84,49 @@ def _call(r) -> dict:
     }
 
 
+def mrd_situation(inp: StageInput) -> dict:
+    """What kind of research this run needs, worked out in code from the run and its product (the intake):
+    a whole new product, or new markets or segments for one that exists, and what the product already knows."""
+    p, sc = product_of(inp), scope_of(inp)
+    whole = sc.get("kind") == "product" or p.get("kind") == "new" or not p.get("name")
+    known = [str(m) for m in p.get("markets") or []][:20]
+    wanted = [str(m) for m in sc.get("markets") or []][:10]
+    new = [m for m in wanted if m.strip().lower() not in {k.strip().lower() for k in known}]
+    personas = [
+        {"name": str(x.get("name", "")), "segment": str(x.get("segment", ""))}
+        for x in p.get("personas") or []
+        if isinstance(x, dict) and x.get("name")
+    ][:12]
+    return {"whole_product": whole, "known_markets": known, "markets": new, "known_personas": personas}
+
+
+def situation_text(sit: dict) -> str:
+    lines = []
+    if sit.get("whole_product"):
+        lines.append("this is a whole new product: size the full market (TAM, SAM and SOM).")
+    else:
+        lines.append(
+            "this isn't a new product: size the reach of what's new (the new segment or market). TAM can be the "
+            "product's current market; SAM and SOM are what this run adds."
+        )
+    if sit.get("known_markets"):
+        lines.append("markets the product already serves: " + ", ".join(sit["known_markets"]))
+    if sit.get("markets"):
+        lines.append(
+            "new markets to enter (write a market entry for each, by exact name): " + ", ".join(sit["markets"])
+        )
+    if sit.get("known_personas"):
+        lines.append(
+            "the product's earlier personas: reuse those that still fit (same name, reused: true) and add new ones "
+            "only for new segments: " + "; ".join(f"{x['name']} ({x['segment']})" for x in sit["known_personas"])
+        )
+    return data("run_situation", "\n".join(lines))
+
+
 def _context_text(ctx: dict) -> str:
     about = ("\n\n" + ctx["product"]) if ctx.get("product") else ""
+    if ctx.get("situation"):
+        about += "\n\n" + situation_text(ctx["situation"])
     srcs = ctx.get("sources") or []
     body = data("brief", ctx.get("brief", "")) + about + "\n\n"
     body += _sources_block(srcs) if srcs else "<sources>none: web research was unavailable</sources>"
@@ -85,6 +136,30 @@ def _context_text(ctx: dict) -> str:
 # ---------- the steps the workflow runs ----------
 
 
+def mrd_part_section(t: dict, part: str) -> str | None:
+    """The MRD section a pointed-at part is in: a section key or title, or None if it can't be placed."""
+    p = " ".join(str(part).lower().replace("_", " ").split())
+    for sec in t["sections"]:
+        if p in (sec["key"].replace("_", " "), sec["title"].lower()):
+            return sec["key"]
+    return None
+
+
+def _kept(t: dict, inp: StageInput, prev: dict) -> dict | None:
+    """The previous sections a pointed-at change keeps, or None to rewrite the whole MRD."""
+    parts = requested_parts(inp)
+    old = prev.get("mrd") if isinstance(prev.get("mrd"), dict) else {}
+    if parts is None or not old:
+        return None
+    redo = {"summary"}
+    for p in parts:
+        k = mrd_part_section(t, p)
+        if k is None:
+            return None
+        redo.add(k)
+    return {s["key"]: old[s["key"]] for s in t["sections"] if s["key"] not in redo and s["key"] in old}
+
+
 async def mrd_prepare(inp: StageInput, deps: Deps) -> dict:
     """Step 1: plan searches for every section and gather sources. Returns the context the section steps share."""
     t = load_template("mrd")
@@ -92,10 +167,38 @@ async def mrd_prepare(inp: StageInput, deps: Deps) -> dict:
     prev = inp.previous or {}
     req = requests_block(inp)
     product = product_block(inp)
+    keep = _kept(t, inp, prev)
+    sit = mrd_situation(inp)
+    if keep is not None:
+        # A change pointed at some sections: rewrite only those (and the summary), from the same sources.
+        ctx = {
+            "brief": brief,
+            "product": product,
+            "requests": req,
+            "sources": list(prev.get("sources") or []),
+            "queries": list(prev.get("queries") or []),
+            "web_research": bool(prev.get("web_research")),
+            "situation": sit,
+        }
+        return {
+            "context": ctx,
+            "sections": [{"key": x["key"], "title": x["title"]} for x in write_order(t, sit)],
+            "keep": keep,
+            "call": None,
+        }
     about = ("\n\n" + product) if product else ""
     planner = load_spec("research-planner")
+    scope_text = t["research"]
+    if sit["markets"]:
+        scope_text += " For each new market: local payments, prices, rules, devices and competitors."
     plan_input = (
-        data("brief", brief) + about + "\n\n" + data("research_scope", t["research"]) + ("\n" + req if req else "")
+        data("brief", brief)
+        + about
+        + "\n\n"
+        + situation_text(sit)
+        + "\n\n"
+        + data("research_scope", scope_text)
+        + ("\n" + req if req else "")
     )
     if prev.get("mrd"):
         plan_input += "\n" + data("previous_mrd_summary", str(prev["mrd"].get("summary", "")))
@@ -109,10 +212,11 @@ async def mrd_prepare(inp: StageInput, deps: Deps) -> dict:
         "sources": sources,
         "queries": plan.output["queries"],
         "web_research": web_ok,
+        "situation": sit,
     }
     return {
         "context": ctx,
-        "sections": [{"key": x["key"], "title": x["title"]} for x in write_order(t)],
+        "sections": [{"key": x["key"], "title": x["title"]} for x in write_order(t, sit)],
         "call": _call(plan),
     }
 
@@ -154,17 +258,19 @@ async def mrd_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: di
             "call": None,
         }
     ids = {s["id"] for s in ctx.get("sources") or []}
-    out, probs = check_section(key, r.output, done, ids)
+    out, probs = check_section(key, r.output, done, ids, ctx.get("situation"))
     return {"key": key, "ok": not probs, "output": out, "problems": probs, "call": _call(r)}
 
 
 async def mrd_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> StageResult:
     """Last step: put the MRD together and check nothing is missing. No model call."""
     t = load_template("mrd")
-    missing = missing_sections(t, done)
+    sit = ctx.get("situation") or {}
+    missing = missing_sections(t, done, sit)
     if missing:
         raise AgentOutputError(f"the MRD is missing sections: {', '.join(missing)}")
-    mrd_out = {s["key"]: done[s["key"]] for s in t["sections"]}
+    secs = applicable(t, sit)
+    mrd_out = {s["key"]: done[s["key"]] for s in secs}
     mrd_out["summary"] = done["summary"]["text"]
     sources = ctx.get("sources") or []
     cited = clean_sources(mrd_out, {s["id"] for s in sources})
@@ -178,14 +284,17 @@ async def mrd_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> Stag
         "web_research": bool(ctx.get("web_research")),
     }
     segs = len(done["segments"]["segments"])
+    n = len(secs)
     summary = (
-        f"MRD: all {len(t['sections'])} sections from {len(sources)} web source{'s' if len(sources) != 1 else ''}, "
+        f"MRD: all {n} sections from {len(sources)} web source{'s' if len(sources) != 1 else ''}, "
         f"{segs} segments, {len(done['personas']['personas'])} personas, "
         f"{len(done['competitors']['competitors'])} competitors, "
         f"{cited} cited points"
     )
     if not ctx.get("web_research"):
-        summary = f"MRD: all {len(t['sections'])} sections without web sources (research unavailable)"
+        summary = f"MRD: all {n} sections without web sources (research unavailable)"
+    if sit.get("markets"):
+        summary += f"; entry plans for {', '.join(sit['markets'])}"
     return StageResult(out, summary, [])
 
 

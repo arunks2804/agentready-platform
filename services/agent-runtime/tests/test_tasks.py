@@ -72,6 +72,14 @@ async def test_ask_component():
     assert '"id":"switch"' in sent.split("<component>")[1] and "<request>" in sent
 
 
+async def test_ask_component_sees_the_earlier_turns():
+    gw = Gw({"design-system-agent": EDIT})
+    hist = [{"question": f"q{i}", "reply": "a"} for i in range(8)] + [{"question": " ", "reply": "skip"}]
+    await run(gw, "design_system.ask_component", {"component": "switch", "question": "a bit smaller", "history": hist})
+    earlier = gw.sent["design-system-agent"][0].split("<earlier>")[1].split("</earlier>")[0]
+    assert '"q3"' in earlier and '"q2"' not in earlier and "skip" not in earlier
+
+
 async def test_unknown_task_and_component_are_not_retryable():
     for task, inp in (("nope", {}), ("design_system.ask_component", {"component": "rocket", "question": "x"})):
         with pytest.raises(ApplicationError) as e:

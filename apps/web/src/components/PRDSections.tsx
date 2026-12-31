@@ -161,6 +161,11 @@ export function PRDSections({ s, onComment }: { s: Sections; onComment?: (sectio
         <p className="small">
           <b>Initiative:</b> {s.goals.initiative}
         </p>
+        {s.goals.company_goal && (
+          <p className="small">
+            <b>Company goal:</b> {s.goals.company_goal}
+          </p>
+        )}
         <Table head={["Goal", "Metric", "Baseline", "Target", "By"]} rows={s.goals.goals.map((g) => [g.goal, g.metric, g.baseline, <b key="t">{g.target}</b>, g.by])} />
         <Assumed items={s.goals.assumptions} />
       </Section>

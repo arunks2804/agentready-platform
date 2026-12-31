@@ -1,11 +1,10 @@
-import { useQuery } from "@tanstack/react-query";
-import { Bot, Boxes, ChartNoAxesColumn, Home, Inbox, Cpu, Layers, LogOut, Package, Palette, Plus, Target, Search, Settings, Workflow } from "lucide-react";
+import { Bot, Boxes, ChartNoAxesColumn, Home, Cpu, Layers, LogOut, Package, Palette, Plus, Target, Search, Settings, Workflow } from "lucide-react";
 import { useEffect, useState } from "react";
 import { NavLink, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { CommandPalette } from "./components/CommandPalette";
 import { Avatar } from "./components/ui";
+import { WaitingBell } from "./components/WaitingBell";
 import { HomePage } from "./pages/HomePage";
-import { InboxPage } from "./pages/InboxPage";
 import { NewRunPage } from "./pages/NewRunPage";
 import { DesignSystemPage, DesignSystemsPage } from "./pages/DesignSystemPages";
 import { DesignBriefPage } from "./pages/DesignBriefPage";
@@ -16,15 +15,14 @@ import { RunsPage } from "./pages/RunsPage";
 import { typing } from "./keys";
 import { useSession } from "./session";
 import { ToastProvider } from "./toast";
+import { ChatPanelProvider } from "./components/ChatPanel";
 
 export function App() {
-  const { api, user, roles, has, demo, logout } = useSession();
+  const { user, roles, has, demo, logout } = useSession();
   // Keycloak adds its own roles to every user; show only the platform's.
   const shownRoles = roles.filter((r) => !r.startsWith("default-roles-") && r !== "offline_access" && r !== "uma_authorization");
   const nav = useNavigate();
   const [palette, setPalette] = useState(false);
-  const inbox = useQuery({ queryKey: ["inbox"], queryFn: api.inbox, refetchInterval: 4000 });
-  const mine = (inbox.data ?? []).filter((a) => has(a.role)).length;
 
   useEffect(() => {
     let g = false;
@@ -37,7 +35,7 @@ export function App() {
       if (typing(e) || e.metaKey || e.ctrlKey || e.altKey) return;
       if (g) {
         g = false;
-        const to = { h: "/", i: "/inbox", r: "/runs", b: "/backlog", s: "/services", a: "/agents", n: "/insights", d: "/design-systems" }[e.key];
+        const to = { h: "/", r: "/runs", b: "/backlog", s: "/services", a: "/agents", n: "/insights", d: "/design-systems" }[e.key];
         if (to) nav(to);
         return;
       }
@@ -50,14 +48,18 @@ export function App() {
 
   return (
     <ToastProvider>
+      <ChatPanelProvider>
       <div className="shell">
         <aside className="side">
-          <NavLink to="/" className="brand" aria-label="Shipyard home">
-            <span className="brand-mark" aria-hidden>
-              s
-            </span>
-            <span className="brand-name">Shipyard</span>
-          </NavLink>
+          <div className="side-top">
+            <NavLink to="/" className="brand" aria-label="Shipyard home">
+              <span className="brand-mark" aria-hidden>
+                s
+              </span>
+              <span className="brand-name">Shipyard</span>
+            </NavLink>
+            <WaitingBell />
+          </div>
           {has("pm") && (
             <NavLink to="/runs/new" className="btn btn-primary side-new" title="New run (C)">
               <Plus size={16} aria-hidden /> New run <kbd>C</kbd>
@@ -69,14 +71,6 @@ export function App() {
           <nav className="nav" aria-label="Main" style={{ marginTop: 10 }}>
             <NavLink to="/" end>
               <Home size={17} aria-hidden /> Home
-            </NavLink>
-            <NavLink to="/inbox">
-              <Inbox size={17} aria-hidden /> Inbox
-              {mine > 0 && (
-                <span className="count" aria-label={`${mine} waiting on you`}>
-                  {mine}
-                </span>
-              )}
             </NavLink>
             <NavLink to="/runs" end>
               <Workflow size={17} aria-hidden /> Runs
@@ -142,7 +136,7 @@ export function App() {
             <Route path="/runs" element={<RunsPage />} />
             <Route path="/runs/new" element={<NewRunPage />} />
             <Route path="/runs/:runId" element={<RunDetailPage />} />
-            <Route path="/inbox" element={<InboxPage />} />
+            <Route path="/inbox" element={<Navigate to="/" replace />} />
             <Route path="/backlog" element={<BacklogPage />} />
             <Route path="/services" element={<ServicesPage />} />
             <Route path="/agents" element={<AgentsPage />} />
@@ -161,6 +155,7 @@ export function App() {
         </main>
       </div>
       {palette && <CommandPalette onClose={() => setPalette(false)} />}
+      </ChatPanelProvider>
     </ToastProvider>
   );
 }

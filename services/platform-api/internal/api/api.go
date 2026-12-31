@@ -34,8 +34,8 @@ const (
 )
 
 // StageRole is who approves each stage. A change request on a stage is open to that role and the PM.
-var StageRole = map[int]string{0: "pm", 1: "pm", 2: "tech-lead", 3: "pm", 4: "tech-lead", 5: "service-owner", 6: "service-owner",
-	7: "tech-lead", 8: "tech-lead", 9: "tech-lead", 10: "tech-lead", 11: "service-owner", 12: "sre", 13: "sre"}
+var StageRole = map[int]string{0: "pm", 1: "pm", 2: "design-lead", 3: "tech-lead", 4: "pm", 5: "tech-lead", 6: "service-owner",
+	7: "service-owner", 8: "tech-lead", 9: "tech-lead", 10: "tech-lead", 11: "tech-lead", 12: "service-owner", 13: "sre", 14: "sre"}
 
 // StageAgent is the agent that answers questions about a stage.
 var StageAgent = map[int]string{0: "research-agent", 1: "prd-reviewer"}
@@ -67,6 +67,9 @@ type Server struct {
 	Tiles        *maptiles.Proxy     // map tiles for previews; nil turns them off
 	Secrets      connections.Secrets // where keys added in the app go; nil outside the cluster
 	KeyCheck     *http.Client        // checks a key with its provider; nil uses a default client
+	GatewayURL   string              // model-gateway, which keeps and enforces the spending limits; "" turns them off
+	GatewayHTTP  *http.Client        // nil uses a default client
+	GatewayKey   string              // the key model-gateway asks for before spending can change; never logged
 	// RunJob runs a background agent job; nil runs it in a goroutine (tests set it to run synchronously).
 	RunJob func(id, started string, in createJob)
 }
@@ -98,6 +101,8 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/approvals/{approvalId}", s.decide)
 			s.standardsRoutes(r)
 			s.connectionRoutes(r)
+			s.budgetRoutes(r)
+			s.chatRoutes(r)
 		})
 		// Agent tasks wait for a model; see orchestrator.TaskTimeout.
 		r.Group(func(r chi.Router) {
@@ -133,25 +138,51 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		Mode       string `json:"mode"`
 		PauseAfter []int  `json:"pause_after"`
 		ProductID  string `json:"product_id"`
+		// What the run is and what it serves; all optional.
+		Kind    string     `json:"kind"`
+		GoalID  string     `json:"goal_id"`
+		Goals   []runGoal  `json:"goals"`
+		Markets []string   `json:"markets"`
+		Origin  *runOrigin `json:"origin"`
+		// Feature, for kind "change": the run whose approved PRD the change revises.
+		Feature string `json:"feature"`
 	}
 	if !decode(w, r, &in) {
 		return
 	}
 	in.Title = strings.TrimSpace(in.Title)
+	if in.Kind == "change" {
+		// A change to a feature that's built revises its approved PRD instead of writing a new one.
+		prd, title, err := s.featurePRD(r.Context(), in.Feature)
+		if err != nil {
+			s.docError(w, "that feature", err)
+			return
+		}
+		in.StartFrom, in.PRD = "prd", prd
+		if in.Title == "" {
+			in.Title = truncate("Change to "+title, maxTitle)
+		}
+	}
 	if in.StartFrom == "" {
 		in.StartFrom = "prd"
+	}
+	if in.Title == "" {
+		in.Title = titleFrom(in.Brief, in.PRD) // the title is optional: named from the idea
 	}
 	if in.Mode == "" {
 		in.Mode = "review"
 	}
 	switch {
 	case in.Title == "" || len([]rune(in.Title)) > maxTitle:
-		problem(w, http.StatusBadRequest, "invalid title", "title must be 1 to 200 characters")
+		problem(w, http.StatusBadRequest, "invalid title", "give a title of up to 200 characters, or an idea to name the run from")
 		return
-	case in.StartFrom != "idea" && in.StartFrom != "prd":
-		problem(w, http.StatusBadRequest, "invalid start", "start_from must be idea or prd")
+	case in.Kind == "change" && strings.TrimSpace(in.Brief) == "":
+		problem(w, http.StatusBadRequest, "change required", "say what should change in the feature")
 		return
-	case in.StartFrom == "idea" && (len(strings.TrimSpace(in.Brief)) < 10 || len([]rune(in.Brief)) > maxBrief):
+	case in.StartFrom != "idea" && in.StartFrom != "brief" && in.StartFrom != "prd":
+		problem(w, http.StatusBadRequest, "invalid start", "start_from must be idea (research the market first), brief (straight to the PRD) or prd")
+		return
+	case in.StartFrom != "prd" && in.Kind != "change" && (len(strings.TrimSpace(in.Brief)) < 10 || len([]rune(in.Brief)) > maxBrief):
 		problem(w, http.StatusBadRequest, "invalid brief", "an idea needs a brief of 10 to 5,000 characters")
 		return
 	case in.StartFrom == "prd" && (strings.TrimSpace(in.PRD) == "" || len([]rune(in.PRD)) > maxPRD):
@@ -161,7 +192,7 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "too long", "")
 		return
 	case !validMode(in.Mode, in.PauseAfter):
-		problem(w, http.StatusBadRequest, "invalid mode", "mode must be review, autopilot or custom; pause_after holds stage numbers 0 to 13")
+		problem(w, http.StatusBadRequest, "invalid mode", "mode must be review, autopilot or custom; pause_after holds stage numbers 0 to 14")
 		return
 	}
 	snapshot, err := s.productSnapshot(r.Context(), in.ProductID)
@@ -169,9 +200,15 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		s.docError(w, "that product", err)
 		return
 	}
+	scope, err := s.runScope(r.Context(), scopeIn{Kind: in.Kind, GoalID: in.GoalID, Goals: in.Goals, Markets: in.Markets,
+		Origin: in.Origin, Feature: in.Feature}, snapshot)
+	if err != nil {
+		s.docError(w, "the run's scope", err)
+		return
+	}
 	id := uuid.NewString()
 	run, err := s.Store.CreateRun(r.Context(), db.NewRun{ID: id, Title: in.Title, StartFrom: in.StartFrom, Brief: in.Brief,
-		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot})
+		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot, Scope: scope})
 	if err != nil {
 		s.internal(w, "create run", err)
 		return
@@ -184,6 +221,241 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusCreated, run)
+}
+
+// runOrigin is where a run came from, such as a chat in another run that suggested starting it.
+type runOrigin struct {
+	RunID string `json:"run_id,omitempty"`
+	Note  string `json:"note,omitempty"`
+}
+
+// runScope is what a run is and what it serves. The kind defaults to "product" for a product with no code yet and to
+// "feature" otherwise. A chosen company goal is copied in (id, title and why) so later edits to the goals don't change
+// a run in flight; with none chosen, the agents pick one from the company's goals and say which.
+// runGoal is a goal people typed on New Run, in one of the goal categories; at most one is the main goal.
+type runGoal struct {
+	Category string `json:"category"`
+	Text     string `json:"text"`
+	Main     bool   `json:"main,omitempty"`
+}
+
+// GoalCategories are the kinds of goal a run can serve. "engineering" goals are the bar every run meets (the
+// engineering principles), so New Run doesn't offer them as something to pick.
+var GoalCategories = []string{"business", "customers", "operations", "trust", "engineering"}
+
+type scopeIn struct {
+	Kind, GoalID, Feature string
+	Goals                 []runGoal
+	Markets               []string
+	Origin                *runOrigin
+}
+
+func (s *Server) runScope(ctx context.Context, in scopeIn, product json.RawMessage) (json.RawMessage, error) {
+	kind, goalID, markets, origin := in.Kind, in.GoalID, in.Markets, in.Origin
+	if kind == "" {
+		var p struct {
+			Kind string `json:"kind"`
+		}
+		_ = json.Unmarshal(product, &p)
+		kind = "feature"
+		if p.Kind == "new" {
+			kind = "product"
+		}
+	}
+	if kind != "product" && kind != "initiative" && kind != "feature" && kind != "change" {
+		return nil, st.ErrBadRequest("kind must be product, initiative, feature or change")
+	}
+	out := map[string]any{"kind": kind}
+	if kind == "change" {
+		out["feature"] = in.Feature
+	}
+	var clean []string
+	seen := map[string]bool{}
+	for _, m := range markets {
+		m = strings.TrimSpace(m)
+		if m == "" || seen[strings.ToLower(m)] {
+			continue
+		}
+		if len([]rune(m)) > 60 {
+			return nil, st.ErrBadRequest("a market name is at most 60 characters")
+		}
+		seen[strings.ToLower(m)] = true
+		clean = append(clean, m)
+	}
+	if len(clean) > 10 {
+		return nil, st.ErrBadRequest("at most 10 markets")
+	}
+	if len(clean) > 0 {
+		out["markets"] = clean
+	}
+	if origin != nil && (origin.RunID != "" || origin.Note != "") {
+		if len(origin.RunID) > 64 || len([]rune(origin.Note)) > 200 {
+			return nil, st.ErrBadRequest("origin is too long")
+		}
+		out["origin"] = origin
+	}
+	goals, err := s.companyGoals(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var principles, pickable []companyGoal
+	for _, g := range goals {
+		if g.Category == "engineering" {
+			principles = append(principles, g)
+		} else {
+			pickable = append(pickable, g)
+		}
+	}
+	if len(principles) > 0 {
+		out["principles"] = principles // the bar: NFRs and tech decisions meet these
+	}
+	typed, main, err := cleanGoals(in.Goals)
+	if err != nil {
+		return nil, err
+	}
+	if len(typed) > 0 {
+		out["goals"] = typed
+		if main != nil {
+			out["goal"] = companyGoal{Title: main.Text, Category: main.Category}
+		}
+		return json.Marshal(out)
+	}
+	goals = pickable
+	if goalID != "" {
+		for _, g := range goals {
+			if g.ID == goalID {
+				out["goal"] = g
+			}
+		}
+		if out["goal"] == nil {
+			return nil, st.ErrBadRequest("that company goal doesn't exist")
+		}
+	} else if len(goals) > 0 {
+		out["goal_options"] = goals // the agents pick the one it serves and say which
+	}
+	return json.Marshal(out)
+}
+
+type companyGoal struct {
+	ID       string `json:"id,omitempty"`
+	Title    string `json:"title"`
+	Why      string `json:"why,omitempty"`
+	Category string `json:"category,omitempty"`
+	Measure  string `json:"measure,omitempty"`
+	Target   string `json:"target,omitempty"`
+}
+
+func cleanGoals(in []runGoal) ([]runGoal, *runGoal, error) {
+	if len(in) > 10 {
+		return nil, nil, st.ErrBadRequest("at most 10 goals")
+	}
+	var out []runGoal
+	var main *runGoal
+	for _, g := range in {
+		g.Text = strings.TrimSpace(g.Text)
+		if g.Text == "" {
+			continue
+		}
+		if len([]rune(g.Text)) > 200 {
+			return nil, nil, st.ErrBadRequest("a goal is at most 200 characters")
+		}
+		if !slices.Contains(GoalCategories, g.Category) {
+			return nil, nil, st.ErrBadRequest("a goal's category must be one of " + strings.Join(GoalCategories, ", "))
+		}
+		if g.Main {
+			if main != nil {
+				return nil, nil, st.ErrBadRequest("only one goal can be the main goal")
+			}
+			c := g
+			main = &c
+		}
+		out = append(out, g)
+	}
+	return out, main, nil
+}
+
+// titleFrom names a run from its idea, or from its PRD's first heading: the first sentence, cut at a word.
+func titleFrom(brief, prd string) string {
+	text := strings.TrimSpace(brief)
+	if text == "" {
+		for _, line := range strings.Split(prd, "\n") {
+			if t := strings.TrimSpace(strings.TrimLeft(line, "# ")); t != "" {
+				text = strings.TrimPrefix(t, "PRD: ")
+				break
+			}
+		}
+	}
+	if i := strings.IndexAny(text, ".!?\n"); i > 0 {
+		text = text[:i]
+	}
+	words := strings.Fields(text)
+	out := ""
+	for _, w := range words {
+		if len([]rune(out))+len([]rune(w))+1 > 60 {
+			break
+		}
+		out = strings.TrimSpace(out + " " + w)
+	}
+	if out == "" && len(words) > 0 {
+		out = truncate(words[0], 60)
+	}
+	if out != "" {
+		r := []rune(out)
+		out = strings.ToUpper(string(r[0])) + string(r[1:])
+	}
+	return out
+}
+
+// featurePRD is the approved PRD of a feature's run, as Markdown, for a run that changes it.
+func (s *Server) featurePRD(ctx context.Context, runID string) (string, string, error) {
+	if uuid.Validate(runID) != nil {
+		return "", "", st.ErrBadRequest("pick the feature to change")
+	}
+	run, err := s.Store.GetRun(ctx, runID)
+	if err != nil {
+		return "", "", err
+	}
+	for _, sg := range run.Stages {
+		if sg.Number == 1 && sg.ApprovedVersion > 0 {
+			v, err := s.Store.GetVersion(ctx, runID, "", 1, sg.ApprovedVersion)
+			if err != nil {
+				return "", "", err
+			}
+			var o struct {
+				PRD string `json:"prd"`
+			}
+			_ = json.Unmarshal(v.Output, &o)
+			if strings.TrimSpace(o.PRD) == "" {
+				o.PRD = string(v.Output) // a templated PRD: the agent reads its sections
+			}
+			return o.PRD, run.Title, nil
+		}
+	}
+	if strings.TrimSpace(run.PRD) != "" {
+		return run.PRD, run.Title, nil
+	}
+	return "", "", st.ErrBadRequest("that feature has no approved PRD to change")
+}
+
+// companyGoals are the company's goals, most important first; empty when it has none or there's no document store.
+func (s *Server) companyGoals(ctx context.Context) ([]companyGoal, error) {
+	if s.Docs == nil {
+		return nil, nil
+	}
+	raw, err := s.Docs.GetDoc(ctx, st.KindCompany, companyID)
+	if err != nil {
+		if errors.Is(err, db.ErrNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	var c struct {
+		Goals []companyGoal `json:"goals"`
+	}
+	if err := json.Unmarshal(raw, &c); err != nil {
+		return nil, err
+	}
+	return c.Goals, nil
 }
 
 // productSnapshot is what a run keeps of its product: who it's for and its combined design system at the start.
@@ -200,6 +472,15 @@ func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessag
 		return nil, err
 	}
 	snap := map[string]any{"id": p.ID, "name": p.Name, "description": p.Description, "kind": p.Kind, "repos": nonNil(p.Repos)}
+	if len(p.Markets) > 0 {
+		snap["markets"] = p.Markets
+	}
+	if len(p.Personas) > 0 {
+		snap["personas"] = p.Personas
+	}
+	if decs := productDecisions(p.Decisions); len(decs) > 0 {
+		snap["decisions"] = decs
+	}
 	if p.DesignSystem != nil {
 		get, err := s.getter(ctx)
 		if err != nil {
@@ -210,8 +491,80 @@ func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessag
 			return nil, err
 		}
 		snap["look"] = look
+		ds, err := load[st.DesignSystem](ctx, s.Docs, st.KindDesignSystem, p.DesignSystem.ID)
+		if err != nil {
+			return nil, err
+		}
+		if b := designBrief(ds); len(b) > 0 {
+			snap["design_brief"] = b
+		}
 	}
 	return json.Marshal(snap)
+}
+
+// designBrief is what the design team agreed the screens should be: who they're for, how they should feel, the
+// must-haves and what to avoid, plus the agent's understanding when the design system was made. Empty lines left out.
+func designBrief(ds st.DesignSystem) map[string]string {
+	out := map[string]string{}
+	if b := ds.ProductBrief; b != nil {
+		for k, v := range map[string]string{"who": b.Who, "feel": b.Feel, "apps": b.Apps, "must": b.Must, "avoid": b.Avoid, "promise": b.Promise, "focus": b.Focus} {
+			if v != "" {
+				out[k] = v
+			}
+		}
+	}
+	var talk struct {
+		Understanding string `json:"understanding"`
+	}
+	if len(ds.Brief) > 0 && json.Unmarshal(ds.Brief, &talk) == nil && talk.Understanding != "" {
+		out["understanding"] = clip(talk.Understanding, 800)
+	}
+	return out
+}
+
+// productDecision is one of the product's decisions as a run's stages need it: what was asked and what was chosen.
+type productDecision struct {
+	Question string `json:"question"`
+	Status   string `json:"status"`           // decided, or proposed when nobody has chosen yet
+	Choice   string `json:"choice"`           // the chosen option's title, or the recommended one while proposed
+	Why      string `json:"why,omitempty"`    // the agent's reason for its recommendation
+	By       string `json:"by,omitempty"`     // who decided
+	Option   string `json:"option,omitempty"` // the option's id
+}
+
+// productDecisions keeps the product's decisions short: no option tables, just the question and the answer.
+func productDecisions(decs []st.Decision) []productDecision {
+	out := []productDecision{}
+	for _, d := range decs {
+		q, _ := d["question"].(string)
+		if q == "" {
+			continue
+		}
+		status, _ := d["status"].(string)
+		id, _ := d["chosen"].(string)
+		if status != "decided" || id == "" {
+			status = "proposed"
+			id, _ = d["recommended"].(string)
+		}
+		title := id
+		for _, k := range []string{"options", "others"} {
+			list, _ := d[k].([]any)
+			for _, o := range list {
+				if m, ok := o.(map[string]any); ok && m["id"] == id {
+					if t, _ := m["title"].(string); t != "" {
+						title = t
+					}
+				}
+			}
+		}
+		why, _ := d["why"].(string)
+		by, _ := d["decided_by"].(string)
+		out = append(out, productDecision{Question: clip(q, 200), Status: status, Choice: title, Why: clip(why, 300), By: by, Option: id})
+		if len(out) == 12 {
+			break
+		}
+	}
+	return out
 }
 
 func validMode(mode string, pauseAfter []int) bool {
@@ -392,7 +745,7 @@ func (s *Server) stageEvent(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) ask(w http.ResponseWriter, r *http.Request) {
 	u, _ := auth.FromContext(r.Context())
-	if u.Has("viewer") && len(u.Roles) == 1 {
+	if u.ReadOnly() {
 		problem(w, http.StatusForbidden, "forbidden", "viewers can read but not ask agents")
 		return
 	}

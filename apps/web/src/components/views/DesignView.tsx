@@ -1,5 +1,5 @@
 import { Boxes, Database, FileCode2, Globe, Layers, LayoutPanelTop, Mail, Monitor, Network, Scale, Smartphone, Workflow } from "lucide-react";
-import { Check, MessageSquarePlus, MousePointerClick, TriangleAlert } from "lucide-react";
+import { Check, ListChecks, MessageSquarePlus, MousePointerClick, TriangleAlert } from "lucide-react";
 import { Fragment, lazy, Suspense, useState } from "react";
 
 const PrototypeFrame = lazy(() => import("../../prototype/PrototypeFrame").then((m) => ({ default: m.PrototypeFrame })));
@@ -224,12 +224,43 @@ function PrototypeSection({ p, storageKey, onComment }: { p: Prototype; storageK
   );
 }
 
+/** Which requirements each screen supports, and the design readiness checked before the screens were written. */
+function RequirementMap({ out }: { out: DesignOutput }) {
+  const gaps = out.readiness?.checks.filter((c) => !c.ok) ?? [];
+  return (
+    <section aria-label="Requirements on screens">
+      <SecTitle icon={ListChecks}>Requirements on screens</SecTitle>
+      <div className="card card-pad stack" style={{ gap: 10 }}>
+        <table className="table small">
+          <thead><tr><th scope="col">Screen</th><th scope="col">Requirements it supports</th></tr></thead>
+          <tbody>
+            {out.requirement_map!.map((r) => (
+              <tr key={r.id}><td>{r.screen}</td><td className="mono">{r.covers.join(", ") || "None"}</td></tr>
+            ))}
+            {(out.not_on_screen ?? []).map((r) => (
+              <tr key={r.id}><td className="muted">No screen</td><td><span className="mono">{r.id}</span> <span className="muted">· {r.why}</span></td></tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="tiny muted" style={{ margin: 0 }}>Checked in code: every P1 to P3 requirement has a screen, or says why it needs none.</p>
+        {out.readiness && (
+          <p className="tiny muted" style={{ margin: 0 }}>
+            Design readiness: {out.readiness.verdict === "ready" ? "ready" : `started with ${gaps.length} gap${gaps.length === 1 ? "" : "s"}`}
+            {gaps.length > 0 && <>: {gaps.map((g) => g.note || g.check).join("; ")}</>}
+          </p>
+        )}
+      </div>
+    </section>
+  );
+}
+
 export function DesignView({ out, onComment, editor, storageKey = "design" }: { out: DesignOutput; onComment?: (s: string) => void; editor?: React.ReactNode; storageKey?: string }) {
   return (
     <div className="stack-lg design-col">
       {out.prototype && !editor && <PrototypeSection p={out.prototype} storageKey={storageKey} onComment={onComment} />}
       <div className="doc-page">{editor ?? <Markdown text={out.doc} onComment={onComment} />}</div>
 
+      {out.requirement_map && out.requirement_map.length > 0 && <RequirementMap out={out} />}
       {out.design_system && (
         <p className="tiny muted" style={{ margin: 0 }}>
           Designed with {out.design_system.name} v{out.design_system.version}: its brand, component styles and maps are applied by the platform, not chosen by the agent.
@@ -240,21 +271,8 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
           <TriangleAlert size={15} className="rose-ink" aria-hidden /> The design checks still found serious problems after one retry. See the Design critic, and request changes.
         </div>
       )}
-      {!out.architecture.nodes.length && !out.decisions.length && !out.api_changes.length ? (
-        <section>
-          <SecTitle icon={Network}>Architecture, decisions and API changes</SecTitle>
-          <div className="card card-pad small muted">Not produced yet. The architecture step isn't connected to the pipeline; today the Design stage delivers the prototype and the design note above.</div>
-        </section>
-      ) : (
-      <>
-      <section>
-        <SecTitle icon={Network}>Architecture</SecTitle>
-        <div className="card card-pad">
-          <Architecture a={out.architecture} />
-        </div>
-      </section>
-
-      {!out.prototype && (
+      {out.architecture?.nodes.length > 0 && <ArchitectureParts a={out} />}
+      {!out.prototype && out.ux?.screens.length > 0 && (
         <section>
           <SecTitle icon={LayoutPanelTop}>UX flow</SecTitle>
           <div className="card card-pad">
@@ -262,6 +280,25 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
           </div>
         </section>
       )}
+
+      <p className="tiny muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
+        <Layers size={13} aria-hidden /> Approving the design lets the Architect plan how it will be built.
+      </p>
+    </div>
+  );
+}
+
+/** The architecture, its decisions and API changes: the Architecture stage's output (older runs had them in Design). */
+export function ArchitectureParts({ a }: { a: Pick<DesignOutput, "architecture" | "decisions" | "api_changes"> }) {
+  const out = a;
+  return (
+    <>
+      <section>
+        <SecTitle icon={Network}>Architecture</SecTitle>
+        <div className="card card-pad">
+          <Architecture a={out.architecture} />
+        </div>
+      </section>
 
       <section>
         <SecTitle icon={Scale} aside={<span className="tiny muted">{out.decisions.filter((d) => d.status === "proposed").length} proposed</span>}>
@@ -322,11 +359,6 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
           </table>
         </div>
       </section>
-      </>
-      )}
-      <p className="tiny muted" style={{ display: "flex", gap: 6, alignItems: "center" }}>
-        <Layers size={13} aria-hidden /> Approving the design lets the Planning Agent break it into stories.
-      </p>
-    </div>
+    </>
   );
 }

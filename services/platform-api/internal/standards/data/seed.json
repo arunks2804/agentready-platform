@@ -4,24 +4,68 @@
     "north_star": "Small merchants get paid simply, fairly and on time, so they can focus on their business.",
     "goals": [
       {
-        "id": "portable",
-        "title": "Stay cloud-agnostic",
-        "why": "EU bank partners ask for an exit plan, and it keeps hosting prices negotiable."
+        "id": "growth",
+        "category": "business",
+        "title": "Grow small-business revenue",
+        "why": "Merchants under €1M a year are 80% of sign-ups but 30% of volume.",
+        "measure": "Monthly payment volume from small merchants",
+        "target": "+25% in 12 months"
       },
       {
-        "id": "cost",
-        "title": "Cut run cost",
-        "why": "Margins on small merchants are thin; infrastructure is our second-biggest cost."
+        "id": "weekly",
+        "category": "customers",
+        "title": "Merchants come back every week",
+        "why": "A merchant who checks in weekly stays three times longer.",
+        "measure": "Weekly active merchants",
+        "target": "60% of merchants"
       },
       {
-        "id": "speed",
-        "title": "Ship fast with a small team",
-        "why": "12 engineers, no platform team. Every hour on plumbing is an hour not on product."
+        "id": "tickets",
+        "category": "customers",
+        "title": "Fewer support tickets per merchant",
+        "why": "Support is our third-biggest cost and most tickets are 'where is my money'.",
+        "measure": "Tickets per 100 merchants a month",
+        "target": "Under 8"
+      },
+      {
+        "id": "payouts",
+        "category": "operations",
+        "title": "Payouts settle without manual work",
+        "why": "Ops fixes failed payouts by hand every morning.",
+        "measure": "Payouts that need a person",
+        "target": "Under 1%"
       },
       {
         "id": "trust",
         "title": "Merchants trust us with their money",
-        "why": "We hold their revenue. A careless-looking screen costs sign-ups."
+        "why": "We hold their revenue. A careless-looking screen costs sign-ups.",
+        "category": "trust",
+        "measure": "Disputes per 1,000 payments",
+        "target": "Under 2"
+      },
+      {
+        "id": "portable",
+        "title": "Stay cloud-agnostic",
+        "why": "EU bank partners ask for an exit plan, and it keeps hosting prices negotiable.",
+        "category": "engineering",
+        "measure": "Services that run on another cloud without changes",
+        "target": "All"
+      },
+      {
+        "id": "cost",
+        "title": "Cut run cost",
+        "why": "Margins on small merchants are thin; infrastructure is our second-biggest cost.",
+        "category": "engineering",
+        "measure": "Infrastructure cost per 1,000 payments",
+        "target": "Under €0.40"
+      },
+      {
+        "id": "speed",
+        "title": "Ship fast with a small team",
+        "why": "12 engineers, no platform team. Every hour on plumbing is an hour not on product.",
+        "category": "engineering",
+        "measure": "Hours a week on plumbing",
+        "target": "Under 10% of engineering time"
       }
     ],
     "constraints": [
@@ -1884,7 +1928,24 @@
       "runs": 6,
       "addons": [],
       "adjustments": [],
-      "requests": []
+      "requests": [],
+      "markets": [
+        "UK",
+        "Netherlands",
+        "Germany"
+      ],
+      "personas": [
+        {
+          "name": "Sam",
+          "segment": "Independent shops",
+          "summary": "Owns a small shop; does admin at night and wants payments to just work."
+        },
+        {
+          "name": "Ali",
+          "segment": "Cafes",
+          "summary": "Runs a busy cafe; checks payouts on the phone between orders."
+        }
+      ]
     },
     {
       "id": "checkout",

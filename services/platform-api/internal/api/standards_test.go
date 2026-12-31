@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sync"
 	"testing"
@@ -271,6 +272,22 @@ func TestAskComponent(t *testing.T) {
 	require.Equal(t, map[string]string{"size": "large", "colour": "success"}, out.Settings)
 	require.Equal(t, "gpt-oss-120b", out.Model)
 	require.Equal(t, "design_system.ask_component", or.tasks[0].Task)
+}
+
+func TestAskComponentKeepsTheConversationShort(t *testing.T) {
+	_, or, h := setup()
+	or.taskOut = json.RawMessage(`{"component":"button","settings":{},"reply":"That touches the menu too.","beyond":true}`)
+	var hist []map[string]string
+	for i := range 9 {
+		hist = append(hist, map[string]string{"question": fmt.Sprintf("q%d", i), "reply": "a"})
+	}
+	rec := do(h, "POST", "/v1/design-systems/nova-merchant/components/button/ask", "dl", map[string]any{"question": "and the menu", "history": hist})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"beyond":true`)
+	var in struct{ History []map[string]string }
+	require.NoError(t, json.Unmarshal(or.tasks[0].Input, &in))
+	require.Len(t, in.History, 6, "only the last 6 turns go to the agent")
+	require.Equal(t, "q3", in.History[0]["question"])
 }
 
 func TestProductPinsNeedPublishedVersion(t *testing.T) {
@@ -566,4 +583,17 @@ func TestProposalShowsEveryLibraryKind(t *testing.T) {
 	}
 	require.Contains(t, kinds["maps"].Reason, "didn't consider")
 	require.NotNil(t, d.AgentDraft, "the agent's own draft is kept for the changelog")
+}
+
+func TestAProductKeepsItsMarketsAndPersonasForTheNextMRD(t *testing.T) {
+	st, _, h := setup()
+	rec := do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"markets": []string{"UK", "India"}, "personas": []map[string]any{{"name": "Kim", "segment": "Support agents"}}})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "t", "prd": "x", "product_id": "ops-console"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	require.Contains(t, string(st.created[len(st.created)-1].Product), `"markets":["UK","India"]`)
+	require.Contains(t, string(st.created[len(st.created)-1].Product), `"personas":[{"name":"Kim","segment":"Support agents"}]`)
+
+	require.Equal(t, http.StatusForbidden, do(h, "PATCH", "/v1/products/ops-console", "dl", map[string]any{"markets": []string{"UK"}}).Code)
+	require.Equal(t, http.StatusBadRequest, do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"markets": []string{" "}}).Code)
 }

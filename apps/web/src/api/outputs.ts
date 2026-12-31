@@ -1,5 +1,5 @@
 import type { BrandTokens, ComponentStyles, MapSource } from "./standards";
-// Output shapes for stages 2 to 13, and the platform-wide pages (services, agents, insights, settings).
+// Output shapes for stages 2 to 14, and the platform-wide pages (services, agents, insights, settings).
 // The UI is designed first; agents/*.md schemas and contracts/openapi follow these shapes.
 
 export interface PR {
@@ -64,6 +64,11 @@ export interface DesignOutput {
   /** The automatic design checks (real runs). */
   lint?: { ok: boolean; passed: string[]; issues: { rule: string; detail: string; severity: "high" | "medium" | "low" }[] };
   doc: string; // Markdown: approach, scope, risks. Edited in the WYSIWYG editor.
+  /** Design readiness, checked before any screen is written (step-by-step runs). */
+  readiness?: { verdict: "ready" | "ready_with_gaps" | "not_ready"; checks: { check: string; ok: boolean; note?: string }[] };
+  /** Which PRD requirements each screen supports; code checks every one has a screen or a reason. */
+  requirement_map?: { screen: string; id: string; covers: string[] }[];
+  not_on_screen?: { id: string; why: string }[];
   architecture: { nodes: ArchNode[]; edges: { from: string; to: string; label?: string; change?: "new" | "same" }[] };
   decisions: { id: string; title: string; status: "proposed" | "accepted"; context: string; decision: string; consequences: string[] }[];
   api_changes: { service: string; method: string; path: string; summary: string; change: "new" | "changed" | "removed" }[];
@@ -79,7 +84,22 @@ export interface DesignOutput {
   };
 }
 
-// ---------- 3 Breakdown ----------
+// ---------- 3 Architecture ----------
+export interface ArchitectureOutput extends Pick<DesignOutput, "architecture" | "decisions" | "api_changes"> {
+  doc: string; // Markdown: overview, main flows, risks
+  runtime: "node" | "python" | "go"; // what the code is built with; the sandboxes use it
+  data_model: { name: string; change: "new" | "changed"; fields: string[]; note?: string }[];
+  goal_map: { goal: string; covered_by: string[] }[];
+  /** Problems the checks still found after one retry (arrows to nothing, ids used twice). */
+  problems?: string[];
+}
+
+/** Every stage's output may say why it waits for a person even in autopilot (tests fail, a security blocker). */
+export interface StopNote {
+  stop?: string;
+}
+
+// ---------- 4 Breakdown ----------
 export interface Story {
   id: string;
   title: string;
@@ -92,6 +112,8 @@ export interface Story {
 export interface BreakdownOutput {
   stories: Story[];
   notes?: string;
+  /** Build order: a story comes after the ones it depends on. */
+  order?: string[];
 }
 
 // ---------- 4 Service discovery ----------
@@ -109,6 +131,10 @@ export interface DiscoveryOutput {
   services: ServiceCard[];
   mapping: { story_id: string; services: string[]; reason: string; confidence: "high" | "medium" | "low" }[];
   issues: { story_id: string; service: string; number: number; url: string }[];
+  /** Real runs: the repository the stories go to, and whether Shipyard creates it. */
+  repo?: string;
+  new_repo?: boolean;
+  runtime?: string;
 }
 
 // ---------- 5 Readiness (per story) ----------
@@ -156,7 +182,8 @@ export interface TestsOutput {
   pr: PR;
   added: { file: string; name: string; status: "passed" | "failed" | "skipped" }[];
   totals: { passed: number; failed: number; skipped: number; seconds: number };
-  coverage: { pct: number; threshold: number; covered: number; changed: number; files: { path: string; pct: number }[] };
+  /** measured false: the sandbox couldn't measure coverage, so pct means nothing. */
+  coverage: { pct: number; threshold: number; covered: number; changed: number; files: { path: string; pct: number }[]; measured?: boolean };
   trace: TraceStep[];
 }
 
@@ -184,14 +211,19 @@ export interface CIOutput {
   checks: { name: string; status: "passed" | "failed" | "running" | "queued"; seconds: number }[];
   workflow_added: boolean;
   merge: { state: "ready" | "blocked" | "merged"; sha?: string; by?: string; at?: string };
+  /** Real runs: false when GitHub isn't connected; the change is then kept with the run. */
+  github?: boolean;
+  note?: string;
+  change_files?: { path: string; content?: string; deleted?: boolean; hidden_lines?: number }[];
 }
 
 // ---------- 12 Deploy ----------
 export interface DeployOutput {
   story: StoryRef;
   release: { name: string; chart: string; image: string; version: string };
-  envs: { name: "staging" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number } }[];
+  envs: { name: "staging" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number }; where?: string; why?: string }[];
   changes: string[];
+  log?: string;
 }
 
 // ---------- 13 Verify and operate ----------
@@ -254,6 +286,6 @@ export interface Insights {
 export interface Settings {
   providers: { name: string; models: string[]; status: "connected" | "missing" | "degraded"; secret: string; latency_ms?: number }[];
   github: { connected: boolean; account: string; repos: string[]; scopes: string[]; secret: string };
-  defaults: { mode: "review" | "autopilot" | "custom"; autopilot_promotes: boolean; autopilot_merges: boolean; budget_usd: number; sandbox_minutes: number };
+  defaults: { mode: "review" | "autopilot" | "custom"; autopilot_promotes: boolean; autopilot_merges: boolean; sandbox_minutes: number };
   people: { name: string; email: string; roles: string[] }[];
 }

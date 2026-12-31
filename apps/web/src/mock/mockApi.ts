@@ -1,16 +1,22 @@
 // An in-memory platform for designing and demoing the UI without the cluster (npm run dev:mock).
 // Agents are simulated: each stage checks readiness, "works" for a few seconds, then pauses or moves on
-// according to the run mode and the stage's gate, like RunWorkflow. Stages 5 to 13 run once per story,
+// according to the run mode and the stage's gate, like RunWorkflow. Stages 6 to 14 run once per story,
 // one story at a time (one sandbox). Nothing here ships in the production bundle.
 import type {
   Api,
   Approval,
+  Budget,
+  BudgetIn,
+  ChatEntry,
+  ChatThread,
   Control,
   CreateRun,
   Decision,
   Readiness,
   ReadinessItem,
   RunDetail,
+  RunScope,
+  RunSpend,
   Stage,
   StageDetail,
   StageEvent,
@@ -19,11 +25,14 @@ import type {
 } from "../api/client";
 import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
 import type { Look } from "../api/standards";
-import { STAGES } from "../stages";
+import { titleFromPrd } from "../prdTemplate";
+import { isLive, STAGES } from "../stages";
 import * as C from "./content";
 import { MRD_STEPS } from "./mrdTemplated";
+import type { TemplatedPRD } from "../api/prd";
 import { PRD_STEPS } from "./prdTemplated";
 import { createStandardsApi } from "./standardsApi";
+import { mockReply } from "./mockChat";
 
 type Sim = { key: string; step: "check" | "run"; until: number; reason?: string };
 type Block = { id: string; evidence: string; question: string };
@@ -35,13 +44,19 @@ interface MockRun {
   stories: Story[];
   sim: Sim | null;
   blocks: Map<string, Block[]>;
+  // A chat change plan's later stages: what each must do when its turn comes.
+  pending?: Map<string, { reason: string; deviation?: Deviation; parts?: string[] }>;
 }
+type Deviation = { what: string; reason?: string; styles?: Record<string, Record<string, string>>; brand?: Record<string, string>; by?: string };
 
-const ROLE_USER: Record<string, string> = { pm: "priya", "tech-lead": "tom", "service-owner": "olga", sre: "sara", "platform-admin": "ada" };
-const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
-const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
-const COST = [0.0121, 0.0043, 0.031, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
-const RUN_MS = [16000, 14000, 5500, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
+const ROLE_USER: Record<string, string> = { pm: "priya", "design-lead": "dana", "tech-lead": "tom", "service-owner": "olga", sre: "sara", "platform-admin": "ada" };
+const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "design-lead", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
+const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "nemotron-super-120b", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
+const COST = [0.0121, 0.0043, 0.031, 0.024, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
+const RUN_MS = [16000, 14000, 9000, 4000, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
+
+// The demo's paid models: everything else is a free tier. Budget limits count only these.
+export const PAID = (model?: string) => !!model && model.startsWith("claude-");
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const latency = () => sleep(120 + Math.random() * 180);
@@ -58,6 +73,8 @@ const parse = (key: string) => {
 const fail = (status: number, msg: string) => Object.assign(new Error(msg), { status });
 
 export function createMockApi(currentUser: () => string): Api {
+  const budget: BudgetIn & { updated_by?: string; updated_at?: string } = { run_cap_usd: 2, monthly_usd: 30, at_limit: "free_only" };
+  const extra = new Map<string, number>();
   const runs: MockRun[] = [];
   const approvals: Approval[] = [];
   const defaults = C.settings().defaults;
@@ -81,12 +98,12 @@ export function createMockApi(currentUser: () => string): Api {
     return { number: n, story_id: story, name: STAGES[n].name, status, current_version: 0, approved_version: 0, cost_usd: 0, versions: [], readiness: [], events: [], approvals: [] };
   }
 
-  /** Stages 0–4 once per run; 5–13 once per story (placeholders until the stories exist). */
+  /** Stages 0–5 once per run; 6–14 once per story (placeholders until the stories exist). */
   function rebuildOrder(m: MockRun) {
     const old = m.stages;
-    const keys = [0, 1, 2, 3, 4].map((n) => K(n));
-    if (m.stories.length) for (const s of m.stories) for (let n = 5; n <= 13; n++) keys.push(K(n, s.id));
-    else for (let n = 5; n <= 13; n++) keys.push(K(n));
+    const keys = [0, 1, 2, 3, 4, 5].map((n) => K(n));
+    if (m.stories.length) for (const s of m.stories) for (let n = 6; n <= 14; n++) keys.push(K(n, s.id));
+    else for (let n = 6; n <= 14; n++) keys.push(K(n));
     m.stages = new Map(keys.map((k) => [k, old.get(k) ?? newStage(parse(k).n, parse(k).story)]));
     m.order = keys;
   }
@@ -126,6 +143,7 @@ export function createMockApi(currentUser: () => string): Api {
   };
 
   function startStage(m: MockRun, key: string, reason?: string) {
+    reason = reason ?? m.pending?.get(key)?.reason;
     const s = st(m, key);
     s.status = "checking";
     s.error = undefined;
@@ -160,14 +178,29 @@ export function createMockApi(currentUser: () => string): Api {
     const s = st(m, key);
     const ref = story ? storyRef(m, story) : undefined;
     switch (n) {
-      case 0:
-        return { output: C.mrdFor(m.run.title, m.run.brief), summary: "MRD: all 14 sections from 8 web sources, 2 segments, 3 personas, 4 competitors, 24 cited points" };
+      case 0: {
+        // The intake, as the real MRD stage works it out: markets the run names that the product doesn't serve yet.
+        const prod = (m.run.product ?? {}) as { markets?: string[]; personas?: { name: string }[] };
+        const known = (prod.markets ?? []).map((x) => x.toLowerCase());
+        const fresh = (m.run.scope?.markets ?? []).filter((x) => !known.includes(x.toLowerCase()));
+        const summary = `MRD: all ${14 + (fresh.length ? 1 : 0)} sections from 8 web sources, 2 segments, 3 personas, 4 competitors, 24 cited points${fresh.length ? `; entry plans for ${fresh.join(", ")}` : ""}`;
+        return { output: C.mrdFor(m.run.title, m.run.brief, fresh, (prod.personas ?? []).map((p) => p.name)), summary };
+      }
       case 1: {
         const prev = ((latest(m, key)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
         const fresh = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
         const answered = [...prev.filter((p) => !fresh.some((a) => a.question === p.question)), ...fresh];
+        const out = C.prdOutput(m.run.title, v, answered);
+        const goal = m.run.scope?.goal?.title ?? m.run.scope?.goal_options?.[0]?.title;
+        if (goal && "sections" in out) (out as TemplatedPRD).sections.goals.company_goal = goal;
+        if (m.run.start_from === "brief" && "sections" in out) {
+          const t = out as TemplatedPRD;
+          t.from = "idea";
+          t.sections.users.assumptions = [...t.sections.users.assumptions, "There's no MRD: Lena, Tom and Amira are assumed from the idea and the product. Confirm them."];
+          t.assumptions = [...t.assumptions, t.sections.users.assumptions.at(-1)!];
+        }
         return {
-          output: C.prdOutput(m.run.title, v, answered),
+          output: out,
           summary:
             v > 1
               ? `PRD: revised 3 of 14 sections, 9 requirements (5 P1), 4 capabilities; readiness 100%, ready for design; 1 question (0 blocking)`
@@ -175,48 +208,75 @@ export function createMockApi(currentUser: () => string): Api {
         };
       }
       case 2: {
-        const out = C.designFor(m.run.title, v);
+        const out = C.designFor(m.run.title, v) as ReturnType<typeof C.designFor> & { deviations?: Deviation[] };
+        // The architecture is its own stage now (3): Design delivers the prototype and the design note.
+        out.architecture = { nodes: [], edges: [] };
+        out.decisions = [];
+        out.api_changes = [];
         const look = (m.run.product as { look?: Look } | undefined)?.look;
+        // Deviations from the design system approved for this run: the last version's, plus a new one from the chat.
+        const devs: Deviation[] = [...(((latest(m, key)?.output as { deviations?: Deviation[] })?.deviations) ?? [])];
+        const fresh = m.pending?.get(key)?.deviation;
+        if (fresh) devs.push(fresh);
+        m.pending?.delete(key);
         if (look && out.prototype) {
           // As in real runs: the product's combined look goes on the prototype, not the agent's own choices.
-          out.prototype = { ...out.prototype, theme: look.brand, component_styles: look.styles, map_sources: look.maps.length ? look.maps : undefined };
+          const styles = structuredClone(look.styles ?? {}) as Record<string, Record<string, string>>;
+          const brand = { ...look.brand } as Record<string, unknown>;
+          for (const d of devs) {
+            for (const [c, o] of Object.entries(d.styles ?? {})) styles[c] = { ...styles[c], ...o };
+            for (const [k, val] of Object.entries(d.brand ?? {})) if (k in brand) brand[k] = val;
+          }
+          out.prototype = { ...out.prototype, theme: brand as unknown as typeof look.brand, component_styles: styles, map_sources: look.maps.length ? look.maps : undefined };
           out.design_system = { ...look.design_system };
         }
-        return { output: out, summary: "6 parts, 3 decisions, 4 API changes, 3 screens" + (look ? `, with ${look.design_system.name} v${look.design_system.version}` : "") };
+        if (devs.length) out.deviations = devs;
+        // As the step-by-step Design does: each screen lists the PRD requirements it supports.
+        const reqs = (((latest(m, K(1))?.output as { sections?: { requirements?: { items?: { id: string }[] } } })?.sections?.requirements?.items) ?? []).map((r) => r.id);
+        const screens = out.prototype?.screens ?? [];
+        if (reqs.length && screens.length) {
+          out.requirement_map = screens.map((x, i) => ({ screen: x.title, id: x.id, covers: reqs.filter((_, j) => j % screens.length === i) }));
+          out.readiness = { verdict: look ? "ready" : "ready_with_gaps", checks: [{ check: "An approved PRD", ok: true }, { check: "Requirements with priorities to design for", ok: true }, { check: "A design system to design with", ok: !!look, ...(look ? {} : { note: "No design system: the agent follows the product's screens or the defaults." }) }] };
+        }
+        return { output: out, summary: (reqs.length ? `${screens.length} screens covering ${reqs.length} requirements, ` : "") + "3 screens" + (look ? `, with ${look.design_system.name} v${look.design_system.version}` : "") + (devs.length ? `, ${devs.length} approved deviation${devs.length > 1 ? "s" : ""}` : "") };
       }
       case 3: {
+        const o = C.architectureFor(m.run.title, v);
+        return { output: o, summary: `${o.architecture.nodes.length} parts, ${o.decisions.length} decisions, ${o.api_changes.length} API changes; built with ${o.runtime}` };
+      }
+      case 4: {
         const o = C.breakdownFor(m.run.title);
         return { output: o, summary: `${o.stories.length} stories, each one pull request` };
       }
-      case 4: {
-        const stories = (latest(m, K(3))?.output as unknown as BreakdownOutput)?.stories ?? [];
+      case 5: {
+        const stories = (latest(m, K(4))?.output as unknown as BreakdownOutput)?.stories ?? [];
         const o = C.discoveryFor(stories);
         return { output: o, summary: `${stories.length} stories mapped to ${o.services.length} services; ${o.issues.length} issues opened` };
       }
-      case 5: {
+      case 6: {
         const o = C.repoReadinessFor(ref!);
         const gaps = o.checks.filter((c) => c.status === "fail");
         return { output: o, summary: `${o.repo} scores ${o.score}/100: ${gaps.length} gaps, ${gaps.filter((c) => c.fixable).length} fixable` };
       }
-      case 6: {
+      case 7: {
         const o = C.fixFor(ref!);
         return { output: o, summary: o.prs.length ? `${o.prs.length} fix pull requests; readiness ${o.before} \u2192 ${o.after}` : "Nothing to fix" };
       }
-      case 7: {
+      case 8: {
         const o = C.buildFor(ref!);
         return { output: o, summary: `PR #${o.pr.number}: ${o.files.length} files, +${o.files.reduce((t, f) => t + f.additions, 0)} \u2212${o.files.reduce((t, f) => t + f.deletions, 0)}` };
       }
-      case 8:
+      case 9:
         return { output: C.testsFor(ref!), summary: "6 tests added; 91% of changed lines covered" };
-      case 9: {
+      case 10: {
         const acc = m.stories.find((x) => x.id === story)?.acceptance ?? [];
         return { output: C.qaFor(ref!, acc), summary: `${acc.length} of ${acc.length} acceptance criteria pass on the preview` };
       }
-      case 10:
-        return { output: C.securityFor(ref!), summary: "No high-severity findings; the review approves" };
       case 11:
-        return { output: C.ciFor(ref!), summary: "4 checks passed; ready to merge" };
+        return { output: C.securityFor(ref!), summary: "No high-severity findings; the review approves" };
       case 12:
+        return { output: C.ciFor(ref!), summary: "4 checks passed; ready to merge" };
+      case 13:
         return { output: C.deployFor(ref!), summary: "Staging deployed; production awaits promotion" };
       default:
         return { output: C.verifyFor(ref!), summary: "Healthy for 2 minutes; smoke tests pass" };
@@ -227,11 +287,11 @@ export function createMockApi(currentUser: () => string): Api {
     const now = Date.now();
     for (const m of runs) {
       const sn = m.sim ? parse(m.sim.key).n : -1;
-      if (m.sim?.step === "run" && (sn === 0 || sn === 1) && !m.run.paused) {
-        // The MRD and PRD run as template steps: show each section written and checked, as the workflow would.
+      if (m.sim?.step === "run" && (sn === 0 || sn === 1 || sn === 2) && !m.run.paused) {
+        // The MRD, PRD and Design run as steps: show each one written and checked, as the workflow would.
         const done = Math.min(1, 1 - (m.sim.until - now) / RUN_MS[sn]);
         const s = st(m, m.sim.key);
-        s.steps = sn === 0 ? mrdSteps(done) : prdSteps(done, s.current_version > 0);
+        s.steps = sn === 0 ? mrdSteps(done) : sn === 1 ? prdSteps(done, s.current_version > 0, m.run.start_from) : designSteps(done, m);
       }
       if (!m.sim || m.run.paused || now < m.sim.until) continue;
       const { key, step, reason } = m.sim;
@@ -246,8 +306,18 @@ export function createMockApi(currentUser: () => string): Api {
           m.run.status = "needs_input";
           m.sim = null;
           openApproval(m, key, "needs_input", missing.length === 1 ? missing[0].title : `${missing.length} things missing before the agent can start`, missing[0].owner_role);
+        } else if (PAID(MODEL[n]) && overBudget(m, COST[n])) {
+          // As in the gateway: a paid model won't start a call that breaks a limit; a person adds money and retries.
+          s.status = "failed";
+          s.agent = rep.agent;
+          s.error = overBudget(m, COST[n]);
+          s.finished_at = iso();
+          m.run.status = "waiting";
+          m.sim = null;
+          openApproval(m, key, "failed", "Agent failed: " + s.error);
         } else {
           s.status = "running";
+          s.error = undefined;
           s.agent = rep.agent;
           s.started_at = iso();
           m.sim = { key, step: "run", until: now + RUN_MS[n], reason };
@@ -274,6 +344,38 @@ export function createMockApi(currentUser: () => string): Api {
   }
   setInterval(tick, 400);
 
+  const money = (v: number) => `$${v.toFixed(2)}`;
+  const runSpent = (m: MockRun) =>
+    [...m.outputs.values()].flat().reduce((t, v) => t + (PAID(v.model) ? v.cost_usd : 0), 0);
+  const monthSpent = () => runs.reduce((t, m) => t + runSpent(m), 0);
+  function overBudget(m: MockRun, cost: number): string {
+    const month = monthSpent();
+    if (budget.at_limit === "pause" && month > 0 && month >= budget.monthly_usd)
+      return `model-gateway 402: Budget reached: ${money(month)} of this month's ${money(budget.monthly_usd)} is used, and runs pause at the limit. A platform admin can raise the monthly budget in Settings.`;
+    if (month + cost > budget.monthly_usd)
+      return `model-gateway 402: Budget reached: ${money(month)} of this month's ${money(budget.monthly_usd)} is used, so paid models are off until next month. A platform admin can raise the monthly budget in Settings.`;
+    const cap = budget.run_cap_usd + (extra.get(m.run.id) ?? 0);
+    const spent = runSpent(m);
+    if (spent + cost > cap) return `model-gateway 402: Budget reached: this run has used ${money(spent)} of its ${money(cap)} cap. Add money to this run to let paid models continue.`;
+    return "";
+  }
+  const spendOf = (m: MockRun): RunSpend => {
+    const e = extra.get(m.run.id) ?? 0;
+    return { run_id: m.run.id, spent_usd: Number(runSpent(m).toFixed(6)), cap_usd: budget.run_cap_usd + e, extra_usd: e };
+  };
+  const budgetView = (): Budget => {
+    const counted = runs.filter((m) => m.outputs.size > 0);
+    return {
+      ...budget,
+      warn_at: 0.8,
+      month_spent_usd: Number(monthSpent().toFixed(6)),
+      month_start: new Date(Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), 1)).toISOString(),
+      paid_models: ["claude-sonnet-5-5"],
+      typical_run_usd: counted.length ? Number((counted.reduce((t, m) => t + runSpent(m), 0) / counted.length).toFixed(6)) : 0,
+      runs_counted: counted.length,
+    };
+  };
+
   /** The MRD's steps at a point in its run (0 to 1). Personas is redone once, the way a real check sends a section back. */
   function mrdSteps(progress: number): Stage["steps"] {
     const slots = MRD_STEPS.length + 1; // personas takes two slots: the first try and the redo
@@ -292,9 +394,38 @@ export function createMockApi(currentUser: () => string): Api {
     });
   }
 
+  /** The Design's steps at a point in its run: plan the screens, the database, one step per screen, then put it
+   * together. A change pointed at one screen keeps the others. The second screen is redone once, the way a real check
+   * sends back a screen with two primary buttons. */
+  function designSteps(progress: number, m: MockRun): Stage["steps"] {
+    const screens = C.designFor(m.run.title, 1).prototype?.screens ?? [];
+    const pointed = m.pending?.get(K(2))?.parts ?? [];
+    const keep = (title: string) => pointed.length > 0 && !pointed.includes(title);
+    const list = [
+      { key: "research", title: "Planning the screens" },
+      { key: "database", title: "Database and sample data" },
+      ...screens.map((x) => ({ key: `screen.${x.id}`, title: `Screen: ${x.title}`, screen: x.title })),
+      { key: "finish", title: "Putting it together and checking" },
+    ];
+    const at = progress * (list.length + 1);
+    let slot = 0;
+    return list.map((x, i) => {
+      if (pointed.length && x.key === "database") return { key: x.key, title: x.title, status: "kept" as const };
+      if ("screen" in x && keep(x.screen as string)) return { key: x.key, title: x.title, status: "kept" as const };
+      const span = i === 3 ? 2 : 1;
+      const start = slot;
+      slot += span;
+      if (at >= slot) return { key: x.key, title: x.title, status: "done" as const, attempts: span };
+      if (at < start) return { key: x.key, title: x.title, status: "pending" as const };
+      if (span === 2 && at >= start + 1) return { key: x.key, title: x.title, status: "redoing" as const, attempts: 2, problems: ["One primary action: the screen has 2 filled buttons; keep one for its job."] };
+      return { key: x.key, title: x.title, status: "writing" as const, attempts: 1 };
+    });
+  }
+
   /** The PRD's steps at a point in its run. A revision from answers keeps the sections the answers don't touch;
    * the first version redoes Requirements once, the way a real check sends a vague requirement back. */
-  function prdSteps(progress: number, revision: boolean): Stage["steps"] {
+  function prdSteps(progress: number, revision: boolean, from: RunDetail["start_from"] = "idea"): Stage["steps"] {
+    const reading = from === "brief" ? "Reading the idea" : from === "prd" ? "Reading your PRD" : "Reading the MRD";
     const redo = new Set(["goals", "requirements", "summary"]);
     const work = PRD_STEPS.filter((x) => !revision || redo.has(x.key) || x.key === "research" || x.key === "finish");
     const slots = work.length + (revision ? 0 : 1);
@@ -310,7 +441,7 @@ export function createMockApi(currentUser: () => string): Api {
       else if (span === 2 && at >= start + 1) state.set(x.key, { key: x.key, title: x.title, status: "redoing", attempts: 2, problems: ["FR-03: 'fast' isn't testable; say how much with a number: 'Receipts arrive fast'"] });
       else state.set(x.key, { key: x.key, title: x.title, status: "writing", attempts: 1 });
     }
-    return PRD_STEPS.map((x) => state.get(x.key) ?? { key: x.key, title: x.title, status: "kept" as const });
+    return PRD_STEPS.map((x) => state.get(x.key) ?? { key: x.key, title: x.title, status: "kept" as const }).map((x) => (x.key === "research" ? { ...x, title: reading } : x));
   }
 
   function checkpoint(m: MockRun, key: string) {
@@ -321,17 +452,17 @@ export function createMockApi(currentUser: () => string): Api {
     if (m.run.mode === "review") pause = gate !== "auto";
     else if (m.run.mode === "custom") pause = m.run.pause_after.includes(n) || (gate === "promote" && !defaults.autopilot_promotes);
     else pause = (gate === "promote" && !defaults.autopilot_promotes) || (gate === "merge" && !defaults.autopilot_merges);
-    if (n === 6 && !(s.output as unknown as FixOutput)?.prs?.length) pause = false;
+    if (n === 7 && !(s.output as unknown as FixOutput)?.prs?.length) pause = false;
     if (!pause) return approveStage(m, key, "autopilot");
     s.status = "waiting";
     m.run.status = "waiting";
     const kind = gate === "merge" ? "merge" : gate === "promote" ? "promote" : "approval";
     const summary =
-      n === 6
+      n === 7
         ? `Merge ${(s.output as unknown as FixOutput).prs.length} fix pull requests`
-        : n === 11
+        : n === 12
           ? `Merge #${(s.output as unknown as CIOutput).pr.number} into main`
-          : n === 12
+          : n === 13
             ? `Promote ${(s.output as unknown as DeployOutput).release.version} to production`
             : (s.summary ?? "");
     openApproval(m, key, kind, summary);
@@ -346,26 +477,27 @@ export function createMockApi(currentUser: () => string): Api {
     const s = st(m, key);
     const { n, story } = parse(key);
     // What approving does, beyond "approved": merges, promotions, and the stories themselves.
-    if (n === 3) {
+    if (n === 4) {
       m.stories = clone((s.output as unknown as BreakdownOutput).stories);
       rebuildOrder(m);
-    } else if (n === 6) {
+    } else if (n === 7) {
       const o = s.output as unknown as FixOutput;
       setOutput(m, key, { ...o, prs: o.prs.map((p) => ({ ...p, status: "merged" })) });
-    } else if (n === 11) {
-      setOutput(m, key, C.ciFor(storyRef(m, story), true, by === "autopilot" ? "devops-agent" : by));
     } else if (n === 12) {
+      setOutput(m, key, C.ciFor(storyRef(m, story), true, by === "autopilot" ? "devops-agent" : by));
+    } else if (n === 13) {
       setOutput(m, key, C.deployFor(storyRef(m, story), true));
     }
     s.status = "done";
     s.approved_version = s.current_version;
     closeApprovals(m, key, "approved", by);
     if (by !== "autopilot") addEvent(s, "approve", undefined, { version: s.current_version }, by);
+    // As on the real platform, a run finishes after the last stage that's built; the later ones are coming soon.
     const next = nextKey(m, key);
-    if (next) startStage(m, next);
+    if (next && isLive(parse(next).n)) startStage(m, next);
     else {
       m.run.status = "completed";
-      m.run.current_stage = 13;
+      m.run.current_stage = n;
       m.sim = null;
     }
     syncRun(m);
@@ -375,7 +507,7 @@ export function createMockApi(currentUser: () => string): Api {
   function newRun(input: CreateRun & { created_by?: string; minsAgo?: number }): MockRun {
     const idea = input.start_from === "idea";
     const run: RunDetail = {
-      id: uid(), title: input.title, status: "running", current_stage: idea ? 0 : 1, start_from: idea ? "idea" : "prd",
+      id: uid(), title: input.title, status: "running", current_stage: idea ? 0 : 1, start_from: input.start_from ?? "prd",
       mode: input.mode ?? "review", pause_after: input.pause_after ?? [], paused: false, created_by: input.created_by ?? currentUser(),
       created_at: iso(input.minsAgo ?? 0), cost_usd: 0, prd: input.prd ?? "", brief: input.brief ?? "", stages: [],
     };
@@ -427,21 +559,21 @@ export function createMockApi(currentUser: () => string): Api {
   addEvent(st(rej, K(1)), "reject", "Legal hasn't approved storing evidence files yet.", undefined, "priya");
   syncRun(rej);
 
-  const promote = prdRun("Multi-currency refunds", "priya", 60 * 9);
-  drive(promote, waitingAt(12, "promote"), 60 * 9);
+  // Runs finish after Design for now (the later stages are coming soon), so the seeded runs are all at or before it.
+  const finished = prdRun("Multi-currency refunds", "priya", 60 * 9);
+  drive(finished, (m) => m.run.status === "completed", 60 * 9);
 
-  const blockedCode = prdRun("Refund webhooks", "tom", 60 * 6, "autopilot");
-  blockedCode.blocks.set(K(7, "S2"), [{ id: "repo.test_command", evidence: "No test command in README, AGENTS.md, Makefile or pyproject.toml of nova-payments-service.", question: "What command runs the tests for nova-payments-service, and does it need any services running?" }]);
-  drive(blockedCode, (m) => m.run.status === "needs_input", 60 * 6);
+  const auto = prdRun("Refund webhooks", "tom", 60 * 6, "autopilot");
+  drive(auto, (m) => m.run.status === "completed", 60 * 6);
 
-  const merge = prdRun("Payment links expiry", "priya", 60 * 5);
-  drive(merge, waitingAt(6, "merge"), 60 * 5);
+  const links = prdRun("Payment links expiry", "priya", 60 * 5);
+  drive(links, waitingAt(2), 60 * 5);
 
   const design = prdRun("Branded payment receipts", "priya", 60 * 3);
   drive(design, waitingAt(2), 60 * 3);
 
   const busy = prdRun("Settlement CSV export", "tom", 50, "autopilot");
-  drive(busy, (m) => m.stages.get(K(7, "S1"))?.status === "running", 50);
+  drive(busy, (m) => m.stages.get(K(2))?.status === "running", 50);
   if (busy.sim) busy.sim.until = Date.now() + 60 * 60_000;
 
   const blocked = newRun({ title: "Payout schedule", start_from: "idea", brief: "Better payout schedules.", created_by: "priya", minsAgo: 12 });
@@ -454,6 +586,49 @@ export function createMockApi(currentUser: () => string): Api {
 
   // ---------- the API ----------
   const standards = createStandardsApi(() => USER_ROLES[currentUser()] ?? [], currentUser);
+
+  /** What a new run is and serves, the way platform-api works it out: the kind follows the product unless chosen,
+   * a chosen goal is copied in, otherwise the company's goals are kept for the agent to pick from. */
+  async function scopeFor(body: CreateRun, product?: Record<string, unknown>): Promise<RunScope> {
+    const kind = body.kind ?? (product?.kind === "new" ? "product" : "feature");
+    if (!["product", "initiative", "feature", "change"].includes(kind)) throw fail(400, "kind must be product, initiative, feature or change");
+    const all = (await standards.getCompany()).goals;
+    const goals = all.filter((g) => g.category !== "engineering").map(({ id, title, why }) => ({ id, title, why }));
+    const principles = all.filter((g) => g.category === "engineering").map(({ title, why, measure, target }) => ({ title, why, measure, target }));
+    const scope: RunScope = { kind };
+    if (kind === "change") scope.feature = body.feature;
+    if (principles.length) scope.principles = principles;
+    const typed = (body.goals ?? []).filter((g) => g.text.trim());
+    if (typed.filter((g) => g.main).length > 1) throw fail(400, "only one goal can be the main goal");
+    if (typed.length) {
+      scope.goals = typed;
+      const main = typed.find((g) => g.main);
+      if (main) scope.goal = { title: main.text, category: main.category };
+    } else if (body.goal_id) {
+      const g = goals.find((x) => x.id === body.goal_id);
+      if (!g) throw fail(400, "that company goal doesn't exist");
+      scope.goal = g;
+    } else if (goals.length) scope.goal_options = goals;
+    const markets: string[] = [];
+    for (const raw of body.markets ?? []) {
+      const t = raw.trim();
+      if (t && !markets.some((x) => x.toLowerCase() === t.toLowerCase())) markets.push(t);
+    }
+    if (markets.length > 10) throw fail(400, "at most 10 markets");
+    if (markets.length) scope.markets = markets;
+    if (body.origin?.run_id || body.origin?.note) scope.origin = body.origin;
+    return scope;
+  }
+  /** The first sentence of an idea, cut at a word, as a run's title. */
+  const titleFrom = (idea: string) => {
+    const first = idea.trim().split(/[.!?\n]/)[0] ?? "";
+    let out = "";
+    for (const w of first.split(/\s+/).filter(Boolean)) {
+      if (out.length + w.length + 1 > 60) break;
+      out = `${out} ${w}`.trim();
+    }
+    return out ? out[0].toUpperCase() + out.slice(1) : "";
+  };
   const ok = async <T,>(v: T) => {
     await latency();
     return clone(v);
@@ -462,6 +637,12 @@ export function createMockApi(currentUser: () => string): Api {
 
   // Bloomwell's sample run: an idea for the Bloomwell app, waiting for Design approval, with the product's look on the
   // prototype. Seeded after the standards so the run carries the product and its combined look, like real runs.
+  // The Nova runs above are features of the Merchant Dashboard, so its page lists them and they can be changed.
+  for (const m of runs) {
+    if (m.run.product_id) continue;
+    m.run.product_id = "merchant-dashboard";
+    m.run.product = { id: "merchant-dashboard", name: "Merchant Dashboard", description: "Where merchants see payments, payouts and settings.", kind: "existing", repos: ["nova-merchant-web", "nova-payments-service"] };
+  }
   void (async () => {
     const look = await standards.productLook("bloomwell-app").catch(() => null);
     const m = newRun({ title: "Daily routine check-in", start_from: "idea", brief: "Busy women want to tick off a small healthy routine each day (water, a walk, a stretch, sleep on time) in under a minute, privately, and see their week build up.", created_by: "priya", minsAgo: 90 });
@@ -477,10 +658,10 @@ export function createMockApi(currentUser: () => string): Api {
   function stories(): StoryItem[] {
     return runs.flatMap((m) =>
       m.stories.map((s) => {
-        const keys = Array.from({ length: 9 }, (_, i) => K(5 + i, s.id));
+        const keys = Array.from({ length: 9 }, (_, i) => K(6 + i, s.id));
         const cur = keys.find((k) => st(m, k).status !== "done") ?? keys.at(-1)!;
         const stage = st(m, cur);
-        const build = latest(m, K(7, s.id))?.output as { pr?: { number: number; url: string } } | undefined;
+        const build = latest(m, K(8, s.id))?.output as { pr?: { number: number; url: string } } | undefined;
         const delivered = keys.every((k) => st(m, k).status === "done");
         return {
           id: s.id, run_id: m.run.id, run_title: m.run.title, title: s.title, service: C.STORY_SERVICE[s.id] ?? "payments-service", size: s.size,
@@ -491,23 +672,48 @@ export function createMockApi(currentUser: () => string): Api {
     );
   }
 
-  return {
+  // ---------- the chat ----------
+  const threads = new Map<string, ChatThread>();
+  const threadOf = (id: string) => {
+    const key = id === "new-run" || id === "general" ? `${id}.${currentUser()}` : id;
+    if (!threads.has(key)) threads.set(key, { id: key, messages: [] });
+    return threads.get(key)!;
+  };
+  const entryOf = (thread: string, msg: string) => threadOf(thread).messages.find((x) => x.id === msg) ?? (() => { throw fail(404, "There's no such message in this chat."); })();
+  const canChangeStage = (n: number) => {
+    const roles = USER_ROLES[currentUser()] ?? [];
+    return roles.includes("pm") || roles.includes(STAGES[n].role);
+  };
+  const runOfThread = (thread: string) => (thread.startsWith("run.") ? find(thread.slice(4)) : null);
+
+  const self: Api = {
     listRuns: () => ok(runs.map(({ run: { stages: _s, prd: _p, brief: _b, ...r } }) => r)),
     getRun: async (id) => ok(find(id).run),
-    createRun: async (body) => {
-      if (!body.title?.trim()) throw fail(400, "A title is required.");
+    createRun: async (input) => {
+      const body = { ...input };
+      if (body.kind === "change") {
+        // A change revises a built feature's approved PRD; in the demo the simulated PRD agent writes the revision.
+        const f = runs.find((r) => r.run.id === body.feature);
+        if (!f || (f.run.current_stage ?? 0) < 2) throw fail(400, "that feature has no approved PRD to change");
+        if (!body.brief?.trim()) throw fail(400, "say what should change in the feature");
+        body.start_from = "brief";
+        body.title ||= `Change to ${f.run.title}`.slice(0, 200);
+      }
+      body.title = body.title?.trim() || titleFrom(body.brief ?? "") || titleFromPrd(body.prd ?? "");
+      if (!body.title) throw fail(400, "Give a title, or an idea to name the run from.");
       let product: Record<string, unknown> | undefined;
       if (body.product_id) {
         const p = await standards.getProduct(body.product_id).catch(() => null);
         if (!p) throw fail(404, "Not found: that product doesn't exist.");
         const look = p.design_system ? await standards.productLook(p.id).catch(() => null) : null;
-        product = { id: p.id, name: p.name, description: p.description, kind: p.kind, repos: p.repos, ...(look ? { look } : {}) };
+        product = { id: p.id, name: p.name, description: p.description, kind: p.kind, repos: p.repos, ...(p.markets?.length ? { markets: p.markets } : {}), ...(p.personas?.length ? { personas: p.personas } : {}), ...(look ? { look } : {}) };
       }
       const m = newRun(body);
       if (product) {
         m.run.product_id = body.product_id;
         m.run.product = product;
       }
+      m.run.scope = await scopeFor(body, product);
       start(m);
       return ok(m.run);
     },
@@ -577,7 +783,13 @@ export function createMockApi(currentUser: () => string): Api {
         closeApprovals(m, key, body.kind === "resolve" ? "resolved" : "superseded");
         const { story } = parse(key);
         const later = m.order.slice(m.order.indexOf(key) + 1).filter((k) => !story || parse(k).story === story);
-        for (const k of later) if (st(m, k).status === "done") st(m, k).status = "stale";
+        for (const k of later) {
+          // As in the workflow: going back to an earlier stage supersedes later stages' open approvals.
+          if (["done", "waiting"].includes(st(m, k).status)) {
+            st(m, k).status = "stale";
+            closeApprovals(m, k, "superseded");
+          }
+        }
         startStage(m, key, body.kind === "change" ? body.text : body.kind === "answer" ? "Answers from the PM" : undefined);
       }
       syncRun(m);
@@ -592,6 +804,27 @@ export function createMockApi(currentUser: () => string): Api {
     listServices: () => ok(C.servicesInfo()),
     listAgents: () => ok(C.agentsInfo()),
     insights: () => ok(C.insights()),
+    getBudget: async () => ok(budgetView()),
+    updateBudget: async (b) => {
+      if (!USER_ROLES[currentUser()]?.includes("platform-admin")) throw fail(403, "Forbidden: changing the budget needs the platform-admin role.");
+      const okMoney = (v: number, hi: number) => Number.isFinite(v) && v >= 0 && v <= hi;
+      if (!okMoney(b.run_cap_usd, 1000)) throw fail(400, "The cap per run is $0 to $1000.");
+      if (!okMoney(b.monthly_usd, 100000)) throw fail(400, "The monthly budget is $0 to $100000.");
+      if (!["free_only", "pause"].includes(b.at_limit)) throw fail(400, "at_limit must be free_only or pause");
+      Object.assign(budget, { run_cap_usd: b.run_cap_usd, monthly_usd: b.monthly_usd, at_limit: b.at_limit, updated_by: currentUser(), updated_at: iso() });
+      return ok(budgetView());
+    },
+    getRunBudget: async (id) => ok(spendOf(find(id))),
+    addRunBudget: async (id, usd) => {
+      const roles = USER_ROLES[currentUser()] ?? [];
+      if (!roles.includes("pm") && !roles.includes("platform-admin")) throw fail(403, "Forbidden: adding money to a run needs the pm or platform-admin role.");
+      const m = find(id);
+      if (["completed", "rejected", "failed"].includes(m.run.status)) throw fail(409, `This run is ${m.run.status}.`);
+      if (!(usd >= 0.01 && usd <= 100)) throw fail(400, "Add $0.01 to $100 at a time.");
+      if ((extra.get(id) ?? 0) + usd > 1000) throw fail(400, "a run can get at most $1,000 extra");
+      extra.set(id, (extra.get(id) ?? 0) + usd);
+      return ok(spendOf(m));
+    },
     getSettings: () => ok({ ...C.settings(), defaults }),
     ...standards,
     updateSettings: async (patch) => {
@@ -599,5 +832,95 @@ export function createMockApi(currentUser: () => string): Api {
       Object.assign(defaults, patch);
       return ok({ ...C.settings(), defaults });
     },
+    getChat: async (thread) => ok(threadOf(thread)),
+    sendChat: async (thread, body) => {
+      const t = threadOf(thread);
+      const m = runOfThread(thread);
+      const viewer = (USER_ROLES[currentUser()] ?? []).every((r) => r === "viewer");
+      const mode = viewer ? "ask" : body.mode ?? "auto";
+      if (m && (body.stage === undefined || body.stage < 0 || body.stage > 2)) throw fail(400, "Say which stage (0 to 2) you're looking at.");
+      await sleep(1100);
+      const look = (m?.run.product as { look?: Look } | undefined)?.look;
+      const design = m ? (latest(m, K(2))?.output as { prototype?: { screens?: { title: string }[] } } | undefined) : undefined;
+      const page = thread.startsWith("run.") ? "stage" : thread.startsWith("product.") ? "product" : thread.startsWith("design-system.") ? "design_system" : thread === "general" ? "general" : "new_run";
+      const product = page === "product" ? (await standards.getProduct(thread.slice(8)).catch(() => null)) : null;
+      const reply = mockReply({
+        message: body.message, mode, page, stage: body.stage, pointed: body.pointed_at ?? [],
+        have: m ? [0, 1, 2].filter((n) => st(m, K(n)).current_version > 0) : [],
+        screens: design?.prototype?.screens?.map((x) => x.title) ?? [],
+        styles: (look?.styles ?? {}) as Record<string, Record<string, string>>,
+        brand: (look?.brand ?? {}) as unknown as Record<string, string>,
+        hasLook: !!look,
+        productName: product?.name,
+        runs: page === "general" ? runs.map((x) => ({ id: x.run.id, title: x.run.title, status: x.run.status, stage: x.run.current_stage })) : undefined,
+        dsName: page === "design_system" ? ((await standards.getDesignSystem(thread.slice(14)).catch(() => null))?.name ?? "the design system") : (look?.design_system.name ?? "the design system"),
+      });
+      const e: ChatEntry = { id: uid(), user: currentUser(), text: body.message, mode, pointed_at: body.pointed_at ?? [], stage: m ? body.stage : undefined, reply, model: "gpt-oss-120b", at: iso(), status: reply.kind === "change" && reply.changes.length ? "proposed" : undefined };
+      t.messages.push(e);
+      return ok(e);
+    },
+    applyChat: async (thread, msg, body) => {
+      const e = entryOf(thread, msg);
+      const m = runOfThread(thread);
+      if (!m) throw fail(409, "Changes are made in a run.");
+      if (e.status !== "proposed") throw fail(409, `This change is ${e.status}.`);
+      const choice = body.choice ?? "all";
+      let changes = [...e.reply.changes].sort((a, b) => a.stage - b.stage);
+      if (choice === "here") changes = changes.filter((c) => c.stage === e.stage);
+      const d = e.reply.design;
+      if (d?.route === "design_system" && choice !== "just_this_run" && changes.some((c) => c.stage === 2)) throw fail(409, "This changes the design system's look: choose just this run, or change the design system.");
+      const blocked = changes.filter((c) => !canChangeStage(c.stage));
+      if (blocked.length) throw fail(403, `${blocked.map((c) => `${c.name} needs the pm or ${STAGES[c.stage].role} role`).join("; ")}. Ask them to make the change from this chat.`);
+      const before: Record<number, number> = {};
+      for (const c of changes) before[c.stage] = st(m, K(c.stage)).current_version;
+      m.pending ??= new Map();
+      const deviation = d && d.route !== "none" ? { what: d.what, reason: body.reason, styles: d.styles, brand: d.brand, by: currentUser() } : undefined;
+      for (const c of changes.slice(1)) m.pending.set(K(c.stage), { reason: c.request, deviation: c.stage === 2 ? deviation : undefined, parts: c.parts });
+      const first = changes[0];
+      if (first.stage === 2 && (deviation || first.parts.length)) m.pending.set(K(2), { reason: first.request, deviation, parts: first.parts });
+      await self.stageEvent(m.run.id, first.stage, { kind: "change", text: first.request });
+      e.status = "applied";
+      e.choice = choice;
+      e.reason = body.reason;
+      e.applied = { by: currentUser(), at: iso(), stages: changes.map((c) => c.stage), before };
+      return ok(e);
+    },
+    declineChat: async (thread, msg) => {
+      const e = entryOf(thread, msg);
+      if (e.status !== "proposed") throw fail(409, `This change is ${e.status}.`);
+      e.status = "declined";
+      return ok(e);
+    },
+    undoChat: async (thread, msg, body) => {
+      const e = entryOf(thread, msg);
+      const m = runOfThread(thread);
+      if (!m || !e.applied || !["applied", "partly_undone"].includes(e.status ?? "")) throw fail(409, "This change wasn't applied.");
+      const stages = body.stage !== undefined ? [body.stage] : e.applied.stages;
+      for (const n of stages) await self.restoreVersion(m.run.id, n, { version: e.applied.before[n], part: body.part });
+      e.undone = [...(e.undone ?? []), ...stages.map((n) => ({ stage: n, part: body.part, by: currentUser(), at: iso() }))];
+      e.status = body.stage === undefined && !body.part ? "undone" : "partly_undone";
+      return ok(e);
+    },
+    restoreVersion: async (id, n, body) => {
+      const m = find(id);
+      if (!canChangeStage(n)) throw fail(403, `Changes to ${STAGES[n].name} need the pm or ${STAGES[n].role} role.`);
+      const key = K(n);
+      const old = m.outputs.get(key)?.find((x) => x.version === body.version);
+      if (!old) throw fail(404, "There's no such version.");
+      let output = clone(old.output);
+      if (body.part) {
+        const field = n === 0 ? "mrd" : n === 1 ? "sections" : "";
+        if (!field) throw fail(400, "Design is undone as a whole.");
+        const sec = /^NFR-?\d+$/i.test(body.part) ? "nfr" : /^FR-?\d+$/i.test(body.part) ? "requirements" : /^C\d+$/i.test(body.part) ? "solution" : body.part;
+        const cur = clone(st(m, key).output ?? {}) as Record<string, Record<string, unknown>>;
+        const was = (old.output as Record<string, Record<string, unknown>>)[field] ?? {};
+        cur[field] = { ...cur[field], [sec]: was[sec] };
+        output = cur;
+      }
+      const note = body.part ? `Restored ${body.part} from v${body.version}` : `Restored v${body.version}`;
+      await self.stageEvent(id, n, { kind: "edit", output, text: note });
+      return undefined as unknown as void;
+    },
   };
+  return self;
 }

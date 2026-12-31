@@ -1,13 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Eye, FileText, Lightbulb, Package, Pause, Play, SlidersHorizontal, Zap } from "lucide-react";
+import { usePageChat } from "../components/chatPanelContext";
+import type { ReactNode } from "react";
+import { Eye, FileText, Flag, Globe, Lightbulb, Link2, Package, Pause, Play, Search, SlidersHorizontal, Zap } from "lucide-react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import type { Control, Mode, RunDetail } from "../api/client";
+import type { Control, Mode, RunDetail, RunScope } from "../api/client";
 import type { BreakdownOutput, Story } from "../api/outputs";
 import { Markdown } from "../components/Markdown";
 import { StagePanel } from "../components/StagePanel";
 import { ErrorBox, Loading, Rail, StatusDot, StatusPill } from "../components/ui";
 import { ago, money, plural } from "../format";
-import { isPerStory, STAGES } from "../stages";
+import { isLive, isPerStory, LAST_LIVE, STAGE_INFO, STAGES, stageName } from "../stages";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -34,6 +36,8 @@ export function RunDetailPage() {
   const { runId = "" } = useParams();
   const [params, setParams] = useSearchParams();
   const { api } = useSession();
+  // The run's chat opens in the side panel, which the stage fills itself (see StagePanel), from the Chat button in its bar.
+  usePageChat({ thread: `run.${runId}`, title: "Run chat", intro: "", placeholder: "", canChange: false, own: true });
   const q = useQuery({
     queryKey: ["run", runId],
     queryFn: () => api.getRun(runId),
@@ -41,8 +45,8 @@ export function RunDetailPage() {
   });
   const hasStories = !!q.data?.stages.some((s) => s.story_id);
   const breakdown = useQuery({
-    queryKey: ["stage", runId, 3, ""],
-    queryFn: () => api.getStage(runId, 3),
+    queryKey: ["stage", runId, 4, ""],
+    queryFn: () => api.getStage(runId, 4),
     enabled: hasStories,
   });
   if (q.isPending)
@@ -84,11 +88,12 @@ export function RunDetailPage() {
             <StatusPill status={run.status} />
             {run.paused && <StatusPill status="paused" />}
             <span>
-              {run.start_from === "idea" ? <Lightbulb aria-hidden /> : <FileText aria-hidden />} Started from {run.start_from === "idea" ? "an idea" : "a PRD"} by {run.created_by} · {ago(run.created_at)}
+              {START_ICON[run.start_from]} {RUN_KIND[run.scope?.kind ?? "feature"]}, {START_TEXT[run.start_from]} by {run.created_by} · {ago(run.created_at)}
             </span>
             <RunProduct product={run.product} />
+            <RunScopeMeta scope={run.scope} />
             {hasStories && <span>{plural(stories.length, "story", "stories")}</span>}
-            <span className="num">{money(run.cost_usd)} so far</span>
+            <RunCost run={run} finished={finished} />
           </div>
           {!finished && <RunControls run={run} />}
         </div>
@@ -114,17 +119,26 @@ export function RunDetailPage() {
         </div>
       )}
 
-      <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
+      {isLive(stageNo) ? (
+        <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
+      ) : (
+        <section className="card card-pad" aria-label="Coming soon">
+          <div className="eyebrow">Stage {stageNo} · coming soon</div>
+          <h2 className="stage-title" style={{ marginTop: 6 }}>{stageName(stageNo)}</h2>
+          <p className="muted" style={{ maxWidth: 620 }}>{STAGE_INFO[stageNo]}</p>
+          <p className="small muted">This stage isn't built yet. A run finishes when {stageName(LAST_LIVE)} is approved.</p>
+        </section>
+      )}
 
       <details className="card card-pad" style={{ marginTop: 18 }}>
-        <summary style={{ cursor: "pointer", fontWeight: 500 }}>{run.start_from === "idea" ? "The idea, as written" : "The PRD, as supplied"}</summary>
-        <div style={{ marginTop: 14 }}>{run.start_from === "idea" ? <p className="lead">{run.brief}</p> : <Markdown text={run.prd} />}</div>
+        <summary style={{ cursor: "pointer", fontWeight: 500 }}>{run.start_from !== "prd" ? "The idea, as written" : "The PRD, as supplied"}</summary>
+        <div style={{ marginTop: 14 }}>{run.start_from !== "prd" ? <p className="lead">{run.brief}</p> : <Markdown text={run.prd} />}</div>
       </details>
     </div>
   );
 }
 
-/** Every story's progress through stages 5 to 13, one row each. */
+/** Every story's progress through stages 6 to 14, one row each. */
 function StoryBoard({ run, stories, stage, story, onSelect }: { run: RunDetail; stories: Story[]; stage: number; story: string; onSelect: (n: number, story: string) => void }) {
   const cols = STAGES.filter((d) => d.perStory);
   return (
@@ -203,6 +217,34 @@ function RunControls({ run }: { run: RunDetail }) {
 type RunProductSnapshot = { id?: string; name?: string; look?: { design_system?: { name?: string; version?: number } } };
 
 /** The product the run is for, and the design system version its look was taken from when it started. */
+const RUN_KIND: Record<RunScope["kind"], string> = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change to a feature" };
+const START_TEXT: Record<RunDetail["start_from"], string> = { idea: "researched from an idea", brief: "straight to the PRD from an idea", prd: "from a PRD" };
+const START_ICON: Record<RunDetail["start_from"], ReactNode> = { idea: <Search aria-hidden />, brief: <Lightbulb aria-hidden />, prd: <FileText aria-hidden /> };
+
+/** The company goal it serves, its markets, and where it came from. Nothing for older runs. */
+function RunScopeMeta({ scope }: { scope?: RunScope }) {
+  if (!scope) return null;
+  return (
+    <>
+      {scope.goal && (
+        <span title={scope.goal.why}>
+          <Flag aria-hidden /> Goal: {scope.goal.title}
+        </span>
+      )}
+      {!!scope.markets?.length && (
+        <span>
+          <Globe aria-hidden /> {scope.markets.join(", ")}
+        </span>
+      )}
+      {scope.origin?.run_id && (
+        <span>
+          <Link2 aria-hidden /> <Link to={`/runs/${scope.origin.run_id}`}>{scope.origin.note || "From another run"}</Link>
+        </span>
+      )}
+    </>
+  );
+}
+
 function RunProduct({ product }: { product?: Record<string, unknown> }) {
   const p = product as RunProductSnapshot | undefined;
   if (!p?.id) return null;
@@ -211,6 +253,21 @@ function RunProduct({ product }: { product?: Record<string, unknown> }) {
     <span>
       <Package aria-hidden /> <Link to={`/products/${encodeURIComponent(p.id)}`}>{p.name ?? p.id}</Link>
       {ds?.name && <> · {ds.name} v{ds.version}</>}
+    </span>
+  );
+}
+
+/** Spend on paid models so far against the run's cap; free models cost nothing. */
+function RunCost({ run, finished }: { run: RunDetail; finished: boolean }) {
+  const { api } = useSession();
+  const q = useQuery({ queryKey: ["run-budget", run.id], queryFn: () => api.getRunBudget(run.id), refetchInterval: finished ? false : 5000, retry: false });
+  if (!q.data) return <span className="num">{money(run.cost_usd)} so far</span>;
+  const { spent_usd: spent, cap_usd: cap } = q.data;
+  const near = spent >= cap * 0.8;
+  return (
+    <span className="num" title="Billed on paid models. Free models cost nothing." style={near ? { color: "#b4235a", fontWeight: 600 } : undefined}>
+      {money(spent)} of {money(cap)}
+      {finished ? "" : " so far"}
     </span>
   );
 }

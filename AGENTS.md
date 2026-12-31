@@ -15,6 +15,7 @@ A platform that takes a PRD through 13 stages (PRD review → design → stories
 | `services/pipeline-worker` | Temporal workflows and integration activities | Go |
 | `services/agent-runtime` | Agents as Temporal activities | Python |
 | `services/model-gateway` | All LLM providers, router, registry, budgets | Python |
+| `services/sandbox-controller` | Sandboxes for agent-written code: the controller, the package proxy and the in-sandbox tools | Go |
 | `agents/` | **Platform** agent specs (Markdown) used at runtime | Markdown |
 | `skills/` | Reusable skills included by platform agent specs | Markdown |
 | `contracts/` | OpenAPI and Protobuf contracts | YAML, proto |

@@ -204,3 +204,39 @@ async def test_without_a_key_tavily_is_never_called(svc):
     respx.post("https://html.duckduckgo.com/html/").mock(return_value=httpx.Response(200, text=DDG))
     await svc.search("receipts nokey", 5)
     assert route.call_count == 0
+
+
+class _Stream:
+    def __init__(self, ip: str):
+        self.ip = ip
+
+    def get_extra_info(self, name: str):
+        return (self.ip, 443) if name == "server_addr" else None
+
+
+@respx.mock
+async def test_connection_to_a_private_address_is_blocked_after_lookup(svc):
+    # The look-up said public, but the connection went to a private address (DNS rebinding).
+    respx.get("https://a.example/rebind").mock(
+        return_value=httpx.Response(
+            200,
+            text="secret",
+            headers={"content-type": "text/plain"},
+            extensions={"network_stream": _Stream("10.0.0.5")},
+        )
+    )
+    with pytest.raises(BlockedURL):
+        await svc.fetch("https://a.example/rebind")
+
+
+@respx.mock
+async def test_connection_to_a_public_address_is_read(svc):
+    respx.get("https://a.example/ok").mock(
+        return_value=httpx.Response(
+            200,
+            text="fine",
+            headers={"content-type": "text/plain"},
+            extensions={"network_stream": _Stream("93.184.215.14")},
+        )
+    )
+    assert "fine" in (await svc.fetch("https://a.example/ok"))["text"]

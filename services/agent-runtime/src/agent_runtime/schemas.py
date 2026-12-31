@@ -81,12 +81,6 @@ class MRD(BaseModel):
     open_questions: list[str] = Field(default_factory=list, max_length=8)
 
 
-class PRDDraft(BaseModel):
-    title: str = Field(min_length=1, max_length=200)
-    prd: str = Field(min_length=50, max_length=20000)
-    assumptions: list[str] = Field(default_factory=list, max_length=12)
-
-
 class ProtoScreen(BaseModel):
     id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,30}$")
     title: str = Field(min_length=1, max_length=60)
@@ -315,6 +309,7 @@ class ComponentEdit(BaseModel):
     component: str = Field(pattern=r"^[a-z][a-z0-9-]{0,30}$")
     settings: dict[str, str] = Field(default_factory=dict, max_length=8)
     reply: str = Field(min_length=3, max_length=300)
+    beyond: bool = False  # the request needs more than this component: the app points to the design system chat
 
     @model_validator(mode="after")
     def _settings_belong_to_component(self) -> ComponentEdit:
@@ -511,3 +506,89 @@ class GapCheck(BaseModel):
     summary: str = Field(min_length=5, max_length=600)
     gaps: list[ComponentGap] = Field(default_factory=list, max_length=12)
     reply: str = Field(default="", max_length=600)
+
+
+# ---------- the chat ----------
+
+
+class ChatChange(BaseModel):
+    """One stage's part of a proposed change: which stage, which parts, and the exact instruction for its agent."""
+
+    stage: int = Field(ge=0, le=2)
+    parts: list[str] = Field(default_factory=list, max_length=20)
+    summary: str = Field(min_length=3, max_length=400)
+    request: str = Field(min_length=3, max_length=2000)
+
+
+class ChatDesignSystem(BaseModel):
+    """What a design change touches in the design system, as the model reads it; code checks it against the look."""
+
+    touches: Literal["none", "component", "brand"] = "none"
+    what: str = Field(default="", max_length=200)
+    components: list[str] = Field(default_factory=list, max_length=10)
+    everywhere: bool = False
+    styles: dict[str, dict[str, str]] = Field(default_factory=dict, description="component -> option -> value")
+    brand: dict[str, str] = Field(default_factory=dict, description="brand setting -> new value, e.g. primary")
+
+
+class ChatNewRun(BaseModel):
+    """A run the chat suggests starting, with the New Run fields filled in."""
+
+    kind: Literal["product", "initiative", "feature", "change"] = "feature"
+    start: Literal["idea", "brief", "prd"] = "brief"
+    feature: str = Field(default="", max_length=200, description="for a change run: the feature to change")
+    title: str = Field(default="", max_length=200)
+    idea: str = Field(default="", max_length=5000)
+    markets: list[str] = Field(default_factory=list, max_length=10)
+
+
+class ChatReply(BaseModel):
+    """The chat agent's reply: an answer, a change to propose, or a run to suggest. It never changes anything itself."""
+
+    kind: Literal["answer", "change", "new_run"]
+    answer: str = Field(min_length=1, max_length=6000)
+    changes: list[ChatChange] = Field(default_factory=list, max_length=3)
+    design_system: ChatDesignSystem = Field(default_factory=ChatDesignSystem)
+    new_run: ChatNewRun | None = None
+    why: str = Field(default="", max_length=600)
+
+
+# ---------- Design, step by step (stages/design_steps.py) ----------
+
+
+class PlanScreen(BaseModel):
+    id: str = Field(pattern=r"^[a-z][a-z0-9_]{0,30}$")
+    title: str = Field(min_length=1, max_length=60)
+    job: str = Field(min_length=5, max_length=160)
+    covers: list[str] = Field(default_factory=list, max_length=30, description="Requirement ids this screen supports")
+    nav: bool = Field(default=True, description="Listed in the navigation (detail screens usually aren't)")
+    icon: str = Field(default="", max_length=40)
+
+
+class OffScreen(BaseModel):
+    id: str = Field(min_length=2, max_length=20)
+    why: str = Field(min_length=5, max_length=200)
+
+
+class DesignPlan(BaseModel):
+    """The design-planner's answer: the screens, what each is for, and which requirements each covers."""
+
+    title: str = Field(min_length=1, max_length=60)
+    brand: str = Field(min_length=1, max_length=2)
+    accent: str = Field(default="indigo", pattern=r"^(indigo|teal|rose|amber|blue|ink)$")
+    foundation: Literal["kit", "shadcn"] = "kit"
+    screens: list[PlanScreen] = Field(min_length=1, max_length=7)
+    not_on_screen: list[OffScreen] = Field(default_factory=list, max_length=30)
+    data: str = Field(min_length=10, max_length=2000, description="The data the screens need, in words")
+    try_this: list[str] = Field(min_length=3, max_length=6)
+    principles: list[Principle] = Field(min_length=3, max_length=8)
+    doc: str = Field(default="", max_length=8000)
+
+
+class DesignDatabase(BaseModel):
+    schema_sql: str = Field(min_length=20, max_length=20000)
+    seed_sql: str = Field(default="", max_length=40000)
+
+
+class DesignScreen(BaseModel):
+    code: str = Field(min_length=80, max_length=8000, description="This screen's code: its screen() and its actions")

@@ -124,62 +124,67 @@ PRD ─▶ 1 PRD review ─✋─▶ 2 Design ─✋─▶ 3 Breakdown ─✋─
 - Output a list of questions and suggested edits; the PM answers in the UI; the reviewed PRD is versioned.
 - Gate: no unanswered blocking questions.
 
-**Stage 2 — Design**
+**Stage 2 — Design** *(UX; the design lead approves)*
+- Design a working prototype from the approved PRD in the product's design system, following its design brief and decisions.
+- Output: screens, flows and a short design note; each screen lists the requirements it covers.
+- Gate: every P1 requirement is covered by a screen.
+
+**Stage 3 — Architecture** *(the tech lead approves; coming soon)*
 - Read the service catalog and existing API contracts to reuse capabilities instead of inventing new ones.
-- Output: architecture overview, decision records, API drafts (OpenAPI), data model changes, UX flows and wireframes for UI work.
+- Output: architecture overview, decision records, API drafts (OpenAPI) and data model changes for the approved design.
 - Gate: every PRD goal maps to at least one design element.
 - This is the least reliable stage; it always needs human approval.
 
-**Stage 3 — Breakdown**
+**Stage 4 — Breakdown**
 - Produce epics and stories sized for one pull request each, with acceptance criteria written so a test can check them.
 - Create them in Jira (or GitHub Issues), linked to the PRD and design.
 - Gate: every story has acceptance criteria and at least one target service or a "new service" flag.
 
-**Stage 4 — Service discovery**
+**Stage 5 — Service discovery**
 - Map each story to existing services using the Backstage catalog (owners, APIs, dependencies).
-- Flag new services; a new service is created from a golden-path template (stage 11 requirements apply).
+- Flag new services; a new service is created from a golden-path template (stage 12 requirements apply).
 - Gate: every story has an owning team.
 
-**Stage 5 — Readiness** *(evolves the prototype)*
+**Stage 6 — Readiness** *(evolves the prototype)*
 - Run the prototype's 20 script checks and 21 semantic checks, scoped to what each story touches.
 - Language support beyond Python: Java, Go, Node/TypeScript, .NET, through language plugins.
 - Gate: findings recorded with evidence and owner.
 
-**Stage 6 — Fix gaps** *(evolves the prototype)*
+**Stage 7 — Fix gaps** *(evolves the prototype)*
 - The Fix Agent proposes fixes as pull requests, never direct writes.
 - Owners approve, edit or decline each fix; a finding closes only when reassessment confirms it.
 - Gate: no blocking findings open for the story's services, or an owner explicitly accepts the risk.
 
-**Stage 7 — Build**
+**Stage 8 — Code**
 - Each story runs in an isolated Kubernetes sandbox with only the repositories it needs, no network by default, and step and time limits.
 - The coding engine is pluggable: the platform's own Coding Agent, or an external agent such as Claude Code or Codex.
 - Gate: the code builds, and the agent's claim of success is never trusted on its own.
 
-**Stage 8 — Unit tests**
+**Stage 9 — Unit tests**
 - Write unit and integration tests for the change; run the service's own test command.
 - Gate: tests pass; coverage of changed lines meets the service's threshold.
 
-**Stage 9 — QA**
+**Stage 10 — QA**
 - Turn each acceptance criterion into an end-to-end test; run it against a preview deploy of the change.
 - Gate: every acceptance criterion has a passing test.
 
-**Stage 10 — Security and review**
+**Stage 11 — Security and review**
 - Static analysis, dependency and container scanning, secret scanning, plus an agent review for logic and security issues (OWASP Top 10, injection, auth, prompt injection for LLM code).
 - Gate: no high-severity findings; medium findings fixed or explicitly accepted.
 
-**Stage 11 — CI**
+**Stage 12 — CI build and merge**
 - A GitHub Actions pipeline on every pull request: build, unit, integration, QA and security, image build and push.
 - For a service without CI or deployment files, the DevOps Agent creates them from golden-path templates (Dockerfile, workflow, Helm chart, catalog entry, AGENTS.md).
 - Gate: pipeline green; the owner merges.
 
-**Stage 12 — Deploy**
+**Stage 13 — Deploy**
 - Preview environment (a namespace) per pull request; staging after merge; production on approved promotion.
 - Database migrations and configuration applied as part of the release.
 - Gate: deployment healthy; production promotion only by a human.
 
-**Stage 13 — Verify and operate**
+**Stage 14 — Verify and operate**
 - Smoke tests after every deploy; watch error rate and latency; roll back automatically when thresholds break.
-- A failed deploy or incident becomes a readiness finding (for example "no health check", "no runbook"), closing the loop to stage 5.
+- A failed deploy or incident becomes a readiness finding (for example "no health check", "no runbook"), closing the loop to stage 6.
 - Gate: change stable for a defined period, then the story is marked delivered.
 
 ## 7. Shared platform capabilities
@@ -229,7 +234,7 @@ Contracts between services are defined first (OpenAPI for HTTP, Protobuf for gRP
 | Keycloak | 0.7 GB |
 | Prometheus, Grafana | 0.8 GB |
 | Platform services | 2 GB |
-| Sandbox jobs and preview namespaces | 3 GB (one or two at a time) |
+| Sandbox jobs and preview namespaces | 3 GB (one or two at a time; sandbox-controller and its package proxy 0.13 GB) |
 
 No local LLMs by default: models are called through provider APIs. Argo CD is optional and off by default to save memory.
 

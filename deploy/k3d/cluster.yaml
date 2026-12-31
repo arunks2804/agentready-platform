@@ -4,9 +4,13 @@ metadata:
   name: agentready
 servers: 1
 agents: 0
+# The Kubernetes API too listens only on this computer.
+kubeAPI:
+  hostIP: 127.0.0.1
 ports:
-  # http://localhost:8080 → Traefik ingress inside the cluster
-  - port: 8080:80
+  # http://localhost:8080 → Traefik ingress inside the cluster. Bound to 127.0.0.1 so only this computer can reach it,
+  # not others on the same Wi-Fi (Temporal's UI has no login, and logins travel as plain http).
+  - port: 127.0.0.1:8080:80
     nodeFilters: [loadbalancer]
 options:
   k3d:

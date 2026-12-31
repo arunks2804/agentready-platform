@@ -38,9 +38,10 @@
     {
       "key": "goals",
       "title": "Initiative and goals",
-      "must": "The company initiative or goal this serves, and at least 2 goals, each with a metric, today's baseline, a numeric target and when.",
+      "must": "The company initiative or goal this serves, with company_goal set to the company goal exactly as given in run_scope (when one is given), and at least 2 goals, each with a metric, today's baseline, a numeric target and when.",
       "example": {
         "initiative": "Grow small-business revenue by 20% this year",
+        "company_goal": "Grow small-business revenue",
         "goals": [
           {"goal": "Faster filing", "metric": "Median time to file a VAT return", "baseline": "1 day", "target": "Under 15 minutes", "by": "90 days after launch"},
           {"goal": "Adoption", "metric": "Share of active customers filing through the product", "baseline": "0%", "target": "30%", "by": "6 months after launch"}

@@ -20,6 +20,15 @@ func (u User) Has(role string) bool {
 	return slices.Contains(u.Roles, role) || slices.Contains(u.Roles, "platform-admin")
 }
 
+// WorkRoles are the roles that can change things; viewer and Keycloak's own default roles can't.
+var WorkRoles = []string{"pm", "design-lead", "tech-lead", "service-owner", "sre", "platform-admin"}
+
+// ReadOnly says the user has no role that can change anything: a viewer, or someone with no role yet.
+// It doesn't count roles, since Keycloak adds its own (default-roles-…, offline_access) to every token.
+func (u User) ReadOnly() bool {
+	return !slices.ContainsFunc(WorkRoles, func(r string) bool { return slices.Contains(u.Roles, r) })
+}
+
 type Verifier interface {
 	Verify(ctx context.Context, raw string) (User, error)
 }

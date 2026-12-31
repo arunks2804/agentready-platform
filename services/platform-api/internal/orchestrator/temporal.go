@@ -42,6 +42,8 @@ type Event struct {
 	Output        json.RawMessage `json:"output,omitempty"`
 	Mode          string          `json:"mode,omitempty"`
 	PauseAfter    []int           `json:"pause_after,omitempty"`
+	Parts         []string        `json:"parts,omitempty"`
+	Deviation     json.RawMessage `json:"deviation,omitempty"`
 	User          string          `json:"user"`
 }
 

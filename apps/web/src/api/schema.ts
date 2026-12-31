@@ -141,6 +141,107 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{runId}/stages/{stage}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a new version that copies an earlier one, or one part of it (an MRD or PRD section) */
+        post: operations["restoreVersion"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+            };
+            cookie?: never;
+        };
+        /** The chat on a page */
+        get: operations["getChat"];
+        put?: never;
+        /** Send a message; the agent answers or proposes a change, and nothing changes until a person makes it */
+        post: operations["sendChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}/{msg}/apply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Make a proposed change; each stage's part goes to the run's workflow, earliest first */
+        post: operations["applyChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}/{msg}/decline": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Not now; nothing changes */
+        post: operations["declineChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chat/{thread}/{msg}/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Undo an applied change, one stage, one part, or all of it; writes the earlier content as a new version */
+        post: operations["undoChat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/inbox": {
         parameters: {
             query?: never;
@@ -293,6 +394,44 @@ export interface paths {
         post?: never;
         /** Remove a key added in the app (platform-admin); a Keychain key, if any, is used again */
         delete: operations["removeConnection"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The spending limits on paid models and this month's spend. Kept and enforced by the model gateway */
+        get: operations["getBudget"];
+        /** Change the spending limits (platform-admin) */
+        put: operations["updateBudget"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/runs/{runId}/budget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        /** What the run spent on paid models, and its cap */
+        get: operations["getRunBudget"];
+        put?: never;
+        /** Let a run that reached its cap spend more (pm or platform-admin); then retry the stage */
+        post: operations["addRunBudget"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -753,6 +892,86 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        ChatThread: {
+            id: string;
+            messages: components["schemas"]["ChatEntry"][];
+        };
+        ChatEntry: {
+            id: string;
+            user: string;
+            text: string;
+            /** @enum {string} */
+            mode: "auto" | "ask" | "plan";
+            pointed_at: string[];
+            stage?: number;
+            reply: components["schemas"]["ChatReply"];
+            model?: string;
+            /** @enum {string} */
+            status?: "proposed" | "applied" | "declined" | "undone" | "partly_undone";
+            choice?: string;
+            reason?: string;
+            at: string;
+            applied?: {
+                by: string;
+                at: string;
+                stages: number[];
+                before: {
+                    [key: string]: number;
+                };
+            };
+            undone?: {
+                stage: number;
+                part?: string;
+                by: string;
+                at: string;
+            }[];
+        };
+        ChatReply: {
+            /** @enum {string} */
+            kind: "answer" | "change" | "new_run";
+            answer: string;
+            why?: string;
+            /** @description The change touches more than one stage */
+            plan: boolean;
+            /** @description The stage the change starts at, when it isn't this page */
+            goto?: number | null;
+            changes: {
+                stage: number;
+                name: string;
+                parts: string[];
+                summary: string;
+                request: string;
+            }[];
+            design?: {
+                /** @enum {string} */
+                route: "none" | "deviation" | "design_system";
+                /** @enum {string} */
+                touches: "none" | "component" | "brand";
+                what: string;
+                components?: string[];
+                everywhere?: boolean;
+                styles?: {
+                    [key: string]: {
+                        [key: string]: string;
+                    };
+                };
+                brand?: {
+                    [key: string]: string;
+                };
+            } | null;
+            new_run?: {
+                /** @enum {string} */
+                kind?: "product" | "initiative" | "feature" | "change";
+                /** @enum {string} */
+                start?: "idea" | "brief" | "prd";
+                feature?: string;
+                /** @description For a change: the run of the feature, matched from its name */
+                feature_run?: string;
+                title?: string;
+                idea?: string;
+                markets?: string[];
+            } | null;
+        };
         Connections: {
             connections: {
                 id: string;
@@ -971,13 +1190,15 @@ export interface components {
          */
         Mode: "review" | "autopilot" | "custom";
         CreateRun: {
-            title: string;
+            /** @description Optional: without one, the run is named from the idea or the PRD's first heading. */
+            title?: string;
             /**
+             * @description idea: research the market first (MRD, then PRD). brief: straight to the PRD, written from the idea. prd: a PRD you supply.
              * @default prd
              * @enum {string}
              */
-            start_from: "idea" | "prd";
-            /** @description The idea, when start_from is idea */
+            start_from: "idea" | "brief" | "prd";
+            /** @description The idea, when start_from is idea or brief */
             brief?: string;
             /** @description PRD in Markdown, when start_from is prd */
             prd?: string;
@@ -985,6 +1206,66 @@ export interface components {
             pause_after?: number[];
             /** @description The product it's for. The run keeps a snapshot of the product and its combined design system. */
             product_id?: string;
+            kind?: components["schemas"]["RunKind"];
+            /** @description The company goal it serves. Empty: the agents pick one and say which. */
+            goal_id?: string;
+            /** @description Target markets, such as India. Empty: the agents work them out. */
+            markets?: string[];
+            origin?: components["schemas"]["RunOrigin"];
+            /** @description Goals typed on New Run, by category. They replace goal_id. */
+            goals?: components["schemas"]["RunGoal"][];
+            /** @description For kind change: the run whose approved PRD the change revises. The change itself goes in brief. */
+            feature?: string;
+        };
+        RunGoal: {
+            category: components["schemas"]["GoalCategory"];
+            text: string;
+            /** @description At most one goal is the main goal. */
+            main?: boolean;
+        };
+        /**
+         * @description Business growth, Customers, Operations, Trust and compliance, Engineering quality. Engineering goals are principles: the bar every run meets.
+         * @enum {string}
+         */
+        GoalCategory: "business" | "customers" | "operations" | "trust" | "engineering";
+        /**
+         * @description product: a new product. initiative: a bigger push toward a company goal, with several features. feature: one feature. change: a change to a built feature, revising its approved PRD. Defaults to product for a product with no code yet, otherwise feature.
+         * @enum {string}
+         */
+        RunKind: "product" | "initiative" | "feature" | "change";
+        /** @description Where the run came from, such as a chat in another run that suggested starting it. */
+        RunOrigin: {
+            run_id?: string;
+            note?: string;
+        };
+        /** @description What the run is and what it serves. Missing on runs started before it existed, which read as features. */
+        RunScope: {
+            kind: components["schemas"]["RunKind"];
+            /** @description The company goal chosen when the run started (or the main typed goal), copied so later edits to the goals don't change it. */
+            goal?: {
+                id?: string;
+                category?: components["schemas"]["GoalCategory"];
+                title: string;
+                why?: string;
+            };
+            /** @description With no goal chosen, the company's goals (most important first) for the agents to pick from. */
+            goal_options?: {
+                id: string;
+                title: string;
+                why?: string;
+            }[];
+            markets?: string[];
+            origin?: components["schemas"]["RunOrigin"];
+            goals?: components["schemas"]["RunGoal"][];
+            /** @description For a change, the run it changes. */
+            feature?: string;
+            /** @description The company's engineering principles, which NFRs and tech decisions must meet. */
+            principles?: {
+                title: string;
+                why?: string;
+                measure?: string;
+                target?: string;
+            }[];
         };
         Control: {
             /** @enum {string} */
@@ -1001,7 +1282,7 @@ export interface components {
             status: components["schemas"]["RunStatus"];
             current_stage: number;
             /** @enum {string} */
-            start_from: "idea" | "prd";
+            start_from: "idea" | "brief" | "prd";
             mode: components["schemas"]["Mode"];
             pause_after: number[];
             paused: boolean;
@@ -1011,6 +1292,7 @@ export interface components {
             cost_usd: number;
             /** @description Empty for a run without a product */
             product_id?: string;
+            scope?: components["schemas"]["RunScope"];
         };
         /** @enum {string} */
         StageStatus: "pending" | "checking" | "needs_input" | "running" | "waiting" | "done" | "stale" | "rejected" | "failed" | "skipped";
@@ -1187,6 +1469,40 @@ export interface components {
             /** Format: date-time */
             decided_at?: string;
         };
+        BudgetIn: {
+            /** @description Most a run may spend on paid models; at the cap paid models stop for that run (free ones keep working) */
+            run_cap_usd: number;
+            /** @description Most all runs may spend on paid models in a calendar month (UTC) */
+            monthly_usd: number;
+            /**
+             * @description When the month's budget is used: keep going on free models only, or pause every model call
+             * @enum {string}
+             */
+            at_limit: "free_only" | "pause";
+        };
+        Budget: components["schemas"]["BudgetIn"] & {
+            /** @description Share of the monthly budget at which people are warned (0.8) */
+            warn_at: number;
+            month_spent_usd: number;
+            /** Format: date-time */
+            month_start: string;
+            /** @description Paid models with a key; used only when no free model can answer */
+            paid_models: string[];
+            /** @description Average billed per run on paid models over the last 90 days: the estimate before a run starts */
+            typical_run_usd: number;
+            runs_counted: number;
+            updated_by?: string | null;
+            /** Format: date-time */
+            updated_at?: string | null;
+        };
+        RunSpend: {
+            run_id: string;
+            /** @description Billed so far on paid models */
+            spent_usd: number;
+            /** @description The cap plus any extra added to this run */
+            cap_usd: number;
+            extra_usd: number;
+        };
         Decision: {
             /** @enum {string} */
             decision: "approve" | "reject";
@@ -1213,7 +1529,10 @@ export interface components {
     parameters: {
         RunId: string;
         Stage: number;
-        /** @description For stages 5 to 13 */
+        /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+        Thread: string;
+        Msg: string;
+        /** @description For stages 6 to 14 */
         StoryId: string;
     };
     requestBodies: never;
@@ -1347,7 +1666,7 @@ export interface operations {
     getStage: {
         parameters: {
             query?: {
-                /** @description For stages 5 to 13 */
+                /** @description For stages 6 to 14 */
                 story_id?: components["parameters"]["StoryId"];
             };
             header?: never;
@@ -1375,7 +1694,7 @@ export interface operations {
     getVersion: {
         parameters: {
             query?: {
-                /** @description For stages 5 to 13 */
+                /** @description For stages 6 to 14 */
                 story_id?: components["parameters"]["StoryId"];
             };
             header?: never;
@@ -1460,6 +1779,193 @@ export interface operations {
             403: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
             502: components["responses"]["Problem"];
+        };
+    };
+    restoreVersion: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+                stage: components["parameters"]["Stage"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    version: number;
+                    part?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Sent to the pipeline */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    getChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The thread */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatThread"];
+                };
+            };
+            404: components["responses"]["Problem"];
+        };
+    };
+    sendChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    mode?: "auto" | "ask" | "plan";
+                    message: string;
+                    pointed_at?: string[];
+                    /** @description In a run's chat: the stage being looked at */
+                    stage?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The message and the reply */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+        };
+    };
+    applyChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @enum {string} */
+                    choice?: "all" | "here" | "just_this_run";
+                    reason?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Applied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+        };
+    };
+    declineChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Declined */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            409: components["responses"]["Problem"];
+        };
+    };
+    undoChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description run.<runId> (one chat for the whole run), product.<id>, design-system.<id> or new-run */
+                thread: components["parameters"]["Thread"];
+                msg: components["parameters"]["Msg"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    stage?: number;
+                    part?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Undone */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatEntry"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
         };
     };
     listInbox: {
@@ -1726,6 +2232,113 @@ export interface operations {
             503: components["responses"]["Problem"];
         };
     };
+    getBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Budget"];
+                };
+            };
+            401: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    updateBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BudgetIn"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Budget"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            502: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    getRunBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSpend"];
+                };
+            };
+            404: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
+    addRunBudget: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    extra_usd: number;
+                };
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunSpend"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            409: components["responses"]["Problem"];
+            503: components["responses"]["Problem"];
+        };
+    };
     getMapTile: {
         parameters: {
             query?: never;
@@ -1987,6 +2600,11 @@ export interface operations {
                     settings?: {
                         [key: string]: string;
                     };
+                    /** @description Earlier questions and answers about this component; the last 6 are used. */
+                    history?: {
+                        question: string;
+                        reply?: string;
+                    }[];
                 };
             };
         };
@@ -2002,6 +2620,8 @@ export interface operations {
                             [key: string]: string;
                         };
                         reply: string;
+                        /** @description The request needs more than this component; ask in the design system chat. */
+                        beyond?: boolean;
                         model?: string;
                     };
                 };
@@ -2442,6 +3062,14 @@ export interface operations {
                     tech_profile?: components["schemas"]["Pin"];
                     addons?: components["schemas"]["Addon"][];
                     adjustments?: components["schemas"]["Adjustment"][];
+                    /** @description Where it's sold today (pm only). The next MRD plans entry only for markets beyond these. */
+                    markets?: string[];
+                    /** @description Its personas so far (pm only); the next MRD reuses those that fit. */
+                    personas?: {
+                        name: string;
+                        segment: string;
+                        summary?: string;
+                    }[];
                 };
             };
         };

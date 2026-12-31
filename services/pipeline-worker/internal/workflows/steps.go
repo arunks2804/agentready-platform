@@ -18,6 +18,7 @@ const (
 	ActStagePrepare = "stage_prepare"
 	ActStageSection = "stage_section"
 	ActStageFinish  = "stage_finish"
+	ActStageRecheck = "stage_recheck" // a person's edit: work out the code checks again, no model call
 	// MaxSectionAttempts is the first try plus two redos with the problems found.
 	MaxSectionAttempts = 3
 )
@@ -122,10 +123,7 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 	ss := e.stage(def.Number)
 	if ss.Partial == nil {
 		ss.Partial = &Partial{Done: map[string]json.RawMessage{}}
-		title := def.PrepareTitle
-		if title == "" {
-			title = "Research"
-		}
+		title := prepareTitle(def, e.in.StartFrom)
 		ss.Steps = []StepState{{Key: researchStep, Title: title, Status: "pending"}}
 	}
 	p := ss.Partial
@@ -233,4 +231,21 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 		res.Model = p.Model
 	}
 	return res, nil
+}
+
+// prepareTitle names a templated stage's first step. The PRD reads whatever it's written from: the MRD, the idea
+// (straight to the PRD) or the PRD a person supplied.
+func prepareTitle(def StageDef, startFrom string) string {
+	if def.Number == 1 {
+		switch startFrom {
+		case "brief":
+			return "Reading the idea"
+		case "prd":
+			return "Reading your PRD"
+		}
+	}
+	if def.PrepareTitle == "" {
+		return "Research"
+	}
+	return def.PrepareTitle
 }

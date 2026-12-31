@@ -186,7 +186,7 @@ export function DiscoveryView({ out, stories }: { out: DiscoveryOutput; stories?
           ))}
         </div>
         <p className="tiny muted" style={{ marginTop: 10 }}>
-          Readiness gaps are checked and fixed per story in stages 5 and 6.
+          Readiness gaps are checked and fixed per story in stages 6 and 7.
         </p>
       </section>
     </div>

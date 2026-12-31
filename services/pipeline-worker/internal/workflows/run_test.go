@@ -24,6 +24,7 @@ type harness struct {
 
 	ready     map[int][]bool // per stage: readiness answers in order; default ready
 	failAgent map[int]int    // per stage: fail this many agent runs first
+	withPR    bool           // the fake FinishCode opens a pull request
 	agentRuns map[int][]activities.RunStageInput
 	versions  []activities.SaveVersionInput
 	approvals []activities.CreateApprovalInput
@@ -34,6 +35,8 @@ type harness struct {
 	steps     map[int]*stepHarness // per stage: what the templated steps do
 	sections  []StepInput          // every stage_section call, in order
 	stepSaves [][]StepState
+	inputs    activities.Inputs                              // what LoadInputs returns
+	output    func(activities.RunStageInput) json.RawMessage // an agent's output; nil: {"ok":true}
 }
 
 // stepHarness scripts a templated stage: its sections, and per section the problems each attempt returns.
@@ -76,6 +79,9 @@ func harnessFor(t *testing.T) *harness {
 	h.env.RegisterActivityWithOptions(func(context.Context, StepInput) (activities.AgentResult, error) {
 		return activities.AgentResult{}, nil
 	}, activity.RegisterOptions{Name: ActStageFinish})
+	h.env.RegisterActivityWithOptions(func(_ context.Context, in StepInput) (json.RawMessage, error) {
+		return in.Previous, nil
+	}, activity.RegisterOptions{Name: ActStageRecheck})
 
 	h.env.OnActivity(a.SetStageStatus, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SetStageStatusInput) error {
 		h.mu.Lock()
@@ -83,7 +89,10 @@ func harnessFor(t *testing.T) *harness {
 		h.statuses = append(h.statuses, in)
 		return nil
 	})
-	h.env.OnActivity(a.LoadInputs, mock.Anything, mock.Anything).Return(activities.Inputs{Title: "t"}, nil)
+	h.inputs = activities.Inputs{Title: "t"}
+	h.env.OnActivity(a.LoadInputs, mock.Anything, mock.Anything).Return(func(context.Context, activities.LoadInputsInput) (activities.Inputs, error) {
+		return h.inputs, nil
+	})
 	h.env.OnActivity(a.LoadVersion, mock.Anything, mock.Anything).Return(json.RawMessage(`{"prev":true}`), nil)
 	h.env.OnActivity(a.SaveReadiness, mock.Anything, mock.Anything).Return(nil)
 	h.env.OnActivity(a.SaveVersion, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SaveVersionInput) error {
@@ -194,7 +203,11 @@ func (h *harness) finishStage(in activities.RunStageInput, sh *stepHarness) (act
 			h.failAgent[in.Stage]--
 			return activities.AgentResult{}, temporal.NewNonRetryableApplicationError("model down", "GatewayError", nil)
 		}
-		return activities.AgentResult{Agent: "a", Output: json.RawMessage(`{"ok":true}`), Summary: "sum", Model: "m", CostUSD: 0.01}, nil
+		out := json.RawMessage(`{"ok":true}`)
+		if h.output != nil {
+			out = h.output(in)
+		}
+		return activities.AgentResult{Agent: "a", Output: out, Summary: "sum", Model: "m", CostUSD: 0.01}, nil
 	}
 }
 
@@ -427,15 +440,60 @@ func TestStateQuery(t *testing.T) {
 
 var _ = errors.New
 
-func TestDesignStageRunsAfterTheApprovedPRD(t *testing.T) {
+func TestDesignArchitectureAndStoriesRunAfterThePRD(t *testing.T) {
 	h := fullHarness(t)
-	h.at(time.Hour, func() { h.approve(0) })
-	h.at(2*time.Hour, func() { h.approve(1) })
-	h.at(3*time.Hour, func() { h.approve(2) })
+	for i := 0; i <= 4; i++ {
+		h.at(time.Duration(i+1)*time.Hour, func() { h.approve(i) })
+	}
 	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", Title: "t", StartFrom: "idea", Brief: "depot heatmap", Mode: "review"})
 	require.Equal(t, "completed", h.result())
 	require.Len(t, h.agentRuns[2], 1)
 	require.Equal(t, "ux-designer", h.agentRuns[2][0].Agent)
-	require.Len(t, h.approvals, 3)
-	require.Equal(t, "tech-lead", h.approvals[2].Role, "the tech lead approves the design")
+	require.Equal(t, "architect", h.agentRuns[3][0].Agent)
+	require.Equal(t, "planning-agent", h.agentRuns[4][0].Agent)
+	require.Equal(t, "catalog-agent", h.agentRuns[5][0].Agent)
+	require.Len(t, h.approvals, 5, "service discovery is automatic: no approval in review mode")
+	require.Equal(t, "design-lead", h.approvals[2].Role, "the design lead approves the design")
+	require.Equal(t, "tech-lead", h.approvals[3].Role)
+	require.Equal(t, "pm", h.approvals[4].Role)
+}
+
+func TestAChangePlanAppliesToEachStageInOrder(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.approve(0) })
+	// At stage 1's checkpoint, a chat change plan: the MRD first, then the PRD's goals only.
+	h.at(2*time.Hour, func() {
+		h.send(Event{Type: "change", Stage: 0, Text: "Add the over-60s segment", User: "priya"})
+		h.send(Event{Type: "change", Stage: 1, Text: "Add a goal for over-60s adoption", Parts: []string{"goals"}, User: "priya"})
+	})
+	h.at(3*time.Hour, func() { h.approve(0) })
+	h.at(4*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "b", Mode: "review"})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[0], 2)
+	require.Len(t, h.agentRuns[1], 2, "the PRD runs once more, not twice")
+	var reqs []Request
+	require.NoError(t, json.Unmarshal(h.agentRuns[1][1].Requests, &reqs))
+	require.Len(t, reqs, 1)
+	require.Equal(t, "Add a goal for over-60s adoption", reqs[0].Text, "the later stage's part of the plan was kept, not dropped")
+	require.Equal(t, []string{"goals"}, reqs[0].Parts)
+}
+
+func TestUndoAllRestoresLaterStagesWithoutRerunningThem(t *testing.T) {
+	h := newHarness(t)
+	h.at(time.Hour, func() { h.approve(0) })
+	h.at(2*time.Hour, func() {
+		h.send(Event{Type: "edit", Stage: 0, Output: json.RawMessage(`{"mrd":"v1"}`), Text: "Restored v1 (undo)", User: "priya"})
+		h.send(Event{Type: "edit", Stage: 1, Output: json.RawMessage(`{"prd":"v1"}`), Text: "Restored v1 (undo)", User: "priya"})
+	})
+	h.at(3*time.Hour, func() { h.approve(0) })
+	h.at(4*time.Hour, func() { h.approve(1) })
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", StartFrom: "idea", Brief: "b", Mode: "review"})
+	require.Equal(t, "completed", h.result())
+	require.Len(t, h.agentRuns[0], 1, "a restore doesn't run the agent")
+	require.Len(t, h.agentRuns[1], 1, "the PRD is restored, not redone for the restored MRD")
+	last := h.versions[len(h.versions)-1]
+	require.Equal(t, "human", last.Source)
+	require.Equal(t, "Restored v1 (undo)", last.Summary)
+	require.JSONEq(t, `{"prd":"v1"}`, string(last.Output))
 }

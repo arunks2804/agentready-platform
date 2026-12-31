@@ -22,6 +22,21 @@ B2B = {
     },
 }
 SECTIONS = {
+    "market_entry": {
+        "markets": [
+            {
+                "market": "India",
+                "localisation": "English and Hindi at launch; amounts in lakh and crore.",
+                "payments": "UPI first, then cards; RuPay must work.",
+                "pricing": "₹99 a month, in line with local apps.",
+                "local_rules": "DPDP Act 2023: consent for personal data.",
+                "devices": "Mostly Android phones on 4G; keep the app small.",
+                "local_competitors": ["Cult.fit"],
+                "differences_within": "Metro users pay for classes; smaller cities use free videos.",
+                "sources": ["S1"],
+            }
+        ]
+    },
     "problem": {
         "who": "Small merchants who take card payments",
         "frequency": "Every day",

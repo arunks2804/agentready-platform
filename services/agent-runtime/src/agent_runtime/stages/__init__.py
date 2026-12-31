@@ -26,6 +26,8 @@ class StageInput:
 class Deps:
     gateway: GatewayClient
     web: WebClient
+    # Opens a story's sandbox by address; None uses the real tool API (tests pass a fake).
+    box: object = None
 
 
 @dataclass
@@ -62,6 +64,10 @@ def requests_block(inp: StageInput) -> str:
     parts = []
     for r in inp.requests:
         line = f"- [{r.get('type')}] from {r.get('user', 'someone')}: {r.get('text', '')}".rstrip(": ")
+        if r.get("parts"):
+            line += "\n  change only: " + ", ".join(str(x) for x in r["parts"][:20]) + "; keep everything else as it is"
+        if (d := r.get("deviation")) and isinstance(d, dict):
+            line += "\n  approved deviation from the design system: " + str(d.get("what") or "")[:200]
         answers = r.get("answers")
         if answers:
             line += "\n  answers: " + json.dumps(answers)[:4000]
@@ -72,6 +78,16 @@ def requests_block(inp: StageInput) -> str:
             answers = json.dumps(r.get("answers") or "")
             parts.append(f"- [readiness answer] from {who}: {r.get('text', '')} {answers}")
     return data("requests", "\n".join(parts)) if parts else ""
+
+
+def requested_parts(inp: StageInput) -> set[str] | None:
+    """The parts the change requests name, or None if any request (or readiness answer) is for the whole stage."""
+    if inp.resolutions:
+        return None
+    asks = [r for r in inp.requests if r.get("text") and not r.get("answers")]
+    if not asks or any(not r.get("parts") for r in asks):
+        return None
+    return {str(p) for r in asks for p in r["parts"]}
 
 
 def product_of(inp: StageInput) -> dict:
@@ -85,11 +101,85 @@ def product_of(inp: StageInput) -> dict:
     return p if isinstance(p, dict) else {}
 
 
-def product_block(inp: StageInput) -> str:
-    """What the product is, as data, so research and the PRD fit it. Empty for a run without a product."""
-    p = product_of(inp)
-    if not p.get("name"):
+def scope_of(inp: StageInput) -> dict:
+    """What the run is (kind), the company goal it serves (or the goals to pick from), its markets and its origin.
+    {} for runs started before scope existed; they read as features."""
+    sc = inp.inputs.get("scope")
+    if isinstance(sc, str):
+        try:
+            sc = json.loads(sc)
+        except ValueError:
+            return {}
+    return sc if isinstance(sc, dict) else {}
+
+
+KIND_TEXT = {
+    "product": "a new product",
+    "initiative": "an initiative: a bigger push toward a company goal, made of several features",
+    "feature": "a feature of an existing product",
+    "change": "a change to a feature that's already built: revise its approved PRD (given as the pasted PRD) with the"
+    " change in the brief, keep everything the change doesn't touch, and say what changed",
+}
+
+CATEGORY_TEXT = {
+    "business": "Business growth",
+    "customers": "Customers",
+    "operations": "Operations",
+    "trust": "Trust and compliance",
+    "engineering": "Engineering quality",
+}
+
+
+def goal_titles(inp: StageInput) -> list[str]:
+    """The company goal titles the PRD may name: the chosen one, or the options when none was chosen."""
+    sc = scope_of(inp)
+    if typed := [g for g in sc.get("goals") or [] if isinstance(g, dict) and g.get("text")]:
+        # Goals people typed on New Run: the main one first; the PRD may name any of them.
+        typed.sort(key=lambda g: not g.get("main"))
+        return [str(g["text"]) for g in typed]
+    if (g := sc.get("goal")) and g.get("title"):
+        return [str(g["title"])]
+    return [str(g["title"]) for g in sc.get("goal_options") or [] if isinstance(g, dict) and g.get("title")]
+
+
+def principles_of(inp: StageInput) -> list[dict]:
+    """The company's engineering principles: the bar every run's NFRs and tech decisions meet, not a goal to pick."""
+    return [p for p in scope_of(inp).get("principles") or [] if isinstance(p, dict) and p.get("title")]
+
+
+def scope_block(inp: StageInput) -> str:
+    """What this run is, as data: its kind, the company goal, and the markets. Empty for older runs."""
+    sc = scope_of(inp)
+    if not sc:
         return ""
+    lines = [f"this run is: {KIND_TEXT.get(sc.get('kind', ''), KIND_TEXT['feature'])}"]
+    typed = [g for g in sc.get("goals") or [] if isinstance(g, dict) and g.get("text")]
+    if typed:
+        lines.append("goals the person gave, by category (the main one is marked):")
+        for g in typed:
+            cat = CATEGORY_TEXT.get(str(g.get("category")), str(g.get("category")))
+            lines.append(f"- {cat}: {g['text']}" + (" (main goal)" if g.get("main") else ""))
+    elif (g := sc.get("goal")) and g.get("title"):
+        lines.append(f"company goal it serves (chosen): {g['title']}" + (f" ({g['why']})" if g.get("why") else ""))
+    elif opts := goal_titles(inp):
+        lines.append("company goals, most important first (pick the one it serves): " + "; ".join(opts))
+    if sc.get("markets"):
+        lines.append("target markets: " + ", ".join(str(m) for m in sc["markets"][:10]))
+    if prin := principles_of(inp):
+        lines.append("engineering principles (a bar to meet, not a goal; NFRs must be at least this strict):")
+        for p in prin[:10]:
+            bar = f" ({p['measure']}: {p['target']})" if p.get("measure") and p.get("target") else ""
+            lines.append(f"- {p['title']}{bar}")
+    return data("run_scope", "\n".join(lines)[:3000])
+
+
+def product_block(inp: StageInput) -> str:
+    """What the product is and what this run is, as data, so research, the PRD and design fit it. Empty for a run
+    without a product or scope."""
+    p = product_of(inp)
+    scope = scope_block(inp)
+    if not p.get("name"):
+        return scope
     look = p.get("look") or {}
     lines = [
         f"name: {p.get('name')}",
@@ -101,14 +191,44 @@ def product_block(inp: StageInput) -> str:
     if look.get("design_system"):
         ds = look["design_system"]
         lines.append(f"design system: {ds.get('name')} v{ds.get('version')}")
-    return data("product", "\n".join(lines)[:3000])
+    out = data("product", "\n".join(lines)[:3000])
+    return out + ("\n\n" + scope if scope else "")
 
 
+from .build import (  # noqa: E402
+    run_ci,
+    run_code,
+    run_deploy,
+    run_fix,
+    run_qa,
+    run_readiness,
+    run_security,
+    run_tests,
+    run_verify,
+)
 from .design import run_design  # noqa: E402
+from .design_steps import design_finish, design_prepare, design_section  # noqa: E402
 from .mrd import mrd_finish, mrd_prepare, mrd_section, run_mrd  # noqa: E402
-from .prd import prd_finish, prd_prepare, prd_section, run_prd  # noqa: E402
+from .plan import run_architecture, run_breakdown, run_discovery  # noqa: E402
+from .prd import prd_finish, prd_prepare, prd_recheck, prd_section, run_prd  # noqa: E402
 
-HANDLERS = {"research-agent": run_mrd, "prd-reviewer": run_prd, "ux-designer": run_design}
+HANDLERS = {
+    "research-agent": run_mrd,
+    "prd-reviewer": run_prd,
+    "ux-designer": run_design,
+    "architect": run_architecture,
+    "planning-agent": run_breakdown,
+    "catalog-agent": run_discovery,
+    "gap-agent": run_readiness,
+    "fix-agent": run_fix,
+    "coding-agent": run_code,
+    "test-agent": run_tests,
+    "qa-agent": run_qa,
+    "security-agent": run_security,
+    "devops-agent": run_ci,
+    "deployer": run_deploy,
+    "ops-agent": run_verify,
+}
 
 
 @dataclass(frozen=True)
@@ -118,7 +238,12 @@ class Steps:
     prepare: object
     section: object
     finish: object
+    recheck: object = None  # after a person's edit: the code checks again, no model call
 
 
 # Templates whose stage runs step by step, keyed by template id (the worker's StageDef.Template).
-STEPS = {"mrd": Steps(mrd_prepare, mrd_section, mrd_finish), "prd": Steps(prd_prepare, prd_section, prd_finish)}
+STEPS = {
+    "mrd": Steps(mrd_prepare, mrd_section, mrd_finish),
+    "prd": Steps(prd_prepare, prd_section, prd_finish, prd_recheck),
+    "design": Steps(design_prepare, design_section, design_finish),
+}

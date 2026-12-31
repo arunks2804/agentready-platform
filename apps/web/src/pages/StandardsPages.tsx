@@ -1,10 +1,10 @@
 // Products, technology profiles and company goals. A product optionally pins a design system and a tech profile;
 // company goals are what every agent's recommendation is reasoned against.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Boxes, Check, Compass, Cpu, Package, Palette, Plus, Rocket, Sparkles, Target, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Boxes, Check, Compass, Cpu, Globe, Layers, Package, PencilLine, Palette, Plus, Rocket, Sparkles, Target, X } from "lucide-react";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import type { CompanyContext, DesignSystem, Product, TechChoice, TechProfile } from "../api/standards";
+import { GOAL_CATEGORIES, type CompanyContext, type DesignSystem, type Goal, type GoalCategory, type Product, type ProductPersona, type TechChoice, type TechProfile } from "../api/standards";
 import { OptionsDecision, StatusTag } from "../components/Standards";
 import { Empty, ErrorBox, Skeleton } from "../components/ui";
 import { SecTitle } from "../components/views/common";
@@ -13,6 +13,8 @@ import { useSession } from "../session";
 import { useToast } from "../toast";
 import { plainError } from "./DesignSystemPages";
 import { NewProduct } from "./NewProduct";
+import { usePageChat } from "../components/chatPanelContext";
+import { newRunLink } from "../newRunLink";
 import { ProductLook } from "./ProductLook";
 
 function Head({ eyebrow, title, children, actions }: { eyebrow: ReactNode; title: string; children?: ReactNode; actions?: ReactNode }) {
@@ -98,6 +100,15 @@ export function ProductPage() {
     onError: (e) => toast(plainError(e)),
   });
   const decide = useMutation({ mutationFn: ({ dec, opt }: { dec: string; opt: string }) => api.decideProduct(id, dec, opt), onSuccess: (p) => done(p, "Decision saved") });
+  const pname = q.data?.name ?? "this product";
+  usePageChat({
+    thread: `product.${id}`,
+    title: `Chat about ${pname}`,
+    intro: "Ask about this product, or say what you'd like to build or change. New work gets its own run: the chat opens New Run with your words filled in.",
+    placeholder: `Ask about ${pname}, or describe a feature or a change…`,
+    canChange: has("pm") || has("tech-lead"),
+    ctx: { productId: id },
+  });
   if (q.isError) return <div className="page"><ErrorBox error={q.error} /></div>;
   const p = q.data;
   if (!p || !ds.data || !tp.data) return <Loading />;
@@ -141,6 +152,8 @@ export function ProductPage() {
           </div>
         </section>
       </div>
+      <MarketsAndPersonas p={p} canEdit={has("pm")} />
+      <ProductFeatures productId={p.id} canStart={has("pm")} />
       {p.design_system && <ProductLook p={p} systems={ds.data} />}
       {p.decisions.length > 0 && (
         <section className="stack" style={{ marginTop: 28 }}>
@@ -149,6 +162,79 @@ export function ProductPage() {
         </section>
       )}
     </div>
+  );
+}
+
+/** Where the product is sold and who it's for so far. The next MRD starts from these: it plans entry only for new
+ * markets and reuses the personas that still fit. */
+function MarketsAndPersonas({ p, canEdit }: { p: Product; canEdit: boolean }) {
+  const { api } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const [market, setMarket] = useState("");
+  const save = useMutation({
+    mutationFn: (body: { markets?: string[]; personas?: ProductPersona[] }) => api.setProductStandards(p.id, body),
+    onSuccess: (x) => (qc.setQueryData(["product", p.id], x), toast("Saved. The next MRD starts from these.")),
+    onError: (e) => toast(plainError(e)),
+  });
+  const markets = p.markets ?? [];
+  const personas = p.personas ?? [];
+  return (
+    <section className="card card-pad stack" style={{ marginTop: 20 }} aria-label="Markets and personas">
+      <SecTitle icon={Globe}>Markets and personas</SecTitle>
+      <p className="small muted" style={{ margin: 0 }}>The next MRD starts from these: it plans entry only for markets beyond them and reuses the personas that still fit.</p>
+      <div className="row-wrap" style={{ gap: 6 }} aria-label="Markets">
+        {markets.map((m) => (
+          <span key={m} className="chip">
+            {m}
+            {canEdit && <button type="button" className="tb" aria-label={`Remove ${m}`} disabled={save.isPending} onClick={() => save.mutate({ markets: markets.filter((x) => x !== m) })}><X size={12} /></button>}
+          </span>
+        ))}
+        {!markets.length && <span className="small muted">No markets yet.</span>}
+      </div>
+      {canEdit && (
+        <form className="row" style={{ gap: 8 }} onSubmit={(e) => { e.preventDefault(); const v = market.trim(); if (!v || markets.some((x) => x.toLowerCase() === v.toLowerCase())) return; save.mutate({ markets: [...markets, v] }); setMarket(""); }}>
+          <input className="input" aria-label="Add a market" placeholder="e.g. India" value={market} maxLength={60} onChange={(e) => setMarket(e.target.value)} />
+          <button type="submit" className="btn"><Plus size={14} aria-hidden /> Add</button>
+        </form>
+      )}
+      {personas.length > 0 && (
+        <ul className="rule-list own" style={{ paddingLeft: 0 }} aria-label="Personas">
+          {personas.map((x) => (
+            <li key={x.name}>
+              <span className="grow"><b>{x.name}</b> · {x.segment}{x.summary && <span className="small muted">. {x.summary}</span>}</span>
+              {canEdit && <button type="button" className="tb" aria-label={`Remove ${x.name}`} disabled={save.isPending} onClick={() => save.mutate({ personas: personas.filter((y) => y.name !== x.name) })}><X size={14} /></button>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** The product's runs: what was built or is being built, each one a feature people can change in a new run. */
+function ProductFeatures({ productId, canStart }: { productId: string; canStart: boolean }) {
+  const { api } = useSession();
+  const runs = useQuery({ queryKey: ["runs"], queryFn: () => api.listRuns() });
+  const mine = (runs.data ?? []).filter((r) => r.product_id === productId);
+  if (!mine.length) return null;
+  return (
+    <section className="card card-pad stack" style={{ marginTop: 20 }} aria-label="Features">
+      <SecTitle icon={Layers}>Features</SecTitle>
+      <ul className="feature-list">
+        {mine.map((r) => (
+          <li key={r.id} className="row" style={{ gap: 10 }}>
+            <Link className="grow" to={`/runs/${r.id}`}>{r.title}</Link>
+            <span className="tiny muted">{r.status === "completed" ? "Built" : `Stage ${r.current_stage}`}</span>
+            {canStart && (r.current_stage ?? 0) > 1 && (
+              <Link className="btn btn-sm" to={newRunLink({ product: productId, kind: "change", feature: r.id })}>
+                <PencilLine size={13} aria-hidden /> Change this feature
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -330,6 +416,7 @@ export function CompanyPage() {
   if (!c) return <Loading />;
   const canEdit = has("pm") || has("tech-lead");
   const edit = (patch: Partial<CompanyContext>) => (setC({ ...c, ...patch }), setDirty(true));
+  const setGoal = (id: string, patch: Partial<Goal>) => edit({ goals: c.goals.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
   const move = (i: number, by: number) => {
     const g = [...c.goals];
     [g[i], g[i + by]] = [g[i + by], g[i]];
@@ -354,7 +441,7 @@ export function CompanyPage() {
   return (
     <div className="page page-wide">
       <Head eyebrow="Company" title="Goals and context">
-        Every agent reads this. Recommendations explain themselves against these goals, in this order, so when two goals pull in different directions the ranking decides.
+        Every agent reads this. Recommendations explain themselves against these goals, in this order, so when two goals pull in different directions the ranking decides. Engineering quality goals are principles: every run meets them, and they set the bar for each PRD's NFRs.
       </Head>
       {!canEdit && <div className="notice" role="status">Read only: changing company goals needs the PM or tech-lead role.</div>}
       <section className="card card-pad stack north-star" style={{ marginBottom: 22 }}>
@@ -375,11 +462,28 @@ export function CompanyPage() {
               <div className="stack grow" style={{ gap: 4 }}>
                 {canEdit ? (
                   <>
-                    <input className="input" value={g.title} aria-label={`Goal ${i + 1}`} onChange={(e) => edit({ goals: c.goals.map((x) => (x.id === g.id ? { ...x, title: e.target.value } : x)) })} />
-                    <input className="input small" value={g.why} aria-label={`Why goal ${i + 1} matters`} placeholder="Why it matters" onChange={(e) => edit({ goals: c.goals.map((x) => (x.id === g.id ? { ...x, why: e.target.value } : x)) })} />
+                    <input className="input" value={g.title} aria-label={`Goal ${i + 1}`} onChange={(e) => setGoal(g.id, { title: e.target.value })} />
+                    <input className="input small" value={g.why} aria-label={`Why goal ${i + 1} matters`} placeholder="Why it matters" onChange={(e) => setGoal(g.id, { why: e.target.value })} />
+                    <div className="row goal-measure" style={{ gap: 6 }}>
+                      <select className="input small" style={{ width: "auto" }} aria-label={`Goal ${i + 1} category`} value={g.category ?? ""} onChange={(e) => setGoal(g.id, { category: (e.target.value || undefined) as GoalCategory | undefined })}>
+                        <option value="">No category</option>
+                        {GOAL_CATEGORIES.map((k) => <option key={k.key} value={k.key}>{k.label}</option>)}
+                      </select>
+                      <input className="input small grow" value={g.measure ?? ""} aria-label={`How goal ${i + 1} is measured`} placeholder="Measured by, e.g. Weekly active merchants" onChange={(e) => setGoal(g.id, { measure: e.target.value })} />
+                      <input className="input small" style={{ width: 150 }} value={g.target ?? ""} aria-label={`Goal ${i + 1} target`} placeholder="Target, e.g. 60%" onChange={(e) => setGoal(g.id, { target: e.target.value })} />
+                    </div>
                   </>
                 ) : (
-                  <><b>{g.title}</b><span className="small muted">{g.why}</span></>
+                  <>
+                    <b>{g.title}</b>
+                    <span className="small muted">{g.why}</span>
+                    {(g.category || g.measure) && (
+                      <span className="tiny muted">
+                        {g.category && <span className="pill t-stone" style={{ marginRight: 6 }}>{GOAL_CATEGORIES.find((k) => k.key === g.category)?.label}</span>}
+                        {g.measure}{g.target && <> · target {g.target}</>}
+                      </span>
+                    )}
+                  </>
                 )}
               </div>
               {canEdit && (
