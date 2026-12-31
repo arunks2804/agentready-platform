@@ -152,3 +152,51 @@ func TestThePRDsFirstStepSaysWhatItReads(t *testing.T) {
 	require.Equal(t, "Reading your PRD", prepareTitle(prd, "prd"))
 	require.Equal(t, "Research", prepareTitle(RunStages[0], "idea"))
 }
+
+func TestAStepCanAddStepsAfterItself(t *testing.T) {
+	h := newHarness(t)
+	sh := h.stepsFor(0)
+	sh.sections = []StepSection{{"plan", "Plan"}, {"review", "Review"}}
+	sh.more = map[string][]StepSection{"plan": {{"screen.a", "Screen: A"}, {"screen.b", "Screen: B"}, {"review", "dup"}}}
+	h.env.ExecuteWorkflow(RunWorkflow, ideaRun())
+	require.Equal(t, "completed", h.result())
+	var keys []string
+	for _, s := range h.sections {
+		if s.Stage == 0 {
+			keys = append(keys, s.Key)
+		}
+	}
+	require.Equal(t, []string{"plan", "screen.a", "screen.b", "review"}, keys, "added steps run right after, without duplicates")
+	var order []string
+	for _, save := range h.stepSaves {
+		if len(save) > 1 && save[1].Key == "plan" {
+			order = order[:0]
+			for _, st := range save {
+				order = append(order, st.Key)
+			}
+		}
+	}
+	require.Equal(t, []string{"research", "plan", "screen.a", "screen.b", "review"}, order, "the run page lists them in place")
+}
+
+func TestAReviewSendsOnlyTheNamedStepsBackOnce(t *testing.T) {
+	h := newHarness(t)
+	sh := h.stepsFor(0)
+	sh.sections = []StepSection{{"screen.a", "A"}, {"screen.b", "B"}, {"screen.c", "C"}, {"review", "Review"}}
+	sh.redo = map[string][]map[string][]string{"review": {
+		{"screen.c": {"no back link"}, "screen.a": {"two primary buttons"}, "ghost": {"x"}},
+		{"screen.b": {"would loop forever"}},
+	}}
+	h.env.ExecuteWorkflow(RunWorkflow, ideaRun())
+	require.Equal(t, "completed", h.result())
+	var keys []string
+	for _, s := range h.sections {
+		if s.Stage == 0 {
+			keys = append(keys, s.Key)
+		}
+	}
+	require.Equal(t, []string{"screen.a", "screen.b", "screen.c", "review", "screen.a", "screen.c", "review"}, keys)
+	require.Equal(t, []string{"two primary buttons"}, h.sections[4].Problems, "a step sent back is told why")
+	require.Equal(t, []string{"no back link"}, h.sections[5].Problems)
+	require.Len(t, h.sections[6].Done, 3, "the review sees every screen again")
+}

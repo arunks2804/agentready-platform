@@ -1,0 +1,334 @@
+"""Code checks for the design process (docs/plans/design-process.md): each phase's answer, what a screen's code
+actually does (measured, not taken from its notes), and the theme's contrast. A failed check sends the step back."""
+
+from __future__ import annotations
+
+import re
+
+# The rules every screen's notes cover (skills/design-laws.md), in order.
+RULES = [
+    "pareto",
+    "one-primary-action",
+    "hierarchy",
+    "every-state",
+    "hick",
+    "fitts",
+    "miller",
+    "jakob",
+    "von-restorff",
+    "tesler",
+    "doherty",
+    "peak-end",
+    "accessibility",
+    "responsive",
+    "words",
+    "localization",
+    "trust",
+]
+HEURISTICS = [
+    "Visibility of system status",
+    "Match with the real world",
+    "User control and freedom",
+    "Consistency and standards",
+    "Error prevention",
+    "Recognition rather than recall",
+    "Flexibility and efficiency",
+    "Aesthetic and minimalist design",
+    "Help users recover from errors",
+    "Help and documentation",
+]
+MAX_NAV = 7
+MAX_FIELDS = 7
+MAX_SENT_BACK = 4
+
+
+def norm(s: str) -> str:
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", str(s).lower()).split())
+
+
+def rule_id(s: str) -> str:
+    return norm(s).replace(" ", "-").replace("vonrestorff", "von-restorff")
+
+
+# ---------- phases ----------
+
+
+def check_understand(u: dict) -> list[str]:
+    problems = []
+    if not any(m.get("target") for m in u.get("measures") or []):
+        problems.append("Give each UX success measure a target.")
+    if all(j.get("source") == "guess" for j in u.get("jobs") or []) and u.get("context", {}).get("source") == "guess":
+        problems.append("Everything is marked a guess: base the jobs or the context on the PRD, brief or product.")
+    return problems
+
+
+def check_define(d: dict, reqs: list[dict]) -> list[str]:
+    problems = []
+    names = [norm(p["name"]) for p in d["personas"]]
+    if len(set(names)) != len(names):
+        problems.append("Persona names must be different.")
+    tasks = {norm(t) for t in d["top_tasks"]}
+    covered = set()
+    for j in d["journeys"]:
+        if norm(j["persona"]) not in names:
+            problems.append(f"The journey '{j['task']}' is for '{j['persona']}', who isn't one of your personas.")
+        if norm(j["task"]) not in tasks:
+            problems.append(f"The journey '{j['task']}' isn't one of the top tasks: use the top task's exact words.")
+        covered.add(norm(j["task"]))
+    for t in d["top_tasks"]:
+        if norm(t) not in covered:
+            problems.append(f"The top task '{t}' has no journey.")
+    if norm(d["chosen"]) not in {norm(c["name"]) for c in d["concepts"]}:
+        problems.append("`chosen` must be the exact name of one of the concepts.")
+    known = {r["id"] for r in reqs}
+    given = {p["id"] for p in d.get("priorities") or []}
+    if known:
+        if bad := sorted(given - known):
+            problems.append(f"Priorities name requirements that aren't in the PRD: {', '.join(bad[:5])}.")
+        if missing := sorted(known - given):
+            problems.append(f"Give every requirement a MoSCoW priority; missing: {', '.join(missing[:8])}.")
+    return problems
+
+
+def check_structure(plan: dict, define: dict | None) -> list[str]:
+    """Journeys land on real screens, every screen is reachable, the navigation stays short."""
+    problems = []
+    ids = {s["id"] for s in plan["screens"]}
+    nav = [s for s in plan["screens"] if s.get("nav", True)]
+    if len(nav) > MAX_NAV:
+        problems.append(f"{len(nav)} screens in the navigation: keep it to {MAX_NAV} or fewer (Hick).")
+    reached = {s["id"] for s in nav}
+    flows = plan.get("flows") or []
+    for f in flows:
+        for st in f["steps"]:
+            if st["screen"] not in ids:
+                problems.append(f"Flow '{f['task']}' step '{st['step']}' is on '{st['screen']}', which isn't a screen.")
+            reached.add(st["screen"])
+    if define:
+        have = {norm(f["task"]) for f in flows}
+        for j in define.get("journeys") or []:
+            if norm(j["task"]) not in have:
+                problems.append(f"The journey '{j['task']}' has no flow: map each of its steps to a screen.")
+    for s in plan["screens"]:
+        if s["id"] not in reached:
+            problems.append(f"Nothing reaches the screen '{s['id']}': put it in the navigation or in a flow.")
+    for i in plan.get("interactions") or []:
+        if i["screen"] not in ids:
+            problems.append(f"The {i['pattern']} interaction is on '{i['screen']}', which isn't a screen.")
+    return problems
+
+
+def check_review(r: dict, screens: set[str]) -> list[str]:
+    problems = []
+    if sorted(h["id"] for h in r["heuristics"]) != list(range(1, 11)):
+        problems.append("Score each of Nielsen's 10 heuristics once, ids 1 to 10.")
+    for i in r.get("issues") or []:
+        if i["screen"] not in screens:
+            problems.append(f"An issue names the screen '{i['screen']}', which isn't one of the screens.")
+    return problems
+
+
+def sent_back(r: dict, screens: list[str]) -> dict[str, list[str]]:
+    """The screens the review's high issues send back, with the fixes: at most MAX_SENT_BACK, in screen order."""
+    out: dict[str, list[str]] = {}
+    for sid in screens:
+        fixes = [
+            f"Review ({i['rule']}): {i['problem']} Fix: {i['fix']}"
+            for i in r.get("issues") or []
+            if i["severity"] == "high" and i["screen"] == sid
+        ]
+        if fixes:
+            out[f"screen.{sid}"] = fixes
+        if len(out) >= MAX_SENT_BACK:
+            break
+    return out
+
+
+def check_handoff(h: dict, define: dict | None, understand: dict | None) -> list[str]:
+    problems = []
+    if define:
+        tasks = {norm(j["task"]) for j in define.get("journeys") or []}
+        for t in h["test_plan"]:
+            if norm(t["task"]) not in tasks:
+                problems.append(f"The test task '{t['task']}' isn't a journey: use a journey's exact task.")
+    if understand:
+        measures = {norm(m["name"]) for m in understand.get("measures") or []}
+        for e in h["analytics"]:
+            if norm(e["measure"]) not in measures:
+                problems.append(
+                    f"The event '{e['event']}' measures '{e['measure']}', which isn't a UX success measure."
+                )
+    return problems
+
+
+def review_score(r: dict) -> int:
+    hs = r.get("heuristics") or []
+    return round(sum(h["score"] for h in hs) / (5 * len(hs)) * 100) if hs else 0
+
+
+# ---------- what a screen's code does ----------
+
+_KIT_PRIMARY = re.compile(r"class=[\"'][^\"']*\bbtn\b[^\"']*\bprimary\b")
+_UI_BUTTON = re.compile(r"<\$\{Button\}([^>]*)>")
+_FIELD = re.compile(
+    r"<(input|select|textarea)\b(?![^>]*type=[\"'](hidden|submit|button|checkbox|radio)[\"'])"
+    r"|<\$\{(Input|Textarea|Select|Combobox|RadioGroup|QuantityStepper|RangeSlider|OtpInput|TagInput)\}",
+    re.I,
+)
+# A delete is a DELETE statement, or a button or action whose own text starts with Delete or Remove.
+_DELETE = re.compile(
+    r"\bDELETE\s+FROM\b|<(?:button|\$\{Button\})\b(?:=>|[^>])*>\s*(?:<[^>]+>\s*)*(?:Delete|Remove)\b(?!\s+(?:filter|tag|from\s+view))"
+    r"|\b(?:delete|remove)\w*\s*:\s*(?:async\s*)?(?:\(|function)",
+    re.I,
+)
+_ASKS = re.compile(r"\bconfirm\s*\(|\$\{(Dialog|AlertDialog|ActionSheet)\}|\bundo\b", re.I)
+# A way back: a go(...) navigation, a back handler, or a link or button labelled Back / named "back".
+_BACK = re.compile(
+    r"\b(?:kit\.)?go\s*\(|onBack\s*=|history\.back|data-act=[\"']back|aria-label=[\"']Back"
+    r"|<(?:a|button|\$\{Button\})\b(?:=>|[^>])*>\s*(?:<[^>]+>\s*)*(?:←\s*)?Back\b"
+)
+_SMALL = re.compile(
+    r"\btext-xs\b|\btext-\[(?:[0-9]|1[0-3])px\]|font-size:\s*(?:[0-9]|1[0-3])px|class=[\"'][^\"']*\btiny\b"
+    r"|fontSize\s*:\s*[\"']?(?:[0-9]|1[0-3])(?:px)?\b"
+)
+
+
+_EMPTY = re.compile(r"\$\{Empty\}|kit\.empty\(")
+
+
+def unlabeled_inputs(code: str) -> int:
+    """Visible inputs with no label, id or aria-label (the same rule the prototype lint uses)."""
+    n = 0
+    for m in re.finditer(r"<(input|select|textarea|\$\{(?:Input|Textarea|Select)\})([^>]*)>", code):
+        attrs = m.group(2)
+        if re.search(r"type=[\"']hidden", attrs) or re.search(r"\b(id|aria-label|aria-labelledby)=", attrs):
+            continue
+        before = code[max(0, m.start() - 160) : m.start()]
+        if "<label" in before or "${Field}" in before:
+            continue
+        n += 1
+    return n
+
+
+def primary_buttons(code: str) -> int:
+    n = len(_KIT_PRIMARY.findall(code))
+    for attrs in _UI_BUTTON.findall(code):
+        m = re.search(r"variant=[\"']?([a-z]+)", attrs)
+        if (m is None or m.group(1) == "default") and 'size="icon"' not in attrs and "size='icon'" not in attrs:
+            n += 1
+    return n
+
+
+def measure_screen(code: str, screen: dict, targets: dict) -> list[dict]:
+    """Facts about one screen's code, each {check, ok, detail, severity}. High ones send the screen back."""
+    out = []
+    n = primary_buttons(code)
+    out.append({"check": "One primary button", "ok": n <= 1, "detail": f"{n} primary button(s) in the code",
+                "severity": "high"})  # fmt: skip
+    fields = len(_FIELD.findall(code))
+    out.append({"check": f"At most {MAX_FIELDS} fields at once", "ok": fields <= MAX_FIELDS,
+                "detail": f"{fields} input field(s)", "severity": "medium"})  # fmt: skip
+    if not screen.get("nav", True):
+        back = bool(_BACK.search(code))
+        out.append({"check": "A way back", "ok": back, "detail": "found" if back else "no back, cancel or go(...)",
+                    "severity": "high"})  # fmt: skip
+    if _DELETE.search(code):
+        asks = bool(_ASKS.search(code))
+        detail = "confirm/undo found" if asks else "deletes without asking"
+        out.append({"check": "Deleting asks first or can be undone", "ok": asks, "detail": detail, "severity": "high"})
+    if "db.all(" in code or ".map(" in code:
+        empty = bool(_EMPTY.search(code))
+        detail = "empty state found" if empty else "a list with no empty state"
+        out.append({"check": "Lists have an empty state", "ok": empty, "detail": detail, "severity": "high"})
+    if fields:
+        bare = unlabeled_inputs(code)
+        detail = f"{bare} input(s) without a label" if bare else "all labelled"
+        out.append({"check": "Every input has a label", "ok": bare == 0, "detail": detail, "severity": "medium"})
+    if targets.get("large_text"):
+        small = bool(_SMALL.search(code))
+        out.append({"check": "No small text (large text needed)", "ok": not small,
+                    "detail": "small text classes used" if small else "none", "severity": "high"})  # fmt: skip
+    return out
+
+
+def check_notes(notes: dict | None, checks: list[dict]) -> list[str]:
+    """Every rule is covered, and no note claims what the measured checks contradict."""
+    if not notes:
+        return ["Add the screen's design notes: purpose, persona, journey steps and every rule in design-laws."]
+    got = {rule_id(r["rule"]): r for r in notes.get("rules") or []}
+    problems = []
+    if missing := [r for r in RULES if r not in got]:
+        problems.append(f"Design notes miss these rules (say how each is applied, or why not): {', '.join(missing)}.")
+    failed = {c["check"] for c in checks if not c["ok"]}
+    if "One primary button" in failed and got.get("one-primary-action", {}).get("applied"):
+        problems.append("The notes say one primary action, but the code has more than one primary button.")
+    if "No small text (large text needed)" in failed and got.get("accessibility", {}).get("applied"):
+        problems.append("The notes say accessible, but the screen uses small text and large text is needed.")
+    if "Every input has a label" in failed and got.get("accessibility", {}).get("applied"):
+        problems.append("The notes say accessible, but some inputs have no label.")
+    if "Lists have an empty state" in failed and got.get("every-state", {}).get("applied"):
+        problems.append("The notes say every state is designed, but a list has no empty state.")
+    return problems
+
+
+# ---------- contrast ----------
+
+
+def _rgb(hexs: str) -> tuple[float, float, float] | None:
+    h = str(hexs or "").strip().lstrip("#")
+    if len(h) == 3:
+        h = "".join(c * 2 for c in h)
+    if not re.fullmatch(r"[0-9a-fA-F]{6}", h):
+        return None
+    return tuple(int(h[i : i + 2], 16) / 255 for i in (0, 2, 4))  # type: ignore[return-value]
+
+
+def _lum(c: tuple[float, float, float]) -> float:
+    def ch(v: float) -> float:
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (ch(v) for v in c)
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def ratio(a: str, b: str) -> float | None:
+    ca, cb = _rgb(a), _rgb(b)
+    if ca is None or cb is None:
+        return None
+    hi, lo = sorted((_lum(ca), _lum(cb)), reverse=True)
+    return round((hi + 0.05) / (lo + 0.05), 2)
+
+
+def contrast(brand: dict) -> list[dict]:
+    """WCAG contrast of the theme's text and button colours, light and dark (only colours actually set)."""
+    need = 7.0 if brand.get("contrast") == "AAA" else 4.5
+    light = {"background": "#ffffff", "foreground": "#0f172a", **(brand.get("colours") or {})}
+    pairs = [("Text on background", light["foreground"], light["background"])]
+    if brand.get("primary"):
+        pairs.append(("White text on the brand colour (buttons)", "#ffffff", brand["primary"]))
+        pairs.append(("Brand colour on background (links)", brand["primary"], light["background"]))
+    if light.get("muted"):
+        pairs.append(("Text on muted background", light["foreground"], light["muted"]))
+    dark = brand.get("dark") or {}
+    if dark.get("background") and dark.get("foreground"):
+        pairs.append(("Dark mode: text on background", dark["foreground"], dark["background"]))
+    out = []
+    for name, fg, bg in pairs:
+        r = ratio(fg, bg)
+        if r is not None:
+            out.append({"check": name, "ok": r >= need, "detail": f"{r}:1 (needs {need}:1)", "severity": "high"})
+    return out
+
+
+def targets_of(look: dict, define: dict | None) -> dict:
+    """What the checks aim for: large text when the brand or a persona needs it, bigger taps, the contrast level."""
+    brand = look.get("brand") or {}
+    needs = " ".join(a for p in (define or {}).get("personas") or [] for a in p.get("accessibility") or []).lower()
+    large = brand.get("text_size") == "large" or any(
+        w in needs for w in ("large text", "low vision", "over 40", "older")
+    )
+    return {
+        "large_text": large,
+        "tap_px": 48 if brand.get("tap") == "large" else 44,
+        "contrast": brand.get("contrast") or "AA",
+    }

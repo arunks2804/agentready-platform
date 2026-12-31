@@ -57,8 +57,68 @@ export interface Prototype {
   critique?: { score: number; passed: string[]; issues: { rule: string; detail: string; severity: "high" | "medium" | "low" }[] };
 }
 
+type Source = "prd" | "mrd" | "brief" | "product" | "evidence" | "guess";
+export interface MeasuredCheck { check: string; ok: boolean; detail: string; severity: "high" | "medium" | "low" }
+/** The design process's output besides the prototype (docs/plans/design-process.md). */
+export interface DesignPack {
+  quick: boolean; // a change run: research, personas and hand-off skipped
+  understand?: {
+    jobs: { job: string; source: Source }[];
+    context: { devices: string[]; places: string[]; frequency: string; expertise: string; source: Source };
+    comparables: { name: string; learn: string }[];
+    assumptions: { text: string; risk: "low" | "medium" | "high"; source: Source }[];
+    measures: { name: string; target: string; how: string }[];
+  } | null;
+  define?: {
+    personas: { name: string; role: string; goals: string[]; pains: string[]; device: string; situation: string; accessibility: string[]; source: Source }[];
+    top_tasks: string[];
+    journeys: { task: string; persona: string; entry: string; steps: { step: string; feeling?: string; pain?: string }[]; success: string; failures: { what: string; recovery: string }[] }[];
+    problem: string;
+    principles: { rule: string; why: string }[];
+    priorities: { id: string; moscow: "must" | "should" | "could" | "wont" }[];
+    concepts: { name: string; idea: string; pros?: string; cons?: string }[];
+    chosen: string;
+    why_chosen: string;
+  } | null;
+  structure: {
+    nav: string[];
+    screens: { id: string; title: string; job: string; nav: boolean; covers: string[] }[];
+    objects: { name: string; fields: string[]; relations: string[]; states: string[] }[];
+    flows: { task: string; steps: { step: string; screen: string }[] }[];
+    interactions: { pattern: string; screen: string; how: string }[];
+  };
+  screens: {
+    id: string;
+    title: string;
+    job: string;
+    notes: { purpose: string; persona?: string; journey_steps: string[]; rules: { rule: string; applied: boolean; how: string }[]; tradeoffs: string[] } | null;
+    checks: MeasuredCheck[];
+  }[];
+  contrast: MeasuredCheck[];
+  targets: { large_text: boolean; tap_px: number; contrast: string };
+  review?: {
+    score: number;
+    summary: string;
+    heuristics: { id: number; name: string; score: number; note?: string }[];
+    laws: { law: string; ok: boolean; note?: string }[];
+    walkthroughs: { task: string; passes: boolean; breaks_at?: string }[];
+    issues: { screen: string; rule: string; severity: "high" | "medium" | "low"; problem: string; fix: string }[];
+  } | null;
+  handoff?: {
+    decisions: { decision: string; options: string[]; chosen: string; why: string }[];
+    dev_notes: string[];
+    components: { component: string; where: string; note?: string }[];
+    ds_gaps: { need: string; why: string }[];
+    test_plan: { task: string; persona?: string; success: string; measure?: string }[];
+    analytics: { event: string; when: string; measure: string }[];
+  } | null;
+  trace: { id: string; priority: string; text: string; screens: string[]; journeys: string[]; tests: string[] }[];
+}
+
 export interface DesignOutput {
   prototype?: Prototype;
+  /** Research, personas, journeys, structure, screen notes, review and hand-off (step-by-step runs). */
+  pack?: DesignPack;
   /** The product's design system the prototype was designed with (real runs). */
   design_system?: { id?: string; design_system?: string; name: string; version: number } | null;
   /** The automatic design checks (real runs). */

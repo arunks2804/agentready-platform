@@ -45,8 +45,10 @@ type stepHarness struct {
 	problems  map[string][][]string // section → problems per attempt; nil or empty attempt = ok
 	attempts  map[string]int
 	prepares  int
-	finishErr int                        // fail the finish step this many times
-	keep      map[string]json.RawMessage // sections prepare carries over unchanged
+	finishErr int                              // fail the finish step this many times
+	keep      map[string]json.RawMessage       // sections prepare carries over unchanged
+	more      map[string][]StepSection         // steps a section adds after itself
+	redo      map[string][]map[string][]string // per section, per answer: steps it sends back
 }
 
 // newHarness runs the engine over the MRD and PRD stages: the engine's behaviour doesn't depend on which stage it is.
@@ -163,7 +165,12 @@ func harnessFor(t *testing.T) *harness {
 		if q := sh.problems[in.Key]; n < len(q) && len(q[n]) > 0 {
 			return SectionResult{Key: in.Key, Problems: q[n], Call: &StepCall{CostUSD: 0.001}}, nil
 		}
-		return SectionResult{Key: in.Key, OK: true, Output: json.RawMessage(`{"text":"` + in.Key + `"}`), Call: &StepCall{CostUSD: 0.001}}, nil
+		r := SectionResult{Key: in.Key, OK: true, Output: json.RawMessage(`{"text":"` + in.Key + `"}`), Call: &StepCall{CostUSD: 0.001}}
+		r.More = sh.more[in.Key]
+		if q := sh.redo[in.Key]; len(q) > 0 {
+			r.Redo, sh.redo[in.Key] = q[0], q[1:]
+		}
+		return r, nil
 	})
 	h.env.OnActivity(ActStageFinish, mock.Anything, mock.Anything).Return(func(_ context.Context, in StepInput) (activities.AgentResult, error) {
 		return h.finishStage(activities.RunStageInput{RunID: in.RunID, Stage: in.Stage, Agent: in.Agent, Inputs: in.Inputs,
