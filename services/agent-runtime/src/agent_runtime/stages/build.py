@@ -564,7 +564,7 @@ def test_totals(out: RunOut | None) -> dict:
     """Passed, failed and skipped from the test output, as far as it says; else from the exit code."""
     text = out.tail(20000) if out else ""
     passed = failed = skipped = 0
-    if m := re.search(r"# pass (\d+)[\s\S]*?# fail (\d+)", text):  # node --test
+    if m := re.search(r"(?:#|\u2139) pass (\d+)[\s\S]*?(?:#|\u2139) fail (\d+)", text):  # node --test (TAP or spec)
         passed, failed = int(m[1]), int(m[2])
     elif m := re.search(r"Tests\s+(?:(\d+) failed \| )?(\d+) passed(?: \| (\d+) skipped)?", text):  # vitest
         failed, passed, skipped = int(m[1] or 0), int(m[2]), int(m[3] or 0)
@@ -942,6 +942,11 @@ async def run_ci(inp: StageInput, deps: Deps) -> StageResult:
         }
         merge = {"state": "ready" if all(c["status"] == "passed" for c in checks) else "blocked"}
         summary = f"Pull request #{p['number']} is open; merge it on GitHub, then approve here"
+        if inp.inputs.get("flow") == "lean":
+            summary = (
+                f"Pull request #{p['number']} is open with its description written from the results; merge it on "
+                "GitHub and Shipyard moves on within a few minutes"
+            )
     else:
         p = pr_stub(inp, files, f"{inp.story_id}: change")
         merge = {"state": "blocked"}
@@ -961,6 +966,9 @@ async def run_ci(inp: StageInput, deps: Deps) -> StageResult:
 
 
 # ---------- 13 Deploy and 14 Verify ----------
+
+
+NOT_CONNECTED = "Not connected: no production cluster is connected yet, so approving here records the decision only."
 
 
 async def run_deploy(inp: StageInput, deps: Deps) -> StageResult:
@@ -983,7 +991,7 @@ async def run_deploy(inp: StageInput, deps: Deps) -> StageResult:
         },
         "envs": [
             {
-                "name": "staging",
+                "name": "preview" if inp.inputs.get("flow") == "lean" else "staging",
                 "status": "deployed" if ok else "failed",
                 "revision": 1,
                 "at": now,
@@ -996,7 +1004,7 @@ async def run_deploy(inp: StageInput, deps: Deps) -> StageResult:
                 "status": "not_started",
                 "url": "",
                 "replicas": {"ready": 0, "total": 0},
-                "why": "No cluster to deploy to is connected yet; approving here records the decision only.",
+                "why": NOT_CONNECTED,
             },
         ],
         "changes": [f"{f['status']} {f['path']}" for f in merged_files(inp)][:30],

@@ -55,6 +55,7 @@ type Store interface {
 	GetApproval(ctx context.Context, id string) (db.Approval, error)
 	Decide(ctx context.Context, id, status, user, reason string) (db.Approval, error)
 	Undecide(ctx context.Context, id string) error
+	SeedStages(ctx context.Context, runID, user string, seeds []db.Seed) error
 }
 
 type Server struct {
@@ -94,6 +95,7 @@ func (s *Server) Routes() http.Handler {
 			r.Post("/runs", s.createRun)
 			r.Get("/runs/{runId}", s.getRun)
 			r.Post("/runs/{runId}/control", s.control)
+			r.Post("/runs/{runId}/bugs", s.reportBug)
 			r.Get("/runs/{runId}/stages/{stage}", s.getStage)
 			r.Get("/runs/{runId}/stages/{stage}/versions/{version}", s.getVersion)
 			r.Post("/runs/{runId}/stages/{stage}/events", s.stageEvent)
@@ -138,6 +140,8 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 		Mode       string `json:"mode"`
 		PauseAfter []int  `json:"pause_after"`
 		ProductID  string `json:"product_id"`
+		// Flow is lean (the default: 5 stages, 5 approvals) or full (every stage and document).
+		Flow string `json:"flow"`
 		// What the run is and what it serves; all optional.
 		Kind    string     `json:"kind"`
 		GoalID  string     `json:"goal_id"`
@@ -172,7 +176,13 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	if in.Mode == "" {
 		in.Mode = "review"
 	}
+	if in.Flow == "" {
+		in.Flow = "lean"
+	}
 	switch {
+	case in.Flow != "lean" && in.Flow != "full":
+		problem(w, http.StatusBadRequest, "invalid flow", "flow must be lean (5 stages, 5 approvals) or full (every stage and document)")
+		return
 	case in.Title == "" || len([]rune(in.Title)) > maxTitle:
 		problem(w, http.StatusBadRequest, "invalid title", "give a title of up to 200 characters, or an idea to name the run from")
 		return
@@ -208,13 +218,14 @@ func (s *Server) createRun(w http.ResponseWriter, r *http.Request) {
 	}
 	id := uuid.NewString()
 	run, err := s.Store.CreateRun(r.Context(), db.NewRun{ID: id, Title: in.Title, StartFrom: in.StartFrom, Brief: in.Brief,
-		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot, Scope: scope})
+		PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, User: u.Name, ProductID: in.ProductID, Product: snapshot, Scope: scope,
+		Flow: in.Flow})
 	if err != nil {
 		s.internal(w, "create run", err)
 		return
 	}
 	if err := s.Orchestrator.StartRun(r.Context(), orchestrator.RunInput{RunID: id, Title: in.Title, StartFrom: in.StartFrom,
-		Brief: in.Brief, PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter}); err != nil {
+		Brief: in.Brief, PRD: in.PRD, Mode: in.Mode, PauseAfter: in.PauseAfter, Flow: in.Flow}); err != nil {
 		s.Log.Error("start workflow", "run_id", id, "error", err)
 		_ = s.Store.MarkRunFailed(context.WithoutCancel(r.Context()), id, "could not start the pipeline")
 		problem(w, http.StatusServiceUnavailable, "pipeline unavailable", "the run was saved but could not start; try again")

@@ -23,10 +23,10 @@ import type {
   StageEventIn,
   Version,
 } from "../api/client";
-import type { BreakdownOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
+import type { BreakdownOutput, BuildOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
 import type { Look } from "../api/standards";
 import { titleFromPrd } from "../prdTemplate";
-import { isLive, STAGES } from "../stages";
+import { isLive, STAGES, stagesFor } from "../stages";
 import * as C from "./content";
 import { MRD_STEPS } from "./mrdTemplated";
 import type { TemplatedPRD } from "../api/prd";
@@ -53,6 +53,37 @@ const ROLE_USER: Record<string, string> = { pm: "priya", "design-lead": "dana", 
 const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "design-lead", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
 const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "nemotron-super-120b", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
 const COST = [0.0121, 0.0043, 0.031, 0.024, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
+// The lean flow's Idea and Spec steps (docs/plans/lean-flow.md), as the workflow runs them.
+const LEAN_BRIEF_STEPS = [{ key: "research", title: "Reading the idea" }, { key: "brief", title: "One-page brief" }, { key: "finish", title: "Putting the one-page brief together" }];
+const LEAN_SPEC_STEPS = [
+  { key: "research", title: "Spec readiness" },
+  { key: "goals", title: "Users and goals" },
+  { key: "stories", title: "User stories and acceptance criteria" },
+  { key: "nfr", title: "Non-functional requirements as numbers" },
+  { key: "scope", title: "Scope, open questions and risks" },
+  { key: "finish", title: "Putting the one-page spec together" },
+];
+
+const LEAN_PLAN_STEPS = [
+  { key: "research", title: "Build readiness" },
+  { key: "shape", title: "Light architecture" },
+  { key: "contracts", title: "Contracts: schema.sql and openapi.yaml" },
+  { key: "finish", title: "Putting the architecture and contract files together" },
+];
+const LEAN_TECH_STEPS = [
+  { key: "research", title: "Checking the contracts" },
+  { key: "stories", title: "Technical stories, one pull request each" },
+  { key: "finish", title: "Putting the stories in build order" },
+];
+
+const LEAN_CODE_STEPS = [
+  { key: "research", title: "Code readiness" },
+  { key: "lld", title: "Low-level design" },
+  { key: "generate", title: "Code from the contract" },
+  { key: "logic", title: "Logic, with build, lint and tests" },
+  { key: "finish", title: "Putting the change together" },
+];
+
 const RUN_MS = [16000, 14000, 9000, 4000, 3500, 2500, 3000, 4000, 6000, 3500, 4000, 3000, 3500, 3000, 3500];
 
 // The demo's paid models: everything else is a free tier. Budget limits count only these.
@@ -94,8 +125,8 @@ export function createMockApi(currentUser: () => string): Api {
     if (v) v.output = s.output;
   };
 
-  function newStage(n: number, story = "", status: StageDetail["status"] = "pending"): StageDetail {
-    return { number: n, story_id: story, name: STAGES[n].name, status, current_version: 0, approved_version: 0, cost_usd: 0, versions: [], readiness: [], events: [], approvals: [] };
+  function newStage(n: number, story = "", status: StageDetail["status"] = "pending", flow?: string | null): StageDetail {
+    return { number: n, story_id: story, name: stagesFor(flow)[n].name, status, current_version: 0, approved_version: 0, cost_usd: 0, versions: [], readiness: [], events: [], approvals: [] };
   }
 
   /** Stages 0–5 once per run; 6–14 once per story (placeholders until the stories exist). */
@@ -104,7 +135,7 @@ export function createMockApi(currentUser: () => string): Api {
     const keys = [0, 1, 2, 3, 4, 5].map((n) => K(n));
     if (m.stories.length) for (const s of m.stories) for (let n = 6; n <= 14; n++) keys.push(K(n, s.id));
     else for (let n = 6; n <= 14; n++) keys.push(K(n));
-    m.stages = new Map(keys.map((k) => [k, old.get(k) ?? newStage(parse(k).n, parse(k).story)]));
+    m.stages = new Map(keys.map((k) => [k, old.get(k) ?? newStage(parse(k).n, parse(k).story, "pending", m.run.flow)]));
     m.order = keys;
   }
 
@@ -126,7 +157,7 @@ export function createMockApi(currentUser: () => string): Api {
     const s = st(m, key);
     const { n, story } = parse(key);
     const a: Approval = {
-      id: uid(), run_id: m.run.id, run_title: m.run.title, story_id: story, stage: n, kind, role: role ?? STAGES[n].role,
+      id: uid(), run_id: m.run.id, run_title: m.run.title, run_flow: m.run.flow, story_id: story, stage: n, kind, role: role ?? STAGES[n].role,
       version: s.current_version, status: "waiting", summary, created_at: iso(),
     };
     approvals.unshift(a);
@@ -170,7 +201,7 @@ export function createMockApi(currentUser: () => string): Api {
       if (a) Object.assign(i, { status: "resolved", answer: a.answer });
       else if (accepted.has(i.id)) i.status = "accepted";
     }
-    return { id: uid(), agent: STAGES[n].agent, ready: !items.some((i) => i.blocking && i.status === "fail"), items, cost_usd: items.some((i) => i.kind === "semantic") ? 0.0002 : 0, created_at: iso() };
+    return { id: uid(), agent: stagesFor(m.run.flow)[n].agent, ready: !items.some((i) => i.blocking && i.status === "fail"), items, cost_usd: items.some((i) => i.kind === "semantic") ? 0.0002 : 0, created_at: iso() };
   }
 
   function produce(m: MockRun, key: string, v: number): { output: object; summary: string } {
@@ -179,6 +210,10 @@ export function createMockApi(currentUser: () => string): Api {
     const ref = story ? storyRef(m, story) : undefined;
     switch (n) {
       case 0: {
+        if (m.run.flow === "lean") {
+          const out = C.leanBriefFor(m.run.title, m.run.brief);
+          return { output: out, summary: `One-page brief: ${out.title}, ${out.guesses.length} guessed fields` };
+        }
         // The intake, as the real MRD stage works it out: markets the run names that the product doesn't serve yet.
         const prod = (m.run.product ?? {}) as { markets?: string[]; personas?: { name: string }[] };
         const known = (prod.markets ?? []).map((x) => x.toLowerCase());
@@ -187,6 +222,10 @@ export function createMockApi(currentUser: () => string): Api {
         return { output: C.mrdFor(m.run.title, m.run.brief, fresh, (prod.personas ?? []).map((p) => p.name)), summary };
       }
       case 1: {
+        if (m.run.flow === "lean") {
+          const out = C.leanSpecFor(m.run.title, v);
+          return { output: out, summary: `One-page spec: ${out.goals.length} goals, ${out.stories.length} user stories (${out.stories.filter((x) => x.priority === "must").length} must), ${out.nfr.guesses.length} NFR defaults to check` };
+        }
         const prev = ((latest(m, key)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
         const fresh = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
         const answered = [...prev.filter((p) => !fresh.some((a) => a.question === p.question)), ...fresh];
@@ -243,10 +282,18 @@ export function createMockApi(currentUser: () => string): Api {
         return { output: out, summary: (reqs.length ? `${screens.length} screens covering ${reqs.length} requirements, ` : "") + "3 screens" + (look ? `, with ${look.design_system.name} v${look.design_system.version}` : "") + (devs.length ? `, ${devs.length} approved deviation${devs.length > 1 ? "s" : ""}` : "") };
       }
       case 3: {
+        if (m.run.flow === "lean") {
+          const o = C.leanArchitectureFor(m.run.title);
+          return { output: o, summary: `Light architecture, one service and one database; ${o.api_changes.length} endpoints and ${o.data_model.length} tables as contract files; about $${o.cost!.monthly_usd} a month` };
+        }
         const o = C.architectureFor(m.run.title, v);
         return { output: o, summary: `${o.architecture.nodes.length} parts, ${o.decisions.length} decisions, ${o.api_changes.length} API changes; built with ${o.runtime}` };
       }
       case 4: {
+        if (m.run.flow === "lean") {
+          const o = C.leanStoriesFor();
+          return { output: o, summary: `${o.stories.length} technical stories covering all ${o.coverage!.criteria} acceptance criteria, each one pull request` };
+        }
         const o = C.breakdownFor(m.run.title);
         return { output: o, summary: `${o.stories.length} stories, each one pull request` };
       }
@@ -261,10 +308,26 @@ export function createMockApi(currentUser: () => string): Api {
         return { output: o, summary: `${o.repo} scores ${o.score}/100: ${gaps.length} gaps, ${gaps.filter((c) => c.fixable).length} fixable` };
       }
       case 7: {
+        if (m.run.flow === "lean") {
+          const first = story === m.stories[0]?.id;
+          const o: FixOutput = { ...C.fixFor(ref!), prs: [], before: first ? 0 : 92, after: 92, ...(first ? { template: ["package.json", "src/app.js", "src/server.js", "src/routes.js", "test/health.test.js", "README.md", "AGENTS.md", ".gitignore", "openapi.yaml", "db/schema.sql"], ci: { path: ".github/workflows/ci.yml", content: "name: ci\non:\n  pull_request:\n  push:\n    branches: [main]\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/checkout@v4\n      - run: npm ci || npm install\n      - run: npm run lint\n      - run: npm test\n", note: "Add this file to the repository yourself, once: Shipyard doesn't commit CI files." } } : {}) };
+          return { output: o, summary: first ? `node starting point (${o.template!.length} files); readiness 0 \u2192 92` : "nothing to add; readiness 92 \u2192 92" };
+        }
         const o = C.fixFor(ref!);
         return { output: o, summary: o.prs.length ? `${o.prs.length} fix pull requests; readiness ${o.before} \u2192 ${o.after}` : "Nothing to fix" };
       }
       case 8: {
+        if (m.run.flow === "lean") {
+          const st = (m.stories.find((x) => x.id === story) ?? {}) as Story;
+          const ep = st.endpoints ?? [];
+          const o: BuildOutput = {
+            ...C.buildFor(ref!),
+            generated: ep.map((e) => `src/handlers/${e.split(" ")[0].toLowerCase()}${e.split(" ")[1].split(/[^A-Za-z0-9]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join("")}.js`),
+            checks: [{ check: "build", ok: true, tail: "" }, { check: "lint", ok: true, tail: "" }, { check: "tests", ok: true, tail: "" }],
+            lld: { files: [{ path: "src/routes.js", change: "modify", why: "Register the story's endpoints" }], flow: ["Read the request", "Save or read the workouts", "Answer with the result"], failures: ["Bad input answers 400"], tests: (st.acceptance ?? []).map((a, i) => ({ file: `test/${(story || "s").toLowerCase()}.test.js`, proves: a.split(":")[0] || `criterion ${i + 1}` })) },
+          };
+          return { output: o, summary: `${o.files.length} files; build, lint and tests pass; ${o.generated!.length} handlers generated from the contract` };
+        }
         const o = C.buildFor(ref!);
         return { output: o, summary: `PR #${o.pr.number}: ${o.files.length} files, +${o.files.reduce((t, f) => t + f.additions, 0)} \u2212${o.files.reduce((t, f) => t + f.deletions, 0)}` };
       }
@@ -276,10 +339,19 @@ export function createMockApi(currentUser: () => string): Api {
       }
       case 11:
         return { output: C.securityFor(ref!), summary: "No high-severity findings; the review approves" };
-      case 12:
-        return { output: C.ciFor(ref!), summary: "4 checks passed; ready to merge" };
-      case 13:
-        return { output: C.deployFor(ref!), summary: "Staging deployed; production awaits promotion" };
+      case 12: {
+        const o = C.ciFor(ref!);
+        if (m.run.flow === "lean") return { output: o, summary: `Pull request #${o.pr.number} is open with its description written from the results; merge it on GitHub and Shipyard moves on within a few minutes` };
+        return { output: o, summary: "4 checks passed; ready to merge" };
+      }
+      case 13: {
+        const o = C.deployFor(ref!);
+        if (m.run.flow === "lean") {
+          o.envs = o.envs.map((e) => (e.name === "staging" ? { ...e, name: "preview" } : e.name === "production" ? { ...e, status: "not_started", why: "Not connected: no production cluster is connected yet, so approving here records the decision only." } : e));
+          return { output: o, summary: "Preview runs in the sandbox; production isn't connected" };
+        }
+        return { output: o, summary: "Staging deployed; production awaits promotion" };
+      }
       default:
         return { output: C.verifyFor(ref!), summary: "Healthy for 2 minutes; smoke tests pass" };
     }
@@ -289,11 +361,14 @@ export function createMockApi(currentUser: () => string): Api {
     const now = Date.now();
     for (const m of runs) {
       const sn = m.sim ? parse(m.sim.key).n : -1;
-      if (m.sim?.step === "run" && (sn === 0 || sn === 1 || sn === 2) && !m.run.paused) {
+      const leanPlan = m.run.flow === "lean" && (sn === 3 || sn === 4 || sn === 8);
+      if (m.sim?.step === "run" && (sn === 0 || sn === 1 || sn === 2 || leanPlan) && !m.run.paused) {
         // The MRD, PRD and Design run as steps: show each one written and checked, as the workflow would.
         const done = Math.min(1, 1 - (m.sim.until - now) / RUN_MS[sn]);
         const s = st(m, m.sim.key);
-        s.steps = sn === 0 ? mrdSteps(done) : sn === 1 ? prdSteps(done, s.current_version > 0, m.run.start_from) : designSteps(done, m);
+        const lean = m.run.flow === "lean";
+        if (leanPlan) s.steps = stepsAt(sn === 3 ? LEAN_PLAN_STEPS : sn === 4 ? LEAN_TECH_STEPS : LEAN_CODE_STEPS, done);
+        else s.steps = sn === 0 ? (lean ? stepsAt(LEAN_BRIEF_STEPS, done) : mrdSteps(done)) : sn === 1 ? (lean ? stepsAt(LEAN_SPEC_STEPS, done) : prdSteps(done, s.current_version > 0, m.run.start_from)) : designSteps(done, m);
       }
       if (!m.sim || m.run.paused || now < m.sim.until) continue;
       const { key, step, reason } = m.sim;
@@ -379,6 +454,12 @@ export function createMockApi(currentUser: () => string): Api {
   };
 
   /** The MRD's steps at a point in its run (0 to 1). Personas is redone once, the way a real check sends a section back. */
+  /** A simple step list at a point in its run: done, writing, then pending. */
+  function stepsAt(list: { key: string; title: string }[], progress: number): Stage["steps"] {
+    const at = progress * list.length;
+    return list.map((x, i) => ({ key: x.key, title: x.title, status: at >= i + 1 ? ("done" as const) : at >= i ? ("writing" as const) : ("pending" as const), ...(at >= i ? { attempts: 1 } : {}) }));
+  }
+
   function mrdSteps(progress: number): Stage["steps"] {
     const slots = MRD_STEPS.length + 1; // personas takes two slots: the first try and the redo
     const at = progress * slots;
@@ -459,7 +540,7 @@ export function createMockApi(currentUser: () => string): Api {
   function checkpoint(m: MockRun, key: string) {
     const s = st(m, key);
     const { n } = parse(key);
-    const gate = STAGES[n].gate;
+    const gate = stagesFor(m.run.flow)[n].gate;
     let pause: boolean;
     if (m.run.mode === "review") pause = gate !== "auto";
     else if (m.run.mode === "custom") pause = m.run.pause_after.includes(n) || (gate === "promote" && !defaults.autopilot_promotes);
@@ -519,6 +600,7 @@ export function createMockApi(currentUser: () => string): Api {
   function newRun(input: CreateRun & { created_by?: string; minsAgo?: number }): MockRun {
     const idea = input.start_from === "idea";
     const run: RunDetail = {
+      flow: input.flow ?? "full",
       id: uid(), title: input.title, status: "running", current_stage: idea ? 0 : 1, start_from: input.start_from ?? "prd",
       mode: input.mode ?? "review", pause_after: input.pause_after ?? [], paused: false, created_by: input.created_by ?? currentUser(),
       created_at: iso(input.minsAgo ?? 0), cost_usd: 0, prd: input.prd ?? "", brief: input.brief ?? "", stages: [],
@@ -595,6 +677,11 @@ export function createMockApi(currentUser: () => string): Api {
   const waiting = newRun({ title: "Receipts for payments", start_from: "idea", brief, created_by: "priya", minsAgo: 34 });
   start(waiting);
   drive(waiting, waitingAt(1), 34);
+
+  // A lean run (the default for new runs), waiting for the PM to approve its one-page spec.
+  const lean = newRun({ title: "Workout streaks", start_from: "idea", flow: "lean", brief: "Gym-goers lose motivation after a few weeks. Show their streak and nudge them back after a missed session.", created_by: "priya", minsAgo: 20 });
+  start(lean);
+  drive(lean, waitingAt(1), 20);
 
   // ---------- the API ----------
   const standards = createStandardsApi(() => USER_ROLES[currentUser()] ?? [], currentUser);
@@ -711,6 +798,7 @@ export function createMockApi(currentUser: () => string): Api {
         body.start_from = "brief";
         body.title ||= `Change to ${f.run.title}`.slice(0, 200);
       }
+      body.flow ??= "lean"; // like platform-api: new runs are lean unless they ask for full
       body.title = body.title?.trim() || titleFrom(body.brief ?? "") || titleFromPrd(body.prd ?? "");
       if (!body.title) throw fail(400, "Give a title, or an idea to name the run from.");
       let product: Record<string, unknown> | undefined;
@@ -727,6 +815,39 @@ export function createMockApi(currentUser: () => string): Api {
       }
       m.run.scope = await scopeFor(body, product);
       start(m);
+      return ok(m.run);
+    },
+    reportBug: async (id, b) => {
+      // Like platform-api: a lean run with one bug story, built on the feature's approved architecture and repository.
+      const f = find(id);
+      const done = (n: number) => (st(f, K(n)).approved_version > 0 ? latest(f, K(n)) : undefined);
+      const arch = done(3), repo = done(5);
+      if (!arch || !repo) throw fail(409, `"${f.run.title}" has no approved architecture and repository yet, so there's no code to fix`);
+      const title = b.title.trim(), happened = b.what_happened.trim(), expected = b.expected.trim();
+      if (!title || happened.length < 5 || expected.length < 5) throw fail(400, "say what happened and what you expected");
+      const report = `What happened: ${happened}\nExpected: ${expected}${b.steps?.trim() ? `\nSteps: ${b.steps.trim()}` : ""}`;
+      const m = newRun({ title: `Bug: ${title}`.slice(0, 200), start_from: "brief", brief: report, flow: "lean", mode: "review" });
+      m.run.start_from = "bug";
+      m.run.product_id = f.run.product_id;
+      m.run.product = f.run.product;
+      m.run.scope = { kind: "bug", feature: f.run.id, origin: { run_id: f.run.id, note: `Bug reported in ${f.run.title}` } } as RunDetail["scope"];
+      const plan = { stories: [{ id: "B-1", title: `Fix: ${title}`.slice(0, 120), user_story: report.slice(0, 400), acceptance: [`Given the steps in the report, when they are followed, then ${expected[0].toLowerCase()}${expected.slice(1)}`], size: "S", requirement_refs: [], depends_on: [], kind: "full", endpoints: [], tables: [], criteria: [] }], order: ["B-1"] };
+      const seed = (n: number, output: object, summary: string) => {
+        const s = st(m, K(n));
+        const ver: Version = { version: 1, source: "human", summary, created_by: currentUser(), created_at: iso(), output: output as Record<string, unknown>, input_versions: {}, cost_usd: 0, latency_ms: 0 };
+        m.outputs.set(K(n), [ver]);
+        const { output: _o, input_versions: _i, ...meta } = ver;
+        Object.assign(s, { versions: [meta], current_version: 1, approved_version: 1, output: ver.output, summary, status: "done", finished_at: iso() });
+      };
+      for (const n of [0, 1, 2]) st(m, K(n)).status = "skipped";
+      seed(3, arch.output, `From ${f.run.title}`);
+      seed(4, plan, "The bug, as one story that's reproduced first");
+      seed(5, { ...repo.output, new_repo: false }, "The feature's repository");
+      m.stories = clone(plan.stories) as unknown as Story[];
+      rebuildOrder(m);
+      m.run.current_stage = 6;
+      startStage(m, K(6, "B-1"));
+      syncRun(m);
       return ok(m.run);
     },
     inbox: () => ok(approvals.filter((a) => a.status === "waiting")),

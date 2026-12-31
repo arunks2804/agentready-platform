@@ -73,6 +73,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/runs/{runId}/bugs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Report a bug in a built feature
+         * @description Starts a lean run with one bug story (B-1) in the feature's repository. Stages 0 to 5 are copied from the feature run, so it goes straight to building: a test that reproduces the bug, the fix, review, and a pull request a person merges. Needs the pm or tech-lead role.
+         */
+        post: operations["reportBug"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/runs/{runId}/stages/{stage}": {
         parameters: {
             query?: never;
@@ -1189,7 +1209,14 @@ export interface components {
          * @enum {string}
          */
         Mode: "review" | "autopilot" | "custom";
+        /**
+         * @description lean: 5 stages people see (Idea, Spec, Design, Build, Ship) and 5 approvals (brief, spec, design, merge, production). full: every stage and document. docs/plans/lean-flow.md
+         * @enum {string}
+         */
+        Flow: "lean" | "full";
         CreateRun: {
+            /** @description Defaults to lean. */
+            flow?: components["schemas"]["Flow"];
             /** @description Optional: without one, the run is named from the idea or the PRD's first heading. */
             title?: string;
             /**
@@ -1240,7 +1267,11 @@ export interface components {
         };
         /** @description What the run is and what it serves. Missing on runs started before it existed, which read as features. */
         RunScope: {
-            kind: components["schemas"]["RunKind"];
+            /**
+             * @description A RunKind, or bug: a run started by reporting a bug in a feature (reportBug)
+             * @enum {string}
+             */
+            kind: "product" | "initiative" | "feature" | "change" | "bug";
             /** @description The company goal chosen when the run started (or the main typed goal), copied so later edits to the goals don't change it. */
             goal?: {
                 id?: string;
@@ -1275,14 +1306,24 @@ export interface components {
         };
         /** @enum {string} */
         RunStatus: "running" | "waiting" | "needs_input" | "completed" | "rejected" | "failed";
+        BugReport: {
+            title: string;
+            what_happened: string;
+            expected: string;
+            /** @description How to make it happen */
+            steps?: string;
+        };
         Run: {
             /** Format: uuid */
             id: string;
             title: string;
             status: components["schemas"]["RunStatus"];
             current_stage: number;
-            /** @enum {string} */
-            start_from: "idea" | "brief" | "prd";
+            /**
+             * @description bug: a run started by reporting a bug in a feature
+             * @enum {string}
+             */
+            start_from: "idea" | "brief" | "prd" | "bug";
             mode: components["schemas"]["Mode"];
             pause_after: number[];
             paused: boolean;
@@ -1293,6 +1334,8 @@ export interface components {
             /** @description Empty for a run without a product */
             product_id?: string;
             scope?: components["schemas"]["RunScope"];
+            /** @description Runs from before flows existed follow full. */
+            flow?: components["schemas"]["Flow"];
         };
         /** @enum {string} */
         StageStatus: "pending" | "checking" | "needs_input" | "running" | "waiting" | "done" | "stale" | "rejected" | "failed" | "skipped";
@@ -1452,6 +1495,7 @@ export interface components {
             /** Format: uuid */
             run_id: string;
             run_title: string;
+            run_flow?: components["schemas"]["Flow"];
             story_id: string;
             stage: number;
             /** @enum {string} */
@@ -1661,6 +1705,46 @@ export interface operations {
             403: components["responses"]["Problem"];
             404: components["responses"]["Problem"];
             409: components["responses"]["Problem"];
+        };
+    };
+    reportBug: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                runId: components["parameters"]["RunId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BugReport"];
+            };
+        };
+        responses: {
+            /** @description Started */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Run"];
+                };
+            };
+            400: components["responses"]["Problem"];
+            401: components["responses"]["Problem"];
+            403: components["responses"]["Problem"];
+            404: components["responses"]["Problem"];
+            /** @description The feature has no approved architecture and repository yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            503: components["responses"]["Problem"];
         };
     };
     getStage: {

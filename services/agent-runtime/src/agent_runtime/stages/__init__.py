@@ -208,9 +208,42 @@ from .build import (  # noqa: E402
 )
 from .design import run_design  # noqa: E402
 from .design_steps import design_finish, design_prepare, design_section  # noqa: E402
+from .lean_steps import (  # noqa: E402
+    brief_finish,
+    brief_prepare,
+    brief_section,
+    spec_finish,
+    spec_prepare,
+    spec_section,
+)
 from .mrd import mrd_finish, mrd_prepare, mrd_section, run_mrd  # noqa: E402
 from .plan import run_architecture, run_breakdown, run_discovery  # noqa: E402
+from .plan_steps import (  # noqa: E402
+    build_plan_finish,
+    build_plan_prepare,
+    build_plan_section,
+    tech_stories_finish,
+    tech_stories_prepare,
+    tech_stories_section,
+)
 from .prd import prd_finish, prd_prepare, prd_recheck, prd_section, run_prd  # noqa: E402
+from .story_steps import (  # noqa: E402
+    code_finish,
+    code_prepare,
+    code_section,
+    lean_readiness,
+    lean_starting_point,
+)
+
+
+def by_flow(full, lean):
+    """The lean flow's own handler for a stage both flows have; the full flow keeps its own."""
+
+    async def handler(inp: StageInput, deps: Deps) -> StageResult:
+        return await (lean if inp.inputs.get("flow") == "lean" else full)(inp, deps)
+
+    return handler
+
 
 HANDLERS = {
     "research-agent": run_mrd,
@@ -219,8 +252,8 @@ HANDLERS = {
     "architect": run_architecture,
     "planning-agent": run_breakdown,
     "catalog-agent": run_discovery,
-    "gap-agent": run_readiness,
-    "fix-agent": run_fix,
+    "gap-agent": by_flow(run_readiness, lean_readiness),
+    "fix-agent": by_flow(run_fix, lean_starting_point),
     "coding-agent": run_code,
     "test-agent": run_tests,
     "qa-agent": run_qa,
@@ -246,4 +279,10 @@ STEPS = {
     "mrd": Steps(mrd_prepare, mrd_section, mrd_finish),
     "prd": Steps(prd_prepare, prd_section, prd_finish, prd_recheck),
     "design": Steps(design_prepare, design_section, design_finish),
+    # The lean flow (docs/plans/lean-flow.md).
+    "brief": Steps(brief_prepare, brief_section, brief_finish),
+    "spec": Steps(spec_prepare, spec_section, spec_finish),
+    "build-plan": Steps(build_plan_prepare, build_plan_section, build_plan_finish),
+    "tech-stories": Steps(tech_stories_prepare, tech_stories_section, tech_stories_finish),
+    "code": Steps(code_prepare, code_section, code_finish),
 }

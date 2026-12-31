@@ -60,6 +60,7 @@ class StepInput:
     context: dict | None = None  # what stage_prepare returned
     done: dict | None = None  # sections already written and checked
     problems: list | None = None  # what failed in the last attempt at this section
+    story_id: str = ""  # a story's stage (6 to 14): its box stages run as steps too
 
 
 @dataclass
@@ -172,6 +173,7 @@ class Activities:
             previous=_decode(inp.previous) or None,
             requests=_decode(inp.requests) or [],
             resolutions=[_decode(r) for r in (inp.resolutions or [])],
+            story_id=inp.story_id,
         )
 
     @activity.defn(name="stage_prepare")
@@ -179,7 +181,7 @@ class Activities:
         si = self._step_input(inp)
         try:
             return await STEPS[inp.template].prepare(si, Deps(self.gateway, self.web))
-        except (SpecError, GatewayError, AgentOutputError, WebError) as e:
+        except (SpecError, GatewayError, AgentOutputError, WebError, BoxError, BoxNeeded) as e:
             raise _app_error(e) from None
 
     @activity.defn(name="stage_section")
@@ -194,7 +196,7 @@ class Activities:
                 _decode(inp.done) or {},
                 list(inp.problems or []),
             )
-        except (SpecError, GatewayError, WebError) as e:
+        except (SpecError, GatewayError, WebError, BoxError, BoxNeeded) as e:
             raise _app_error(e) from None
 
     @activity.defn(name="stage_finish")
@@ -204,7 +206,7 @@ class Activities:
             res = await STEPS[inp.template].finish(
                 si, Deps(self.gateway, self.web), _decode(inp.context) or {}, _decode(inp.done) or {}
             )
-        except (SpecError, GatewayError, AgentOutputError, WebError) as e:
+        except (SpecError, GatewayError, AgentOutputError, WebError, BoxError, BoxNeeded) as e:
             raise _app_error(e) from None
         return res.to_dict(inp.agent)
 

@@ -26,6 +26,7 @@ const (
 // StepInput is what agent-runtime's stage_prepare, stage_section and stage_finish receive.
 type StepInput struct {
 	RunID       string                     `json:"run_id"`
+	StoryID     string                     `json:"story_id,omitempty"` // a story's stage (6 to 14)
 	Stage       int                        `json:"stage"`
 	Agent       string                     `json:"agent"`
 	Template    string                     `json:"template"`
@@ -143,7 +144,7 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 			return activities.AgentResult{}, err
 		}
 		var prep PrepareResult
-		if err := workflow.ExecuteActivity(e.agent, ActStagePrepare, base).Get(e.ctx, &prep); err != nil {
+		if err := workflow.ExecuteActivity(e.stepCtx(def), ActStagePrepare, base).Get(e.ctx, &prep); err != nil {
 			st.Status = "failed"
 			_ = e.saveSteps(def)
 			return activities.AgentResult{}, err
@@ -187,7 +188,7 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 			in := base
 			in.Key, in.Context, in.Done, in.Problems = sec.Key, p.Context, p.Done, problems
 			var r SectionResult
-			if err := workflow.ExecuteActivity(e.agent, ActStageSection, in).Get(e.ctx, &r); err != nil {
+			if err := workflow.ExecuteActivity(e.stepCtx(def), ActStageSection, in).Get(e.ctx, &r); err != nil {
 				st.Status = "failed"
 				_ = e.saveSteps(def)
 				return activities.AgentResult{}, err
@@ -228,7 +229,7 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 	in := base
 	in.Context, in.Done = p.Context, p.Done
 	var res activities.AgentResult
-	if err := workflow.ExecuteActivity(e.agent, ActStageFinish, in).Get(e.ctx, &res); err != nil {
+	if err := workflow.ExecuteActivity(e.stepCtx(def), ActStageFinish, in).Get(e.ctx, &res); err != nil {
 		if fin != nil {
 			fin.Status = "failed"
 			_ = e.saveSteps(def)
@@ -247,6 +248,14 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 		res.Model = p.Model
 	}
 	return res, nil
+}
+
+// stepCtx is where a stage's steps run: a box stage's steps build and test code, so they get the long timeout.
+func (e *engine) stepCtx(def StageDef) workflow.Context {
+	if def.Box {
+		return e.long
+	}
+	return e.agent
 }
 
 // addSteps puts the steps a section added right after it, in the run page's list too (before the finish step).

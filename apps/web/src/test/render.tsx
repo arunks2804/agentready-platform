@@ -19,6 +19,7 @@ export function fakeApi(over: Partial<Api> = {}): Api {
     listRuns: vi.fn().mockResolvedValue([]),
     getRun: vi.fn(),
     createRun: vi.fn(),
+    reportBug: vi.fn(),
     inbox: vi.fn().mockResolvedValue([]),
     decide: vi.fn(),
     control: vi.fn(),

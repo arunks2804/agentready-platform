@@ -50,6 +50,11 @@ func (w *fakeWorld) SaveBox(_ context.Context, run, story string, info, tgz []by
 	return nil
 }
 
+func (w *fakeWorld) WillCreate(context.Context, string) error            { return nil }
+func (w *fakeWorld) Forget(context.Context, string) error                { return nil }
+func (w *fakeWorld) Created(context.Context, string, int64) error        { return nil }
+func (w *fakeWorld) IsOurs(context.Context, string, int64) (bool, error) { return true, nil }
+
 func (w *fakeWorld) LoadBox(_ context.Context, run, story string) ([]byte, []byte, bool, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()

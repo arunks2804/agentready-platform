@@ -49,6 +49,7 @@ type ChangeFile struct {
 type BoxStore interface {
 	SaveBox(ctx context.Context, runID, storyID string, info, tgz []byte) error
 	LoadBox(ctx context.Context, runID, storyID string) (info, tgz []byte, found bool, err error)
+	gitbroker.Made // the repositories Shipyard created
 }
 
 const (
@@ -62,7 +63,7 @@ const (
 var (
 	runtimes = map[string]bool{"node": true, "python": true, "go": true}
 	repoRe   = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}(/[A-Za-z0-9_.-]{1,100})?$`)
-	storyRe  = regexp.MustCompile(`^S-\d{1,3}$`)
+	storyRe  = regexp.MustCompile(`^[SB]-\d{1,3}$`) // S-n stories, B-n bug stories
 )
 
 type PrepareBoxInput struct {
@@ -154,12 +155,11 @@ func (c *Code) findOrCreate(ctx context.Context, in PrepareBoxInput) (gitbroker.
 	if !ok {
 		owner, name = "", in.Repo
 	}
-	if r, err := c.Git.FindRepo(ctx, owner, name); err == nil {
-		return r, nil
-	} else if !errors.Is(err, gitbroker.ErrNotFound) || !in.NewRepo {
-		return gitbroker.Repo{}, err
+	r, err := c.Git.FindOrCreate(ctx, owner, name, in.Title, in.NewRepo, c.Boxes)
+	if errors.Is(err, gitbroker.ErrRepoTaken) {
+		return r, temporal.NewNonRetryableApplicationError(err.Error(), "RepoTaken", nil)
 	}
-	return c.Git.CreateRepo(ctx, owner, name, in.Title)
+	return r, err
 }
 
 type SaveBoxInput struct {

@@ -50,12 +50,34 @@ func New(token string) *Broker {
 }
 
 type Repo struct {
+	ID            int64  `json:"id"` // GitHub's own id: it stays the same when the repository is renamed or edited
 	Owner         string `json:"owner"`
 	Name          string `json:"name"`
 	URL           string `json:"url"`
 	DefaultBranch string `json:"default_branch"`
 	Private       bool   `json:"private"`
+	Description   string `json:"description,omitempty"`
 }
+
+// Made remembers the repositories Shipyard created, by GitHub's id, in Shipyard's own database. A repository's
+// description can be edited by anyone with access to it, so it's only a label; this is the check.
+type Made interface {
+	// WillCreate notes that Shipyard is about to create owner/name, so a retry after the create can't be mistaken
+	// for someone else's repository; Forget undoes it when the create fails.
+	WillCreate(ctx context.Context, fullName string) error
+	Forget(ctx context.Context, fullName string) error
+	// Created records the new repository's id.
+	Created(ctx context.Context, fullName string, id int64) error
+	// IsOurs: Shipyard created owner/name with this id (or was creating it).
+	IsOurs(ctx context.Context, fullName string, id int64) (bool, error)
+}
+
+// ShipyardMark starts the description of every repository Shipyard creates, so a later run can tell its own
+// repository from someone else's with the same name.
+const ShipyardMark = "Made by Shipyard. "
+
+// ErrRepoTaken: a new product's repository name is already used by a repository Shipyard didn't make.
+var ErrRepoTaken = errors.New("repository name taken")
 
 type PullRequest struct {
 	Number int    `json:"number"`
@@ -140,12 +162,14 @@ func (b *Broker) CreateRepo(ctx context.Context, owner, name, description string
 	if strings.EqualFold(owner, me.Login) {
 		path = "/user/repos"
 	}
-	in := map[string]any{"name": name, "description": truncate(description, 300), "private": true, "auto_init": true}
+	in := map[string]any{"name": name, "description": truncate(ShipyardMark+description, 300), "private": true, "auto_init": true}
 	var out struct {
+		ID            int64  `json:"id"`
 		Name          string `json:"name"`
 		HTMLURL       string `json:"html_url"`
 		DefaultBranch string `json:"default_branch"`
 		Private       bool   `json:"private"`
+		Description   string `json:"description"`
 		Owner         struct {
 			Login string `json:"login"`
 		} `json:"owner"`
@@ -153,7 +177,48 @@ func (b *Broker) CreateRepo(ctx context.Context, owner, name, description string
 	if err := b.do(ctx, http.MethodPost, path, in, &out); err != nil {
 		return Repo{}, err
 	}
-	return Repo{Owner: out.Owner.Login, Name: out.Name, URL: out.HTMLURL, DefaultBranch: out.DefaultBranch, Private: out.Private}, nil
+	return Repo{ID: out.ID, Owner: out.Owner.Login, Name: out.Name, URL: out.HTMLURL, DefaultBranch: out.DefaultBranch, Private: out.Private, Description: out.Description}, nil
+}
+
+// FindOrCreate gets the story's repository. An existing one is used as it is, unless the run planned a new one
+// (create) and the existing one isn't Shipyard's: then it's someone else's project with the same name, and a person
+// decides (connect it to the product, or rename). Without create, a missing repository is ErrNotFound.
+func (b *Broker) FindOrCreate(ctx context.Context, owner, name, description string, create bool, made Made) (Repo, error) {
+	if create && owner == "" {
+		var me struct {
+			Login string `json:"login"`
+		}
+		if err := b.do(ctx, http.MethodGet, "/user", nil, &me); err != nil {
+			return Repo{}, err
+		}
+		owner = me.Login
+	}
+	full := strings.ToLower(owner + "/" + name)
+	r, err := b.FindRepo(ctx, owner, name)
+	switch {
+	case err == nil && create:
+		ours, err := made.IsOurs(ctx, full, r.ID)
+		if err != nil {
+			return Repo{}, err
+		}
+		if !ours {
+			return Repo{}, fmt.Errorf("%w: %s/%s already exists and Shipyard didn't make it. Connect it to the product if it's the product's code, or rename the product, then retry", ErrRepoTaken, r.Owner, r.Name)
+		}
+		return r, nil
+	case err == nil:
+		return r, nil
+	case !errors.Is(err, ErrNotFound) || !create:
+		return Repo{}, err
+	}
+	if err := made.WillCreate(ctx, full); err != nil {
+		return Repo{}, err
+	}
+	r, err = b.CreateRepo(ctx, owner, name, description)
+	if err != nil {
+		_ = made.Forget(context.WithoutCancel(ctx), full)
+		return Repo{}, err
+	}
+	return r, made.Created(ctx, full, r.ID)
 }
 
 // FindRepo looks a repository up; owner empty means the token's own account.
@@ -171,10 +236,12 @@ func (b *Broker) FindRepo(ctx context.Context, owner, name string) (Repo, error)
 		return Repo{}, err
 	}
 	var out struct {
+		ID            int64  `json:"id"`
 		Name          string `json:"name"`
 		HTMLURL       string `json:"html_url"`
 		DefaultBranch string `json:"default_branch"`
 		Private       bool   `json:"private"`
+		Description   string `json:"description"`
 		Owner         struct {
 			Login string `json:"login"`
 		} `json:"owner"`
@@ -186,7 +253,7 @@ func (b *Broker) FindRepo(ctx context.Context, owner, name string) (Repo, error)
 		}
 		return Repo{}, err
 	}
-	return Repo{Owner: out.Owner.Login, Name: out.Name, URL: out.HTMLURL, DefaultBranch: out.DefaultBranch, Private: out.Private}, nil
+	return Repo{ID: out.ID, Owner: out.Owner.Login, Name: out.Name, URL: out.HTMLURL, DefaultBranch: out.DefaultBranch, Private: out.Private, Description: out.Description}, nil
 }
 
 // Tarball fetches the code at ref as GitHub's gzipped tar (one top folder).
@@ -240,6 +307,43 @@ func (b *Broker) HeadSHA(ctx context.Context, owner, repo, branch string) (strin
 		return "", errors.New("GitHub gave no commit for " + branch)
 	}
 	return ref.Object.SHA, nil
+}
+
+// PRState is where a pull request stands on GitHub: open, merged or closed (without merging), and whether it has
+// conflicts with its base.
+type PRState struct {
+	State     string `json:"state"`
+	Conflicts bool   `json:"conflicts,omitempty"`
+	Branch    string `json:"branch,omitempty"` // the pull request's own branch
+}
+
+// PullRequestState asks GitHub where a pull request stands. Shipyard polls it while a person merges (local clusters
+// can't receive GitHub's webhooks).
+func (b *Broker) PullRequestState(ctx context.Context, owner, repo string, number int) (PRState, error) {
+	if err := checkName(owner, repo); err != nil {
+		return PRState{}, err
+	}
+	if number < 1 {
+		return PRState{}, errors.New("no pull request number")
+	}
+	var pr struct {
+		State          string `json:"state"`
+		Merged         bool   `json:"merged"`
+		MergeableState string `json:"mergeable_state"`
+		Head           struct {
+			Ref string `json:"ref"`
+		} `json:"head"`
+	}
+	if err := b.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number), nil, &pr); err != nil {
+		return PRState{}, err
+	}
+	switch {
+	case pr.Merged:
+		return PRState{State: "merged", Branch: pr.Head.Ref}, nil
+	case pr.State == "closed":
+		return PRState{State: "closed", Branch: pr.Head.Ref}, nil
+	}
+	return PRState{State: "open", Conflicts: pr.MergeableState == "dirty", Branch: pr.Head.Ref}, nil
 }
 
 // OpenPullRequest commits the changes on a new branch and opens a pull request into base. The branch starts from

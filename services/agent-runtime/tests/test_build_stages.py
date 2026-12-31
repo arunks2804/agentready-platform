@@ -187,7 +187,7 @@ async def test_deploy_is_a_sandbox_preview_and_production_says_why_not():
     o = (await run(Gw(), inp(13, "deployer")))["output"]
     staging, prod = o["envs"]
     assert staging["status"] == "deployed" and "sandbox" in staging["where"]
-    assert prod["status"] == "not_started" and "No cluster" in prod["why"]
+    assert prod["status"] == "not_started" and "no production cluster is connected" in prod["why"]
 
 
 async def test_verify_runs_smoke_checks():

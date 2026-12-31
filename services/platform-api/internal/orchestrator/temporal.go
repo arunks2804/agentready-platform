@@ -28,6 +28,7 @@ type RunInput struct {
 	PRD        string `json:"prd"`
 	Mode       string `json:"mode"`
 	PauseAfter []int  `json:"pause_after"`
+	Flow       string `json:"flow"` // lean or full
 }
 
 // Event is the run workflow's one signal; see contracts/temporal.md.

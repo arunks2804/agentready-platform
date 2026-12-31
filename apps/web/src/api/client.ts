@@ -8,6 +8,7 @@ export type RunDetail = components["schemas"]["RunDetail"];
 export type Stage = components["schemas"]["Stage"];
 export type Approval = components["schemas"]["Approval"];
 export type CreateRun = components["schemas"]["CreateRun"];
+export type BugReport = components["schemas"]["BugReport"];
 export type Decision = components["schemas"]["Decision"];
 export type Mode = components["schemas"]["Mode"];
 export type RunKind = components["schemas"]["RunKind"];
@@ -101,6 +102,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
     createRun: (body: CreateRun) => call<Run>("POST", "/v1/runs", body),
     inbox: () => call<Approval[]>("GET", "/v1/inbox"),
     decide: (id: string, body: Decision) => call<Approval>("POST", `/v1/approvals/${encodeURIComponent(id)}`, body),
+    reportBug: (id: string, body: BugReport) => call<Run>("POST", `/v1/runs/${encodeURIComponent(id)}/bugs`, body),
     control: (id: string, body: Control) => call<StageEvent>("POST", `/v1/runs/${encodeURIComponent(id)}/control`, body),
     getStage: (id: string, n: number, story = "") => call<StageDetail>("GET", `/v1/runs/${encodeURIComponent(id)}/stages/${n}${q(story)}`),
     getVersion: (id: string, n: number, v: number, story = "") =>

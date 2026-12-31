@@ -13,6 +13,11 @@ export function BreakdownView({ out, draft, onDraft }: { out: BreakdownOutput; d
   const order = new Map(data.stories.map((s, i) => [s.id, i]));
   return (
     <div className="stack-lg">
+      {data.coverage && !editing && (
+        <p className="small muted" style={{ margin: 0 }}>
+          Covers {data.coverage.covered} of the spec's {data.coverage.criteria} acceptance criteria. Each story is one pull request.
+        </p>
+      )}
       {data.notes && !editing && (
         <p className="lead" style={{ margin: 0, fontSize: 16 }}>
           {data.notes}
@@ -78,8 +83,11 @@ export function BreakdownView({ out, draft, onDraft }: { out: BreakdownOutput; d
               <div className="story-foot">
                 {s.requirement_refs.map((r) => (
                   <span key={r} className="chip">
-                    <FileText size={12} aria-hidden /> PRD {r}
+                    <FileText size={12} aria-hidden /> {r.startsWith("US-") ? r : `PRD ${r}`}
                   </span>
+                ))}
+                {[...(s.endpoints ?? []), ...(s.tables ?? []).map((t) => `table ${t}`)].map((e) => (
+                  <span key={e} className="chip mono">{e}</span>
                 ))}
                 {s.depends_on.map((d) => (
                   <span key={d} className="chip">

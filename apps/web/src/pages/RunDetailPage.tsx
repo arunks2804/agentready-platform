@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { usePageChat } from "../components/chatPanelContext";
 import type { ReactNode } from "react";
-import { Eye, FileText, Flag, Globe, Lightbulb, Link2, Package, Pause, Play, Search, SlidersHorizontal, Zap } from "lucide-react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
+import { Bug, Eye, FileText, Flag, Globe, Lightbulb, Link2, Package, Pause, Play, Search, SlidersHorizontal, Zap } from "lucide-react";
+import { useState } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import type { Control, Mode, RunDetail, RunScope } from "../api/client";
 import type { BreakdownOutput, Story } from "../api/outputs";
 import { Markdown } from "../components/Markdown";
 import { StagePanel } from "../components/StagePanel";
 import { ErrorBox, Loading, Rail, StatusDot, StatusPill } from "../components/ui";
 import { ago, money, plural } from "../format";
-import { isLive, isPerStory, LAST_LIVE, STAGE_INFO, STAGES, stageName } from "../stages";
+import { isLive, isPerStory, LAST_LIVE, stageInfoIn, stageNameIn, stagesFor } from "../stages";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 
@@ -96,11 +97,12 @@ export function RunDetailPage() {
             <RunCost run={run} finished={finished} />
           </div>
           {!finished && <RunControls run={run} />}
+          {isBuilt(run) && run.start_from !== "bug" && <ReportBug run={run} />}
         </div>
       </header>
 
       <div className="card rail-card">
-        <Rail stages={run.stages} selected={stageNo} onSelect={(n) => select(n, isPerStory(n) && hasStories ? pickStory(n) : undefined)} />
+        <Rail flow={run.flow} stages={run.stages} selected={stageNo} onSelect={(n) => select(n, isPerStory(n) && hasStories ? pickStory(n) : undefined)} />
         {hasStories && stories.length > 0 && <StoryBoard run={run} stories={stories} stage={stageNo} story={storyId} onSelect={select} />}
       </div>
 
@@ -120,13 +122,13 @@ export function RunDetailPage() {
       )}
 
       {isLive(stageNo) ? (
-        <StagePanel key={`${stageNo}:${storyId}`} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
+        <StagePanel key={`${stageNo}:${storyId}`} flow={run.flow} runId={run.id} number={stageNo} story={storyId} finished={finished} stories={stories} />
       ) : (
         <section className="card card-pad" aria-label="Coming soon">
           <div className="eyebrow">Stage {stageNo} · coming soon</div>
-          <h2 className="stage-title" style={{ marginTop: 6 }}>{stageName(stageNo)}</h2>
-          <p className="muted" style={{ maxWidth: 620 }}>{STAGE_INFO[stageNo]}</p>
-          <p className="small muted">This stage isn't built yet. A run finishes when {stageName(LAST_LIVE)} is approved.</p>
+          <h2 className="stage-title" style={{ marginTop: 6 }}>{stageNameIn(run.flow, stageNo)}</h2>
+          <p className="muted" style={{ maxWidth: 620 }}>{stageInfoIn(run.flow, stageNo)}</p>
+          <p className="small muted">This stage isn't built yet. A run finishes when {stageNameIn(run.flow, LAST_LIVE)} is approved.</p>
         </section>
       )}
 
@@ -140,7 +142,7 @@ export function RunDetailPage() {
 
 /** Every story's progress through stages 6 to 14, one row each. */
 function StoryBoard({ run, stories, stage, story, onSelect }: { run: RunDetail; stories: Story[]; stage: number; story: string; onSelect: (n: number, story: string) => void }) {
-  const cols = STAGES.filter((d) => d.perStory);
+  const cols = stagesFor(run.flow).filter((d) => d.perStory);
   return (
     <div className="board" role="grid" aria-label="Stories by stage">
       <div className="board-row board-head" role="row">
@@ -217,9 +219,64 @@ function RunControls({ run }: { run: RunDetail }) {
 type RunProductSnapshot = { id?: string; name?: string; look?: { design_system?: { name?: string; version?: number } } };
 
 /** The product the run is for, and the design system version its look was taken from when it started. */
-const RUN_KIND: Record<RunScope["kind"], string> = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change to a feature" };
-const START_TEXT: Record<RunDetail["start_from"], string> = { idea: "researched from an idea", brief: "straight to the PRD from an idea", prd: "from a PRD" };
-const START_ICON: Record<RunDetail["start_from"], ReactNode> = { idea: <Search aria-hidden />, brief: <Lightbulb aria-hidden />, prd: <FileText aria-hidden /> };
+const RUN_KIND: Record<RunScope["kind"], string> = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change to a feature", bug: "Bug fix" };
+const START_TEXT: Record<RunDetail["start_from"], string> = { idea: "researched from an idea", brief: "straight to the PRD from an idea", prd: "from a PRD", bug: "from a bug report" };
+const START_ICON: Record<RunDetail["start_from"], ReactNode> = { idea: <Search aria-hidden />, brief: <Lightbulb aria-hidden />, prd: <FileText aria-hidden />, bug: <Bug aria-hidden /> };
+
+/** A run is built once its architecture and repository (stages 3 and 5) are approved: there's code to fix. */
+const isBuilt = (run: RunDetail) => [3, 5].every((n) => run.stages.some((x) => x.number === n && !x.story_id && x.approved_version > 0));
+
+/** Report a bug in the feature: starts a lean run with one bug story that's reproduced by a failing test first. */
+function ReportBug({ run }: { run: RunDetail }) {
+  const { api, has } = useSession();
+  const nav = useNavigate();
+  const qc = useQueryClient();
+  const [open, setOpen] = useState(false);
+  const [f, setF] = useState({ title: "", what_happened: "", expected: "", steps: "" });
+  const send = useMutation({
+    mutationFn: () => api.reportBug(run.id, f),
+    onSuccess: (r) => {
+      void qc.invalidateQueries({ queryKey: ["runs"] });
+      nav(`/runs/${r.id}`);
+    },
+  });
+  if (!has("pm") && !has("tech-lead")) return null;
+  const ready = f.title.trim() && f.what_happened.trim().length >= 5 && f.expected.trim().length >= 5;
+  const field = (key: keyof typeof f, label: string, hint: string, area = true) => (
+    <label className="stack" style={{ gap: 4 }}>
+      <span className="small" style={{ fontWeight: 500 }}>{label}</span>
+      {area ? (
+        <textarea className="input" rows={2} maxLength={2000} placeholder={hint} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} />
+      ) : (
+        <input className="input" maxLength={120} placeholder={hint} value={f[key]} onChange={(e) => setF({ ...f, [key]: e.target.value })} />
+      )}
+    </label>
+  );
+  if (!open)
+    return (
+      <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>
+        <Bug size={13} aria-hidden /> Report a bug
+      </button>
+    );
+  return (
+    <form className="card card-pad stack" style={{ gap: 10, width: "100%", marginTop: 10 }} aria-label="Report a bug"
+      onSubmit={(e) => { e.preventDefault(); if (ready) send.mutate(); }}>
+      <div className="eyebrow">Report a bug in {run.title}</div>
+      <p className="small muted" style={{ margin: 0 }}>
+        Shipyard writes a test that shows the bug first, then fixes it in this feature's repository and opens a pull request for you to merge.
+      </p>
+      {field("title", "What's wrong, in a few words", "Streak resets at midnight", false)}
+      {field("what_happened", "What happened", "My 5-day streak went to 0 at midnight")}
+      {field("expected", "What you expected", "The streak counts the day I worked out")}
+      {field("steps", "How to make it happen (optional)", "Work out at 23:50, look again at 00:05")}
+      {send.isError && <ErrorBox error={send.error} />}
+      <div className="row" style={{ gap: 8 }}>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={!ready || send.isPending}>Start the fix</button>
+        <button type="button" className="btn btn-sm" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+    </form>
+  );
+}
 
 /** The company goal it serves, its markets, and where it came from. Nothing for older runs. */
 function RunScopeMeta({ scope }: { scope?: RunScope }) {

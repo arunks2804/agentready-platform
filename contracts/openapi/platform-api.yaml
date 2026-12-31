@@ -71,6 +71,27 @@ paths:
         "403": { $ref: "#/components/responses/Problem" }
         "404": { $ref: "#/components/responses/Problem" }
         "409": { $ref: "#/components/responses/Problem" }
+  /v1/runs/{runId}/bugs:
+    post:
+      tags: [runs]
+      operationId: reportBug
+      summary: Report a bug in a built feature
+      description: >-
+        Starts a lean run with one bug story (B-1) in the feature's repository. Stages 0 to 5 are copied from the
+        feature run, so it goes straight to building: a test that reproduces the bug, the fix, review, and a pull
+        request a person merges. Needs the pm or tech-lead role.
+      parameters: [ { $ref: "#/components/parameters/RunId" } ]
+      requestBody:
+        required: true
+        content: { application/json: { schema: { $ref: "#/components/schemas/BugReport" } } }
+      responses:
+        "201": { description: Started, content: { application/json: { schema: { $ref: "#/components/schemas/Run" } } } }
+        "400": { $ref: "#/components/responses/Problem" }
+        "401": { $ref: "#/components/responses/Problem" }
+        "403": { $ref: "#/components/responses/Problem" }
+        "404": { $ref: "#/components/responses/Problem" }
+        "409": { description: "The feature has no approved architecture and repository yet", content: { application/problem+json: { schema: { $ref: "#/components/schemas/Problem" } } } }
+        "503": { $ref: "#/components/responses/Problem" }
   /v1/runs/{runId}/stages/{stage}:
     get:
       tags: [stages]
@@ -1096,9 +1117,14 @@ components:
       type: string
       enum: [review, autopilot, custom]
       description: "review pauses after every stage; autopilot never pauses except for missing information; custom pauses after the stages in pause_after"
+    Flow:
+      type: string
+      enum: [lean, full]
+      description: "lean: 5 stages people see (Idea, Spec, Design, Build, Ship) and 5 approvals (brief, spec, design, merge, production). full: every stage and document. docs/plans/lean-flow.md"
     CreateRun:
       type: object
       properties:
+        flow: { $ref: "#/components/schemas/Flow", description: "Defaults to lean." }
         title: { type: string, maxLength: 200, description: "Optional: without one, the run is named from the idea or the PRD's first heading." }
         start_from:
           type: string
@@ -1142,7 +1168,7 @@ components:
       required: [kind]
       description: What the run is and what it serves. Missing on runs started before it existed, which read as features.
       properties:
-        kind: { $ref: "#/components/schemas/RunKind" }
+        kind: { type: string, enum: [product, initiative, feature, change, bug], description: "A RunKind, or bug: a run started by reporting a bug in a feature (reportBug)" }
         goal:
           type: object
           required: [title]
@@ -1187,6 +1213,15 @@ components:
     RunStatus:
       type: string
       enum: [running, waiting, needs_input, completed, rejected, failed]
+    BugReport:
+      type: object
+      additionalProperties: false
+      required: [title, what_happened, expected]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+        what_happened: { type: string, minLength: 5, maxLength: 2000 }
+        expected: { type: string, minLength: 5, maxLength: 2000 }
+        steps: { type: string, maxLength: 2000, description: "How to make it happen" }
     Run:
       type: object
       required: [id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd]
@@ -1195,7 +1230,7 @@ components:
         title: { type: string }
         status: { $ref: "#/components/schemas/RunStatus" }
         current_stage: { type: integer, minimum: 0, maximum: 14 }
-        start_from: { type: string, enum: [idea, brief, prd] }
+        start_from: { type: string, enum: [idea, brief, prd, bug], description: "bug: a run started by reporting a bug in a feature" }
         mode: { $ref: "#/components/schemas/Mode" }
         pause_after: { type: array, items: { type: integer } }
         paused: { type: boolean }
@@ -1204,6 +1239,7 @@ components:
         cost_usd: { type: number }
         product_id: { type: string, description: Empty for a run without a product }
         scope: { $ref: "#/components/schemas/RunScope" }
+        flow: { $ref: "#/components/schemas/Flow", description: "Runs from before flows existed follow full." }
     StageStatus:
       type: string
       enum: [pending, checking, needs_input, running, waiting, done, stale, rejected, failed, skipped]
@@ -1363,6 +1399,7 @@ components:
         id: { type: string, format: uuid }
         run_id: { type: string, format: uuid }
         run_title: { type: string }
+        run_flow: { $ref: "#/components/schemas/Flow" }
         story_id: { type: string }
         stage: { type: integer }
         kind: { type: string, enum: [approval, needs_input, failed, merge, promote] }
