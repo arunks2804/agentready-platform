@@ -84,7 +84,7 @@ func post(t *testing.T, url, body string) (int, map[string]any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	b, _ := io.ReadAll(res.Body)
 	var out map[string]any
 	_ = json.Unmarshal(b, &out)
@@ -160,7 +160,7 @@ func TestReadyGivesTheAddress(t *testing.T) {
 	res, _ := http.Get(ts.URL + "/v1/sandboxes/" + id)
 	var got sandbox
 	_ = json.NewDecoder(res.Body).Decode(&got)
-	res.Body.Close()
+	_ = res.Body.Close()
 	if got.Status != "ready" || got.Address != "http://10.42.0.9:7070" {
 		t.Fatalf("got %+v", got)
 	}
@@ -171,7 +171,7 @@ func TestOnlySandboxesCanBeReadOrDeleted(t *testing.T) {
 	fc.pods["package-proxy-abc"] = Pod{Name: "package-proxy-abc", Phase: "Running"}
 	req, _ := http.NewRequest("DELETE", ts.URL+"/v1/sandboxes/package-proxy-abc", nil)
 	res, _ := http.DefaultClient.Do(req)
-	res.Body.Close()
+	_ = res.Body.Close()
 	if res.StatusCode != 404 {
 		t.Fatalf("delete: %d", res.StatusCode)
 	}

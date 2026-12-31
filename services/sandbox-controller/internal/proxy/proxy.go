@@ -89,7 +89,7 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_ = down.SetDeadline(deadline)
 	_, _ = io.WriteString(down, "HTTP/1.1 200 Connection Established\r\n\r\n")
 	if n := buf.Reader.Buffered(); n > 0 {
-		b, _ := buf.Reader.Peek(n)
+		b, _ := buf.Peek(n)
 		_, _ = up.Write(b)
 	}
 	pipe(up, down)

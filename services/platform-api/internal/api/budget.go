@@ -138,7 +138,7 @@ func (s *Server) gateway(w http.ResponseWriter, r *http.Request, method, path st
 		problem(w, http.StatusServiceUnavailable, "budget unavailable", "the model gateway can't be reached; try again")
 		return
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	if err != nil {
 		s.internal(w, "gateway read", err)

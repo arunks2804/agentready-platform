@@ -65,7 +65,7 @@ func echoServer(t *testing.T) string {
 func TestAllowsAPackageRegistry(t *testing.T) {
 	addr := newProxy(t, map[string]string{"registry.npmjs.org": "104.16.1.1"}, echoServer(t))
 	status, c := connect(t, addr, "registry.npmjs.org:443")
-	defer c.Close()
+	defer func() { _ = c.Close() }()
 	if !strings.Contains(status, "200") {
 		t.Fatalf("status = %q", status)
 	}
@@ -93,7 +93,7 @@ func TestOnlyConnectIsAllowed(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	if res.StatusCode != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d", res.StatusCode)
 	}

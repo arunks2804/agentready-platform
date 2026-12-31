@@ -441,7 +441,7 @@ func Run(ctx context.Context, dir string, argv []string, timeout time.Duration) 
 		out.ExitCode = exitErr.ExitCode()
 	case err != nil:
 		out.ExitCode = 127
-		stderr.Write([]byte(fmt.Sprintf("couldn't start %s: %v\n", argv[0], errors.Unwrap(err))))
+		_, _ = fmt.Fprintf(&stderr, "couldn't start %s: %v\n", argv[0], errors.Unwrap(err))
 	}
 	out.Stdout, out.Stderr = string(stdout.buf), string(stderr.buf)
 	out.Truncated = stdout.truncated || stderr.truncated

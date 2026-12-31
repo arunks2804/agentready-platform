@@ -77,14 +77,14 @@ func world(t *testing.T) (*Code, *fakeWorld) {
 	ctl := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		switch {
-		case r.Method == "POST":
+		switch r.Method {
+		case "POST":
 			w.started++
 			rw.WriteHeader(201)
 			_, _ = io.WriteString(rw, `{"id":"sbx-0123456789ab","status":"starting"}`)
-		case r.Method == "GET":
+		case "GET":
 			_, _ = io.WriteString(rw, `{"id":"sbx-0123456789ab","status":"ready","address":"`+boxAddr+`"}`)
-		case r.Method == "DELETE":
+		case "DELETE":
 			w.stopped = append(w.stopped, strings.TrimPrefix(r.URL.Path, "/v1/sandboxes/"))
 			rw.WriteHeader(204)
 		}
