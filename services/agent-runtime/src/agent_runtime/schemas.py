@@ -570,6 +570,136 @@ class OffScreen(BaseModel):
     why: str = Field(min_length=5, max_length=200)
 
 
+Source = Literal["prd", "mrd", "brief", "product", "evidence", "guess"]
+
+
+class Job(BaseModel):
+    job: str = Field(min_length=5, max_length=200, description="When …, I want to …, so I can …")
+    source: Source
+
+
+class UseContext(BaseModel):
+    devices: list[str] = Field(min_length=1, max_length=4)
+    places: list[str] = Field(min_length=1, max_length=4)
+    frequency: str = Field(min_length=2, max_length=100)
+    expertise: str = Field(min_length=2, max_length=120)
+    source: Source
+
+
+class Comparable(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    learn: str = Field(min_length=5, max_length=240, description="What to copy or avoid")
+
+
+class Assumption(BaseModel):
+    text: str = Field(min_length=5, max_length=240)
+    risk: Literal["low", "medium", "high"]
+    source: Source
+
+
+class UxMeasure(BaseModel):
+    name: str = Field(min_length=3, max_length=80, description="e.g. Task success, Time on task, Error rate")
+    target: str = Field(min_length=2, max_length=80)
+    how: str = Field(min_length=5, max_length=200, description="How it's measured")
+
+
+class DesignUnderstand(BaseModel):
+    """Phase 1: what people are trying to get done, where and how, what's assumed, and how success is measured."""
+
+    jobs: list[Job] = Field(min_length=2, max_length=6)
+    context: UseContext
+    comparables: list[Comparable] = Field(default_factory=list, max_length=5)
+    assumptions: list[Assumption] = Field(min_length=1, max_length=8)
+    measures: list[UxMeasure] = Field(min_length=1, max_length=5)
+
+
+class Persona(BaseModel):
+    name: str = Field(min_length=2, max_length=40)
+    role: str = Field(min_length=2, max_length=80)
+    goals: list[str] = Field(min_length=1, max_length=4)
+    pains: list[str] = Field(min_length=1, max_length=4)
+    device: str = Field(min_length=2, max_length=60)
+    situation: str = Field(min_length=5, max_length=200)
+    accessibility: list[str] = Field(default_factory=list, max_length=5, description="e.g. large text, low vision")
+    source: Source
+
+
+class JourneyStep(BaseModel):
+    step: str = Field(min_length=3, max_length=160)
+    feeling: str = Field(default="", max_length=80)
+    pain: str = Field(default="", max_length=160)
+
+
+class Failure(BaseModel):
+    what: str = Field(min_length=3, max_length=160)
+    recovery: str = Field(min_length=3, max_length=200)
+
+
+class Journey(BaseModel):
+    task: str = Field(min_length=3, max_length=120)
+    persona: str = Field(min_length=2, max_length=40)
+    entry: str = Field(min_length=3, max_length=160)
+    steps: list[JourneyStep] = Field(min_length=2, max_length=8)
+    success: str = Field(min_length=3, max_length=200)
+    failures: list[Failure] = Field(min_length=1, max_length=4)
+
+
+class Priority(BaseModel):
+    id: str = Field(min_length=2, max_length=20)
+    moscow: Literal["must", "should", "could", "wont"]
+
+
+class Concept(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    idea: str = Field(min_length=10, max_length=300)
+    pros: str = Field(default="", max_length=200)
+    cons: str = Field(default="", max_length=200)
+
+
+class DesignRule(BaseModel):
+    rule: str = Field(min_length=3, max_length=60)
+    why: str = Field(min_length=5, max_length=240)
+
+
+class DesignDefine(BaseModel):
+    """Phase 2: who it's for, their top tasks and journeys, the problem, the principles and the chosen concept."""
+
+    personas: list[Persona] = Field(min_length=1, max_length=3)
+    top_tasks: list[str] = Field(min_length=1, max_length=3)
+    journeys: list[Journey] = Field(min_length=1, max_length=3)
+    problem: str = Field(min_length=10, max_length=400)
+    principles: list[DesignRule] = Field(min_length=3, max_length=6)
+    priorities: list[Priority] = Field(default_factory=list, max_length=40)
+    concepts: list[Concept] = Field(min_length=2, max_length=3)
+    chosen: str = Field(min_length=2, max_length=60)
+    why_chosen: str = Field(min_length=10, max_length=400)
+
+
+class AppObject(BaseModel):
+    name: str = Field(min_length=2, max_length=40)
+    fields: list[str] = Field(min_length=1, max_length=15)
+    relations: list[str] = Field(default_factory=list, max_length=6)
+    states: list[str] = Field(default_factory=list, max_length=8)
+
+
+class FlowStep(BaseModel):
+    step: str = Field(min_length=3, max_length=160)
+    screen: str = Field(min_length=1, max_length=31)
+
+
+class Flow(BaseModel):
+    task: str = Field(min_length=3, max_length=120)
+    steps: list[FlowStep] = Field(min_length=1, max_length=10)
+
+
+class Interaction(BaseModel):
+    pattern: Literal[
+        "form", "search", "filter", "sort", "bulk", "undo", "confirm", "notification", "roles", "onboarding", "other"
+    ]
+    screen: str = Field(min_length=1, max_length=31)
+    how: str = Field(min_length=5, max_length=240)
+
+
 class DesignPlan(BaseModel):
     """The design-planner's answer: the screens, what each is for, and which requirements each covers."""
 
@@ -583,6 +713,10 @@ class DesignPlan(BaseModel):
     try_this: list[str] = Field(min_length=3, max_length=6)
     principles: list[Principle] = Field(min_length=3, max_length=8)
     doc: str = Field(default="", max_length=8000)
+    # Structure (phase 3): what's in the app, and how each journey moves through the screens.
+    objects: list[AppObject] = Field(default_factory=list, max_length=8)
+    flows: list[Flow] = Field(default_factory=list, max_length=3)
+    interactions: list[Interaction] = Field(default_factory=list, max_length=20)
 
 
 class DesignDatabase(BaseModel):
@@ -590,5 +724,99 @@ class DesignDatabase(BaseModel):
     seed_sql: str = Field(default="", max_length=40000)
 
 
+class RuleNote(BaseModel):
+    rule: str = Field(min_length=3, max_length=40)
+    applied: bool
+    how: str = Field(min_length=8, max_length=240, description="How it was applied, or why it doesn't apply here")
+
+
+class ScreenNotes(BaseModel):
+    purpose: str = Field(min_length=5, max_length=200)
+    persona: str = Field(default="", max_length=40)
+    journey_steps: list[str] = Field(default_factory=list, max_length=10)
+    rules: list[RuleNote] = Field(min_length=1, max_length=24)
+    tradeoffs: list[str] = Field(default_factory=list, max_length=5)
+
+
 class DesignScreen(BaseModel):
     code: str = Field(min_length=80, max_length=8000, description="This screen's code: its screen() and its actions")
+    notes: ScreenNotes | None = None
+
+
+class HeuristicScore(BaseModel):
+    id: int = Field(ge=1, le=10)
+    name: str = Field(min_length=3, max_length=80)
+    score: int = Field(ge=0, le=5)
+    note: str = Field(default="", max_length=240)
+
+
+class LawCheck(BaseModel):
+    law: str = Field(min_length=3, max_length=40)
+    ok: bool
+    note: str = Field(default="", max_length=240)
+
+
+class Walkthrough(BaseModel):
+    task: str = Field(min_length=3, max_length=120)
+    passes: bool
+    breaks_at: str = Field(default="", max_length=240)
+
+
+class ReviewIssue(BaseModel):
+    screen: str = Field(min_length=1, max_length=31)
+    rule: str = Field(min_length=2, max_length=60)
+    severity: Literal["high", "medium", "low"]
+    problem: str = Field(min_length=5, max_length=300)
+    fix: str = Field(min_length=5, max_length=300)
+
+
+class DesignReview(BaseModel):
+    """Phase 11: the critic's review of the built screens."""
+
+    heuristics: list[HeuristicScore] = Field(min_length=10, max_length=10)
+    laws: list[LawCheck] = Field(default_factory=list, max_length=12)
+    walkthroughs: list[Walkthrough] = Field(default_factory=list, max_length=3)
+    issues: list[ReviewIssue] = Field(default_factory=list, max_length=20)
+    summary: str = Field(min_length=10, max_length=600)
+
+
+class DesignDecision(BaseModel):
+    decision: str = Field(min_length=5, max_length=160)
+    options: list[str] = Field(min_length=2, max_length=4)
+    chosen: str = Field(min_length=2, max_length=120)
+    why: str = Field(min_length=5, max_length=300)
+
+
+class ComponentUse(BaseModel):
+    component: str = Field(min_length=2, max_length=60)
+    where: str = Field(min_length=2, max_length=120)
+    note: str = Field(default="", max_length=200)
+
+
+class DsGap(BaseModel):
+    need: str = Field(min_length=3, max_length=160)
+    why: str = Field(min_length=5, max_length=240)
+
+
+class TestTask(BaseModel):
+    task: str = Field(min_length=3, max_length=120)
+    persona: str = Field(default="", max_length=40)
+    success: str = Field(min_length=5, max_length=200)
+    measure: str = Field(default="", max_length=80)
+
+
+class AnalyticsEvent(BaseModel):
+    event: str = Field(pattern=r"^[a-z][a-z0-9_]{2,50}$")
+    when: str = Field(min_length=5, max_length=160)
+    measure: str = Field(min_length=3, max_length=80)
+
+
+class DesignHandoff(BaseModel):
+    """Phase 12: what developers and the design team need from this design."""
+
+    decisions: list[DesignDecision] = Field(min_length=2, max_length=10)
+    dev_notes: list[str] = Field(min_length=1, max_length=10)
+    components: list[ComponentUse] = Field(default_factory=list, max_length=20)
+    ds_gaps: list[DsGap] = Field(default_factory=list, max_length=8)
+    test_plan: list[TestTask] = Field(min_length=1, max_length=6)
+    analytics: list[AnalyticsEvent] = Field(min_length=1, max_length=12)

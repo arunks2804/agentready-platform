@@ -7,6 +7,7 @@ import type { ArchNode, DesignOutput, Prototype } from "../../api/outputs";
 import { ScoreRing } from "../charts";
 import { Markdown } from "../Markdown";
 import { SecTitle } from "./common";
+import { DesignPackView } from "./DesignPackView";
 
 const KIND_ICON = { client: Monitor, service: Boxes, store: Database, external: Globe, queue: Workflow };
 const COLS: ArchNode["kind"][][] = [["client"], ["service", "queue"], ["store", "external"]];
@@ -258,7 +259,13 @@ export function DesignView({ out, onComment, editor, storageKey = "design" }: { 
   return (
     <div className="stack-lg design-col">
       {out.prototype && !editor && <PrototypeSection p={out.prototype} storageKey={storageKey} onComment={onComment} />}
-      <div className="doc-page">{editor ?? <Markdown text={out.doc} onComment={onComment} />}</div>
+      {editor ? (
+        <div className="doc-page">{editor}</div>
+      ) : out.pack ? (
+        <DesignPackView pack={out.pack} doc={out.doc} title={out.prototype?.title ?? "design"} onComment={onComment} />
+      ) : (
+        <div className="doc-page"><Markdown text={out.doc} onComment={onComment} /></div>
+      )}
 
       {out.requirement_map && out.requirement_map.length > 0 && <RequirementMap out={out} />}
       {out.design_system && (

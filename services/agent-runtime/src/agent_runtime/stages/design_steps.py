@@ -1,8 +1,11 @@
-"""Stage 2 step by step: plan the screens, write the database, then one screen per step, then put it together.
+"""Stage 2 step by step, the way a designer works (docs/plans/design-process.md).
 
-The run workflow runs these as separate Temporal steps, like the MRD and PRD: each step is checked in code and redone
-with the problems found, and a change pointed at one screen redoes only that screen. The look (brand, component
-styles, maps) still comes from the product, never from the model (see design.apply_look).
+Readiness (code) → Understand → Define → Structure → Database → one step per screen (code and design notes) →
+Review → Hand off → Assemble (code). The run workflow runs each as its own Temporal step: each answer is checked in
+code and redone with the problems found; Structure adds the Database and screen steps after itself; Review sends
+screens with high issues back once. A change pointed at one screen redoes only that screen (and the review). Change
+runs are a quick design: no Understand, Define or Hand off. The look (brand, component styles, maps) still comes from
+the product, never from the model (see design.apply_look).
 """
 
 from __future__ import annotations
@@ -11,12 +14,42 @@ import json
 import re
 import sqlite3
 
+from ..design_checks import (
+    check_define,
+    check_handoff,
+    check_notes,
+    check_review,
+    check_structure,
+    check_understand,
+    measure_screen,
+    sent_back,
+    targets_of,
+)
+from ..design_doc import build_pack, document
 from ..design_lint import lint_against_look, lint_prototype
 from ..prd_sections import prd_markdown
 from ..runner import AgentOutputError, run_json_agent
-from ..schemas import DesignDatabase, DesignPlan, DesignScreen
+from ..schemas import (
+    DesignDatabase,
+    DesignDefine,
+    DesignHandoff,
+    DesignPlan,
+    DesignReview,
+    DesignScreen,
+    DesignUnderstand,
+)
 from ..specs import load_spec
-from . import Deps, StageInput, StageResult, data, product_block, product_of, requested_parts, requests_block
+from . import (
+    Deps,
+    StageInput,
+    StageResult,
+    data,
+    product_block,
+    product_of,
+    requested_parts,
+    requests_block,
+    scope_of,
+)
 from .design import (
     MAX_PRD_CHARS,
     _score,
@@ -137,6 +170,15 @@ def _screen_of(part: str, screens: list[dict]) -> str | None:
     return None
 
 
+FIRST = [
+    {"key": "understand", "title": "Understand: jobs, context and measures"},
+    {"key": "define", "title": "Define: personas, journeys and concept"},
+]
+STRUCTURE = {"key": "structure", "title": "Structure: screens, sitemap and flows"}
+REVIEW = {"key": "review", "title": "Review: heuristics, laws and journeys"}
+HANDOFF = {"key": "handoff", "title": "Hand off: decisions, test plan and analytics"}
+
+
 def _kept(inp: StageInput, prev: dict) -> tuple[dict, dict] | None:
     """For a change pointed at some screens: the previous plan and the steps it keeps, or None to design afresh."""
     parts = requested_parts(inp)
@@ -150,68 +192,83 @@ def _kept(inp: StageInput, prev: dict) -> tuple[dict, dict] | None:
         if sid is None:
             return None
         redo.add(sid)
-    keep = {"database": built["database"]}
+    keep = {"structure": plan, "database": built["database"]}
+    for k in ("understand", "define"):
+        if isinstance(built.get(k), dict):
+            keep[k] = built[k]
     for s in plan["screens"]:
         if s["id"] not in redo and s["id"] in (built.get("screens") or {}):
             keep[f"screen.{s['id']}"] = built["screens"][s["id"]]
     return plan, keep
 
 
+def _unmatched(inp: StageInput, prev: dict) -> list[str]:
+    """Parts a change names that match none of the previous screens (so the change redesigns them all)."""
+    parts = requested_parts(inp)
+    built = prev.get("built") if isinstance(prev.get("built"), dict) else {}
+    screens = (built.get("plan") or {}).get("screens") or []
+    if not parts or not screens:
+        return []
+    return sorted(p for p in parts if _screen_of(p, screens) is None)
+
+
+def _earlier(key: str, ctx: dict, done: dict) -> dict | None:
+    """This run's Understand or Define, or the previous version's when a change run skipped the step."""
+    v = done.get(key)
+    if isinstance(v, dict):
+        return v
+    v = (ctx.get("earlier") or {}).get(key)
+    return v if isinstance(v, dict) else None
+
+
+def _plan(ctx: dict, done: dict) -> dict:
+    s = done.get("structure")
+    return s if isinstance(s, dict) and s.get("screens") else ctx.get("plan") or {}
+
+
 async def design_prepare(inp: StageInput, deps: Deps) -> dict:
-    """Step 1: design readiness, then plan the screens and map each requirement to one."""
+    """Step 1, in code: design readiness, and the steps to run. Structure adds the database and screens later."""
     look = product_of(inp).get("look") or {}
     reqs = prd_requirements(_prd_output(inp))
     prev = inp.previous or {}
-    req = requests_block(inp)
+    quick = scope_of(inp).get("kind") == "change"
     ctx = {
         "look": look,
-        "requests": req,
+        "requests": requests_block(inp),
         "deviations": deviations_of(inp),
         "readiness": readiness(inp, look, reqs),
         "requirements": reqs,
+        "quick": quick,
     }
+    built = prev.get("built") if isinstance(prev.get("built"), dict) else {}
+    if quick:
+        # A change skips research and personas, so it carries the previous version's forward.
+        ctx["earlier"] = {k: built[k] for k in ("understand", "define") if isinstance(built.get(k), dict)}
+        if unmatched := _unmatched(inp, prev):
+            ctx["unmatched"] = unmatched
+    head = [] if quick else FIRST
+    tail = [REVIEW] if quick else [REVIEW, HANDOFF]
     kept = _kept(inp, prev)
     if kept is not None:
         plan, keep = kept
         ctx["plan"] = plan
-        return {"context": ctx, "sections": _sections(plan), "keep": keep, "call": None}
-
-    spec = load_spec("design-planner")
-    body = _inputs_text(inp, look)
-    if reqs:
-        body += "\n\n" + data("requirements", json.dumps(reqs, ensure_ascii=False))
-    if prev.get("prototype"):
-        body += "\n\n" + data("previous_screens", json.dumps([s.get("title") for s in prev["prototype"]["screens"]]))
-    if ctx["deviations"]:
-        body += "\n\n" + data("approved_deviations", json.dumps([d["what"] for d in ctx["deviations"]]))
-    if req:
-        body += "\n\n" + req
-    calls, problems = [], []
-    for _ in range(PLAN_TRIES):
-        r = await run_json_agent(
-            spec,
-            DesignPlan,
-            body + ("\n\n" + data("problems", "\n".join(f"- {p}" for p in problems)) if problems else ""),
-            gateway=deps.gateway,
-            run_id=inp.run_id,
-        )
-        calls.append(r)
-        problems = check_plan(r.output, reqs)
-        if not problems:
-            break
-    else:
-        raise AgentOutputError(f"the screen plan still misses requirements: {'; '.join(problems)[:500]}")
-    plan = r.output
-    if look:
-        plan["foundation"] = "shadcn"  # a product with a design system is designed on shadcn with its brand
-    ctx["plan"] = plan
-    return {"context": ctx, "sections": _sections(plan), "call": _call(calls)}
+        return {"context": ctx, "sections": head + [STRUCTURE] + _sections(plan) + tail, "keep": keep, "call": None}
+    return {"context": ctx, "sections": head + [STRUCTURE] + tail, "call": None}
 
 
 def _sections(plan: dict) -> list[dict]:
     return [{"key": "database", "title": "Database and sample data"}] + [
         {"key": f"screen.{s['id']}", "title": f"Screen: {s['title']}"} for s in plan["screens"]
     ]
+
+
+def screen_parts(v) -> tuple[str, dict | None]:
+    """A screen step's output: its code and notes (older versions kept only the code)."""
+    if isinstance(v, str):
+        return v, None
+    if isinstance(v, dict):
+        return str(v.get("code") or ""), v.get("notes") if isinstance(v.get("notes"), dict) else None
+    return "", None
 
 
 def app_header(plan: dict) -> str:
@@ -314,42 +371,126 @@ def check_screen(plan: dict, sid: str, code: str, db: dict) -> list[str]:
     return problems
 
 
-async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: dict, problems: list[str]) -> dict:
-    """One step: the database, or one screen. Checked in code; ok=False sends the problems back for another try."""
-    plan, look = ctx["plan"], ctx.get("look") or {}
-    body = _inputs_text(inp, look) + "\n\n" + data("plan", json.dumps(plan, ensure_ascii=False)[:12000])
+def _js(v) -> str:
+    return json.dumps(v, ensure_ascii=False)
+
+
+async def _agent(inp: StageInput, deps: Deps, name: str, schema, body: str, problems: list[str]):
     if problems:
         body += "\n\n" + data("problems", "\n".join(f"- {p}" for p in problems))
+    return await run_json_agent(load_spec(name), schema, body, gateway=deps.gateway, run_id=inp.run_id)
+
+
+def _screens_for_review(plan: dict, done: dict, targets: dict) -> list[dict]:
+    out = []
+    for s in plan["screens"]:
+        code, notes = screen_parts(done.get(f"screen.{s['id']}"))
+        out.append(
+            {
+                "id": s["id"],
+                "title": s["title"],
+                "job": s["job"],
+                "nav": s.get("nav", True),
+                "code": code[:3500],
+                "notes": notes,
+                "checks": [c for c in measure_screen(code, s, targets) if not c["ok"]],
+            }
+        )
+    return out
+
+
+async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: dict, problems: list[str]) -> dict:
+    """One step. Checked in code; ok=False sends the problems back for another try."""
+    look = ctx.get("look") or {}
+    reqs = ctx.get("requirements") or []
+    define = _earlier("define", ctx, done)
+    understand = _earlier("understand", ctx, done)
+    targets = targets_of(look, define)
+    body = _inputs_text(inp, look)
     if ctx.get("requests"):
         body += "\n\n" + ctx["requests"]
+    more: list[dict] = []
+    redo: dict = {}
     try:
-        if key == "database":
-            r = await run_json_agent(
-                load_spec("design-database-writer"), DesignDatabase, body, gateway=deps.gateway, run_id=inp.run_id
-            )
-            probs = check_database(r.output)
+        if key == "understand":
+            r = await _agent(inp, deps, "design-researcher", DesignUnderstand, body, problems)
+            out, probs = r.output, check_understand(r.output)
+        elif key == "define":
+            body += "\n\n" + data("requirements", _js(reqs)) + "\n\n" + data("understand", _js(understand or {}))
+            r = await _agent(inp, deps, "design-strategist", DesignDefine, body, problems)
+            out, probs = r.output, check_define(r.output, reqs)
+        elif key == "structure":
+            if reqs:
+                body += "\n\n" + data("requirements", _js(reqs))
+            if define:
+                body += "\n\n" + data("define", _js(define)[:12000])
+            prev = inp.previous or {}
+            if (prev.get("prototype") or {}).get("screens"):
+                body += "\n\n" + data("previous_screens", _js([s.get("title") for s in prev["prototype"]["screens"]]))
+            if ctx.get("deviations"):
+                body += "\n\n" + data("approved_deviations", _js([d["what"] for d in ctx["deviations"]]))
+            r = await _agent(inp, deps, "design-planner", DesignPlan, body, problems)
+            out = r.output
+            if look:
+                out["foundation"] = "shadcn"  # a product with a design system is designed on shadcn with its brand
+            probs = check_plan(out, reqs) + check_structure(out, define)
+            more = [] if probs else _sections(out)
+        elif key == "review":
+            plan = _plan(ctx, done)
+            body = data("define", _js(define or {})[:8000]) + "\n\n" + data("plan", _js(plan)[:8000])
+            body += "\n\n" + data("screens", _js(_screens_for_review(plan, done, targets))[:40000])
+            r = await _agent(inp, deps, "design-critic", DesignReview, body, problems)
+            out = r.output
+            probs = check_review(out, {s["id"] for s in plan["screens"]})
+            redo = {} if probs else sent_back(out, [s["id"] for s in plan["screens"]])
+        elif key == "handoff":
+            plan = _plan(ctx, done)
+            notes = {s["id"]: screen_parts(done.get(f"screen.{s['id']}"))[1] for s in plan["screens"]}
+            body = data("understand", _js(understand or {})) + "\n\n" + data("define", _js(define or {})[:8000])
+            body += "\n\n" + data("plan", _js(plan)[:8000]) + "\n\n" + data("notes", _js(notes)[:16000])
+            body += "\n\n" + data("review", _js(done.get("review") or {})[:6000])
+            r = await _agent(inp, deps, "design-handoff", DesignHandoff, body, problems)
+            out, probs = r.output, check_handoff(r.output, define, understand)
+        elif key == "database":
+            plan = _plan(ctx, done)
+            body += "\n\n" + data("plan", _js(plan)[:12000])
+            r = await _agent(inp, deps, "design-database-writer", DesignDatabase, body, problems)
+            out, probs = r.output, check_database(r.output)
         else:
+            plan = _plan(ctx, done)
             sid = key.removeprefix("screen.")
             screen = next(s for s in plan["screens"] if s["id"] == sid)
-            body += "\n\n" + data("database", json.dumps(done.get("database") or {}, ensure_ascii=False)[:20000])
-            body += "\n\n" + data("screen", json.dumps(screen, ensure_ascii=False))
+            body += "\n\n" + data("plan", _js(plan)[:12000])
+            if define:
+                body += "\n\n" + data("define", _js({k: define[k] for k in ("personas", "journeys")})[:6000])
+            body += "\n\n" + data("targets", _js(targets))
+            body += "\n\n" + data("database", _js(done.get("database") or {})[:20000])
+            body += "\n\n" + data("screen", _js(screen))
             written = [k.removeprefix("screen.") for k in done if k.startswith("screen.")]
-            body += "\n\n" + data("screens_written", json.dumps(written))
-            r = await run_json_agent(
-                load_spec("screen-writer"), DesignScreen, body, gateway=deps.gateway, run_id=inp.run_id
-            )
-            probs = check_screen(plan, sid, r.output["code"], done.get("database") or {})
+            body += "\n\n" + data("screens_written", _js(written))
+            r = await _agent(inp, deps, "screen-writer", DesignScreen, body, problems)
+            code, notes = r.output["code"], r.output.get("notes")
+            checks = measure_screen(code, screen, targets)
+            probs = check_screen(plan, sid, code, done.get("database") or {})
+            probs += [f"{c['check']}: {c['detail']}." for c in checks if not c["ok"] and c["severity"] == "high"]
+            probs += check_notes(notes, checks)
+            out = {"code": code, "notes": notes}
     except AgentOutputError as e:
         return {"key": key, "ok": False, "output": None, "problems": [f"The answer wasn't usable JSON: {e}"[:400]]}
-    out = r.output if key == "database" else r.output["code"]
-    return {"key": key, "ok": not probs, "output": out, "problems": probs, "call": _call([r])}
+    res = {"key": key, "ok": not probs, "output": out, "problems": probs, "call": _call([r])}
+    if more:
+        res["more"] = more
+    if redo:
+        res["redo"] = redo
+    return res
 
 
 async def design_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> StageResult:
     """Last step: put the screens together on the app shell, add the product's look, lint it all. No model call."""
-    plan, look, devs = ctx["plan"], ctx.get("look") or {}, ctx.get("deviations") or []
+    plan, look, devs = _plan(ctx, done), ctx.get("look") or {}, ctx.get("deviations") or []
     db = done.get("database") or {}
-    screens = {s["id"]: done.get(f"screen.{s['id']}", "") for s in plan["screens"]}
+    parts = {s["id"]: screen_parts(done.get(f"screen.{s['id']}")) for s in plan["screens"]}
+    screens = {sid: code for sid, (code, _) in parts.items()}
     missing = [s["title"] for s in plan["screens"] if not screens[s["id"]]]
     if missing or not db:
         raise AgentOutputError(f"the design is missing steps: {', '.join(missing or ['the database'])}")
@@ -374,9 +515,23 @@ async def design_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> S
     lint = r.as_dict()
     proto["critique"] = {"score": _score(lint["issues"]), "passed": lint["passed"], "issues": lint["issues"]}
     req_map = [{"screen": s["title"], "id": s["id"], "covers": s["covers"]} for s in plan["screens"]]
+    define = _earlier("define", ctx, done)
+    pack = build_pack(
+        plan=plan,
+        screens=parts,
+        look=look,
+        reqs=ctx.get("requirements") or [],
+        understand=_earlier("understand", ctx, done),
+        define=define,
+        review=done.get("review") if isinstance(done.get("review"), dict) else None,
+        handoff=done.get("handoff") if isinstance(done.get("handoff"), dict) else None,
+        targets=targets_of(look, define),
+        quick=bool(ctx.get("quick")),
+    )
     output = {
         "prototype": proto,
-        "doc": plan.get("doc") or "",
+        "doc": document(plan["title"], plan, pack),
+        "pack": pack,
         "architecture": {"nodes": [], "edges": []},
         "decisions": [],
         "api_changes": [],
@@ -388,7 +543,13 @@ async def design_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> S
         "requirement_map": req_map,
         "not_on_screen": plan.get("not_on_screen") or [],
         # What a later change keeps when it redoes only some screens.
-        "built": {"plan": plan, "database": db, "screens": screens},
+        "built": {
+            "plan": plan,
+            "database": db,
+            "screens": {sid: done.get(f"screen.{sid}") for sid in screens},
+            "understand": pack["understand"],
+            "define": pack["define"],
+        },
     }
     covered = len({c for s in plan["screens"] for c in s["covers"]})
     summary = (
@@ -399,4 +560,9 @@ async def design_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> S
         summary += f", with {ds.get('name')} v{ds.get('version')}"
     if devs:
         summary += f", {len(devs)} approved deviation{'s' if len(devs) != 1 else ''}"
+    if pack["review"]:
+        summary += f", review {pack['review']['score']}/100"
+    if ctx.get("unmatched"):
+        names = ", ".join(f'"{u}"' for u in ctx["unmatched"])
+        summary += f". The change named {names}, which matches no screen, so every screen was redesigned"
     return StageResult(output, summary, [])

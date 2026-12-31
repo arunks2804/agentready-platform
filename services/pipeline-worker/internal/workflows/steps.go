@@ -65,6 +65,11 @@ type SectionResult struct {
 	Output   json.RawMessage `json:"output"`
 	Problems []string        `json:"problems"`
 	Call     *StepCall       `json:"call"`
+	// More is steps this one adds right after itself (the Design plan adds one step per screen).
+	More []StepSection `json:"more,omitempty"`
+	// Redo sends earlier, finished steps back with these problems (a review sending screens back). It's honoured
+	// once per step: the step that asked runs again afterwards, and its second answer stands.
+	Redo map[string][]string `json:"redo,omitempty"`
 }
 
 // StepState is one step as people see it on the run page.
@@ -84,6 +89,9 @@ type Partial struct {
 	CostUSD   float64                    `json:"cost_usd"`
 	LatencyMS int                        `json:"latency_ms"`
 	Model     string                     `json:"model,omitempty"`
+	// Seeds are problems a step starts with when it's sent back; Rounds counts how often each step sent others back.
+	Seeds  map[string][]string `json:"seeds,omitempty"`
+	Rounds map[string]int      `json:"rounds,omitempty"`
 }
 
 const (
@@ -159,13 +167,15 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 		}
 	}
 
-	for _, sec := range p.Sections {
+	for i := 0; i < len(p.Sections); i++ {
+		sec := p.Sections[i]
 		if _, ok := p.Done[sec.Key]; ok {
 			continue
 		}
 		st := e.step(def, sec.Key)
 		st.Attempts, st.Problems = 0, nil
-		var problems []string
+		problems := p.Seeds[sec.Key]
+		jump := -1
 		for attempt := 1; ; attempt++ {
 			st.Attempts, st.Status = attempt, "writing"
 			if attempt > 1 {
@@ -185,7 +195,10 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 			p.add(r.Call)
 			if r.OK {
 				p.Done[sec.Key] = r.Output
+				delete(p.Seeds, sec.Key)
 				st.Status, st.Problems = "done", nil
+				e.addSteps(def, p, i, r.More)
+				jump = e.sendBack(def, p, i, r.Redo)
 				if err := e.saveSteps(def); err != nil {
 					return activities.AgentResult{}, err
 				}
@@ -198,6 +211,9 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 				return activities.AgentResult{}, fmt.Errorf("%s section %q still fails its checks after %d attempts: %s",
 					def.Name, sec.Title, attempt, truncate(strings.Join(problems, "; "), 400))
 			}
+		}
+		if jump >= 0 {
+			i = jump - 1
 		}
 	}
 
@@ -231,6 +247,80 @@ func (e *engine) runSteps(def StageDef, base StepInput) (activities.AgentResult,
 		res.Model = p.Model
 	}
 	return res, nil
+}
+
+// addSteps puts the steps a section added right after it, in the run page's list too (before the finish step).
+func (e *engine) addSteps(def StageDef, p *Partial, at int, more []StepSection) {
+	if len(more) == 0 {
+		return
+	}
+	known := map[string]bool{}
+	for _, s := range p.Sections {
+		known[s.Key] = true
+	}
+	var add []StepSection
+	for _, m := range more {
+		if m.Key != "" && !known[m.Key] {
+			known[m.Key] = true
+			add = append(add, m)
+		}
+	}
+	if len(add) == 0 {
+		return
+	}
+	p.Sections = append(p.Sections[:at+1], append(add, p.Sections[at+1:]...)...)
+	ss := e.stage(def.Number)
+	after := len(ss.Steps)
+	for j, st := range ss.Steps {
+		if st.Key == p.Sections[at].Key {
+			after = j + 1
+		}
+	}
+	var states []StepState
+	for _, a := range add {
+		states = append(states, StepState{Key: a.Key, Title: a.Title, Status: "pending"})
+	}
+	ss.Steps = append(ss.Steps[:after], append(states, ss.Steps[after:]...)...)
+}
+
+// sendBack reopens the finished earlier steps a section named, with their problems, and reopens the section itself
+// so it checks again after them. It returns where to continue, or -1. Each section may send steps back once.
+func (e *engine) sendBack(def StageDef, p *Partial, at int, redo map[string][]string) int {
+	if len(redo) == 0 {
+		return -1
+	}
+	if p.Rounds == nil {
+		p.Rounds = map[string]int{}
+	}
+	key := p.Sections[at].Key
+	if p.Rounds[key] >= 1 {
+		return -1
+	}
+	first := -1
+	for j := 0; j < at; j++ { // in section order: map order isn't deterministic
+		k := p.Sections[j].Key
+		probs, ok := redo[k]
+		if _, done := p.Done[k]; !ok || !done || len(probs) == 0 {
+			continue
+		}
+		if p.Seeds == nil {
+			p.Seeds = map[string][]string{}
+		}
+		delete(p.Done, k)
+		p.Seeds[k] = probs
+		st := e.step(def, k)
+		st.Status, st.Problems = "pending", probs
+		if first < 0 {
+			first = j
+		}
+	}
+	if first < 0 {
+		return -1
+	}
+	p.Rounds[key]++
+	delete(p.Done, key)
+	e.step(def, key).Status = "pending"
+	return first
 }
 
 // prepareTitle names a templated stage's first step. The PRD reads whatever it's written from: the MRD, the idea

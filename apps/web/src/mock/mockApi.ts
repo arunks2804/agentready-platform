@@ -213,6 +213,8 @@ export function createMockApi(currentUser: () => string): Api {
         out.architecture = { nodes: [], edges: [] };
         out.decisions = [];
         out.api_changes = [];
+        // The design process's evidence: research, personas, journeys, structure, screen notes, review, hand-off.
+        out.pack = C.designPackFor(m.run.title);
         const look = (m.run.product as { look?: Look } | undefined)?.look;
         // Deviations from the design system approved for this run: the last version's, plus a new one from the chat.
         const devs: Deviation[] = [...(((latest(m, key)?.output as { deviations?: Deviation[] })?.deviations) ?? [])];
@@ -394,25 +396,35 @@ export function createMockApi(currentUser: () => string): Api {
     });
   }
 
-  /** The Design's steps at a point in its run: plan the screens, the database, one step per screen, then put it
-   * together. A change pointed at one screen keeps the others. The second screen is redone once, the way a real check
-   * sends back a screen with two primary buttons. */
+  /** The Design's steps at a point in its run, the way a designer works: readiness, understand, define, structure,
+   * the database, one step per screen, review, hand off, then put it together. A change pointed at one screen keeps
+   * the structure, database and other screens, and has no understand, define or hand-off steps (it carries the last
+   * version's research and personas forward), as the real engine does. The second screen is redone once, the way a real check sends back a screen with two primary buttons. */
   function designSteps(progress: number, m: MockRun): Stage["steps"] {
     const screens = C.designFor(m.run.title, 1).prototype?.screens ?? [];
     const pointed = m.pending?.get(K(2))?.parts ?? [];
     const keep = (title: string) => pointed.length > 0 && !pointed.includes(title);
-    const list = [
-      { key: "research", title: "Planning the screens" },
+    const all = [
+      { key: "research", title: "Design readiness" },
+      { key: "understand", title: "Understand: jobs, context and measures" },
+      { key: "define", title: "Define: personas, journeys and concept" },
+      { key: "structure", title: "Structure: screens, sitemap and flows" },
       { key: "database", title: "Database and sample data" },
       ...screens.map((x) => ({ key: `screen.${x.id}`, title: `Screen: ${x.title}`, screen: x.title })),
-      { key: "finish", title: "Putting it together and checking" },
+      { key: "review", title: "Review: heuristics, laws and journeys" },
+      { key: "handoff", title: "Hand off: decisions, test plan and analytics" },
+      { key: "finish", title: "Putting it together and writing the design document" },
     ];
+    const skipped = new Set(["understand", "define", "handoff"]);
+    const list = pointed.length ? all.filter((x) => !skipped.has(x.key)) : all;
+    const kept = new Set(["structure", "database"]);
+    const redone = `screen.${screens[1]?.id}`;
     const at = progress * (list.length + 1);
     let slot = 0;
-    return list.map((x, i) => {
-      if (pointed.length && x.key === "database") return { key: x.key, title: x.title, status: "kept" as const };
+    return list.map((x) => {
+      if (pointed.length && kept.has(x.key)) return { key: x.key, title: x.title, status: "kept" as const };
       if ("screen" in x && keep(x.screen as string)) return { key: x.key, title: x.title, status: "kept" as const };
-      const span = i === 3 ? 2 : 1;
+      const span = !pointed.length && x.key === redone ? 2 : 1;
       const start = slot;
       slot += span;
       if (at >= slot) return { key: x.key, title: x.title, status: "done" as const, attempts: span };

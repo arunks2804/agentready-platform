@@ -10,7 +10,7 @@ import { BacklogPage, SettingsPage } from "../pages/PlatformPages";
 import { RunDetailPage } from "../pages/RunDetailPage";
 import { RunsPage } from "../pages/RunsPage";
 import { STAGES } from "../stages";
-import { architectureFor, designFor, prdOutput } from "../mock/content";
+import { architectureFor, designFor, designPackFor, prdOutput } from "../mock/content";
 import type { TemplatedPRD } from "../api/prd";
 import { fakeApi, renderWith } from "./render";
 
@@ -515,6 +515,32 @@ describe("Stages 3 to 14", () => {
     expect(screen.getByText("Send after settlement, not at authorisation")).toBeInTheDocument();
     expect(screen.getByText("receipt_settings")).toBeInTheDocument();
     expect(screen.getByText(/Merchants can check and resend/)).toBeInTheDocument();
+  });
+
+  it("shows the design document: research, personas, screen notes with measured checks, review and hand-off", async () => {
+    vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} unobserve() {} }); // the prototype measures its frame
+    const d = { ...designFor("Receipts", 1), architecture: { nodes: [], edges: [] }, decisions: [], api_changes: [], pack: designPackFor("Receipts") };
+    open(2, d);
+    const user = userEvent.setup();
+    expect(await screen.findByRole("tab", { name: /Research/ })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("UX success measures")).toBeInTheDocument();
+    expect(screen.getAllByText("guess").length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("tab", { name: /Personas/ }));
+    expect(screen.getByText("Lena, Owner of a small bakery chain")).toBeInTheDocument();
+    expect(screen.getByText("Journey: Fix a failed receipt (Lena)")).toBeInTheDocument();
+    expect(screen.getByText("Status board (chosen)")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /^Screens/ }));
+    expect(screen.getByText(/Large text is required/)).toBeInTheDocument();
+    expect(screen.getAllByText("fitts").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Measured in the code, not taken from the notes/).length).toBeGreaterThan(0);
+    await user.click(screen.getByRole("tab", { name: /Review/ }));
+    expect(screen.getByText("Review: 84/100")).toBeInTheDocument();
+    expect(screen.getByText("Help and documentation")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /Hand off/ }));
+    expect(screen.getByText("receipt_resent")).toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: /Structure/ }));
+    expect(screen.getByText("Traceability")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Download document/ })).toBeInTheDocument();
   });
 
   it("says when the design has no architecture without a coming-soon box", async () => {

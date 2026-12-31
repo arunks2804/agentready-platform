@@ -10,6 +10,7 @@ import type {
   CIOutput,
   DeployOutput,
   DesignOutput,
+  DesignPack,
   DiscoveryOutput,
   FixOutput,
   Insights,
@@ -747,6 +748,158 @@ export function settings(): Settings {
       { name: "dana", email: "dana@nova.test", roles: ["design-lead"] },
       { name: "ada", email: "ada@nova.test", roles: ["platform-admin"] },
       { name: "val", email: "val@nova.test", roles: ["viewer"] },
+    ],
+  };
+}
+
+const RULES = ["pareto", "one-primary-action", "hierarchy", "every-state", "hick", "fitts", "miller", "jakob", "von-restorff", "tesler", "doherty", "peak-end", "accessibility", "responsive", "words", "localization", "trust"];
+const RULE_HOW: Record<string, (screen: string) => string> = {
+  pareto: (s) => `${s}'s top task sits first and largest; the rest is below or behind More.`,
+  "one-primary-action": () => "One filled button for the screen's job; others are outline or text.",
+  hierarchy: () => "Title, then the status number that matters, then the action, then details.",
+  "every-state": () => "Empty, loading (skeleton), error with the fix, and a success toast are all designed.",
+  hick: () => "At most 3 choices at once; advanced options sit behind a toggle.",
+  fitts: () => "Main button is 44 px tall, next to what it changes; row actions sit in the row.",
+  miller: () => "Shows what was chosen; forms are short groups of 4 fields or fewer.",
+  jakob: () => "Standard patterns: logo goes home, search top right, back arrow top left.",
+  "von-restorff": () => "Only failed receipts get the red badge, so they stand out.",
+  tesler: () => "Defaults are filled in: the merchant's logo, language and reply-to address.",
+  doherty: () => "Changes show at once with a toast; nothing waits without a skeleton.",
+  "peak-end": () => "Turning receipts on ends with a sample receipt and 'You're all set'.",
+  accessibility: () => "Labels on every input, 16 px body text for Lena, contrast over 4.5:1, status uses icon and words.",
+  responsive: () => "One column under 640 px; the table becomes cards on a phone.",
+  words: () => "Says receipt and payment, as the design system's words list does.",
+  localization: () => "Amounts and dates use fmt.money and fmt.date; labels leave room for longer German text.",
+  trust: () => "Only the last 4 card digits appear; resending says who gets the email.",
+};
+
+/** The design process's evidence for the demo (the real one comes from the design steps). */
+export function designPackFor(title: string): DesignPack {
+  const proto = receiptsPrototype();
+  const id = (t: string) => proto.screens.find((x) => x.title === t)?.id ?? t;
+  const n = (sid: string, persona: string, steps: string[], off: string[] = []) => ({
+    purpose: proto.screens.find((x) => x.id === sid)!.job,
+    persona,
+    journey_steps: steps,
+    rules: RULES.map((r) => (off.includes(r) ? { rule: r, applied: false, how: "No form or choice on this screen, so this rule doesn't apply here." } : { rule: r, applied: true, how: RULE_HOW[r](proto.screens.find((x) => x.id === sid)!.title) })),
+    tradeoffs: sid === "receipts" ? ["A table rather than cards on desktop: owners scan many receipts at once."] : [],
+  });
+  const ok = (check: string, detail: string) => ({ check, ok: true, detail, severity: "high" as const });
+  return {
+    quick: false,
+    understand: {
+      jobs: [
+        { job: "When a payment settles, I want my customer to get a receipt with my logo, so they trust my shop.", source: "prd" },
+        { job: "When a receipt fails, I want to know and re-send it, so nobody is left without one.", source: "prd" },
+        { job: "When finance asks, I want to find any receipt fast, so I can answer in one minute.", source: "guess" },
+      ],
+      context: { devices: ["laptop", "phone"], places: ["shop counter", "back office"], frequency: "A glance daily, settings once", expertise: "Shop owners, not technical", source: "product" },
+      comparables: [{ name: "Stripe receipts", learn: "Copy the live preview of the email; avoid hiding delivery failures." }],
+      assumptions: [
+        { text: "Owners check the overview once a day", risk: "low", source: "guess" },
+        { text: "Most failures are mistyped email addresses", risk: "medium", source: "evidence" },
+      ],
+      measures: [
+        { name: "Task success", target: "95% turn receipts on unaided", how: "Usability test, 5 owners" },
+        { name: "Time on task", target: "Fix a failed receipt in under 30 s", how: "Usability test" },
+        { name: "Error rate", target: "Under 2% of receipts fail", how: "Delivery log" },
+      ],
+    },
+    define: {
+      personas: [
+        { name: "Lena", role: "Owner of a small bakery chain", goals: ["Look professional", "No customer complaints"], pains: ["Hears about failed receipts from customers"], device: "laptop", situation: "Between deliveries, 5 minutes at a time", accessibility: ["large text (over 40)"], source: "product" },
+        { name: "Omar", role: "Finance assistant", goals: ["Answer receipt questions fast"], pains: ["Searching email for copies"], device: "laptop", situation: "Month-end, many lookups", accessibility: [], source: "guess" },
+      ],
+      top_tasks: ["Turn on receipts", "Fix a failed receipt"],
+      journeys: [
+        { task: "Turn on receipts", persona: "Lena", entry: "Sees 'Receipts are off' on the overview", steps: [{ step: "Opens receipt settings", feeling: "curious" }, { step: "Adds her logo and checks the preview", feeling: "proud" }, { step: "Turns receipts on", feeling: "relieved" }], success: "Sees 'You're all set' with a sample receipt", failures: [{ what: "Logo file too big", recovery: "Says the limit and shrinks it for her" }] },
+        { task: "Fix a failed receipt", persona: "Lena", entry: "Sees '2 failed' on the overview", steps: [{ step: "Opens the failed receipts", feeling: "worried", pain: "Doesn't know why it failed" }, { step: "Opens one and corrects the email", feeling: "focused" }, { step: "Re-sends it", feeling: "relieved" }], success: "The receipt shows 'Delivered'", failures: [{ what: "Email still bounces", recovery: "Suggests calling the customer and copying a link" }] },
+      ],
+      problem: `Shop owners find out about failed ${title.toLowerCase().includes("invoice") ? "invoices" : "receipts"} from unhappy customers, and fixing them takes too long.`,
+      principles: [
+        { rule: "Status first", why: "Owners glance between other work" },
+        { rule: "One click to fix", why: "Failures should take seconds, not minutes" },
+        { rule: "Large and calm", why: "Lena is over 40 and often on a small laptop" },
+      ],
+      priorities: [{ id: "FR-01", moscow: "must" }, { id: "FR-02", moscow: "must" }, { id: "FR-03", moscow: "should" }],
+      concepts: [
+        { name: "Status board", idea: "The overview leads with sent, failed and pending counts, with the failed ones one click away.", pros: "Failures can't be missed", cons: "Less room for stats" },
+        { name: "Inbox", idea: "Receipts as an email-style inbox, newest first.", pros: "Familiar", cons: "Failures get buried" },
+      ],
+      chosen: "Status board",
+      why_chosen: "Missing a failed receipt is the main pain, so failures must be the first thing owners see.",
+    },
+    structure: {
+      nav: proto.screens.filter((x) => x.id !== "receipt").map((x) => x.title),
+      screens: proto.screens.map((x) => ({ ...x, nav: x.id !== "receipt", covers: x.id === "settings" ? ["FR-01"] : x.id === "receipt" ? ["FR-02"] : x.id === "receipts" ? ["FR-03"] : [] })),
+      objects: [
+        { name: "Receipt", fields: ["number", "customer email", "amount", "status", "sent at"], relations: ["belongs to a payment"], states: ["pending", "sent", "failed", "delivered"] },
+        { name: "Receipt settings", fields: ["on", "logo", "languages", "reply-to"], relations: ["one per merchant"], states: ["off", "on"] },
+      ],
+      flows: [
+        { task: "Turn on receipts", steps: [{ step: "Sees 'Receipts are off'", screen: "overview" }, { step: "Adds logo, checks preview, turns on", screen: "settings" }] },
+        { task: "Fix a failed receipt", steps: [{ step: "Sees '2 failed'", screen: id("Overview") }, { step: "Filters to failed", screen: "receipts" }, { step: "Corrects the email and re-sends", screen: "receipt" }] },
+      ],
+      interactions: [
+        { pattern: "confirm", screen: "receipt", how: "Re-sending says who gets the email before it goes." },
+        { pattern: "filter", screen: "receipts", how: "Status chips: all, failed, pending." },
+        { pattern: "onboarding", screen: "overview", how: "When receipts are off, the overview explains and links to settings." },
+      ],
+    },
+    screens: [
+      { id: "overview", title: "Overview", job: proto.screens[0].job, notes: n("overview", "Lena", ["Sees 'Receipts are off'", "Sees '2 failed'"], ["miller"]), checks: [ok("One primary button", "1 primary button(s) in the code"), { check: "At most 7 fields at once", ok: true, detail: "0 input field(s)", severity: "medium" }, ok("No small text (large text needed)", "none")] },
+      { id: "settings", title: "Receipt settings", job: proto.screens[1].job, notes: n("settings", "Lena", ["Adds logo, checks preview, turns on"]), checks: [ok("One primary button", "1 primary button(s) in the code"), { check: "At most 7 fields at once", ok: true, detail: "4 input field(s)", severity: "medium" }, ok("No small text (large text needed)", "none")] },
+      { id: "payments", title: "Payments", job: proto.screens[2].job, notes: n("payments", "Omar", [], ["miller"]), checks: [ok("One primary button", "1 primary button(s) in the code"), { check: "At most 7 fields at once", ok: true, detail: "1 input field(s)", severity: "medium" }, ok("No small text (large text needed)", "none")] },
+      { id: "receipts", title: "Receipts", job: proto.screens[3].job, notes: n("receipts", "Omar", ["Filters to failed"]), checks: [ok("One primary button", "0 primary button(s) in the code"), { check: "At most 7 fields at once", ok: true, detail: "1 input field(s)", severity: "medium" }, ok("No small text (large text needed)", "none")] },
+      { id: "receipt", title: "Receipt", job: proto.screens[4].job, notes: n("receipt", "Lena", ["Corrects the email and re-sends"]), checks: [ok("One primary button", "1 primary button(s) in the code"), { check: "At most 7 fields at once", ok: true, detail: "1 input field(s)", severity: "medium" }, ok("A way back", "found"), ok("No small text (large text needed)", "none")] },
+    ],
+    contrast: [
+      { check: "Text on background", ok: true, detail: "17.85:1 (needs 4.5:1)", severity: "high" },
+      { check: "White text on the brand colour (buttons)", ok: true, detail: "6.29:1 (needs 4.5:1)", severity: "high" },
+      { check: "Brand colour on background (links)", ok: true, detail: "6.29:1 (needs 4.5:1)", severity: "high" },
+    ],
+    targets: { large_text: true, tap_px: 44, contrast: "AA" },
+    review: {
+      score: 84,
+      summary: "Failures are impossible to miss and quick to fix. The receipt screen was sent back once: it now asks before re-sending. Add a short help link on settings.",
+      heuristics: [
+        ["Visibility of system status", 5, "Counts and badges show every receipt's state."],
+        ["Match with the real world", 5, "Shop words throughout."],
+        ["User control and freedom", 4, "Re-send asks first; no undo after turning off."],
+        ["Consistency and standards", 4, ""],
+        ["Error prevention", 4, "Email checked before re-sending."],
+        ["Recognition rather than recall", 4, "Filters show what's selected."],
+        ["Flexibility and efficiency", 4, "No bulk re-send yet."],
+        ["Aesthetic and minimalist design", 5, ""],
+        ["Help users recover from errors", 4, "Bounce reasons in plain words."],
+        ["Help and documentation", 3, "Empty states explain; no help link."],
+      ].map(([name, score, note], i) => ({ id: i + 1, name: name as string, score: score as number, note: note as string })),
+      laws: [{ law: "fitts", ok: true, note: "Main buttons are large and near their content." }, { law: "hick", ok: true, note: "Three status filters." }, { law: "von-restorff", ok: true, note: "Only failures are red." }],
+      walkthroughs: [{ task: "Turn on receipts", passes: true }, { task: "Fix a failed receipt", passes: true }],
+      issues: [{ screen: "settings", rule: "help and documentation", severity: "medium", problem: "No help for what a reply-to address is.", fix: "Add a hint under the field: 'Customers' replies go here.'" }],
+    },
+    handoff: {
+      decisions: [
+        { decision: "Overview layout", options: ["Status board", "Inbox"], chosen: "Status board", why: "Failures must be seen first." },
+        { decision: "Re-sending", options: ["Ask first", "Undo toast"], chosen: "Ask first", why: "An email can't be unsent." },
+      ],
+      dev_notes: ["Re-sending is limited to once a minute per receipt.", "Show only the last 4 card digits anywhere a receipt appears.", "Logo uploads over 1 MB are shrunk on the device before upload."],
+      components: [{ component: "Badge", where: "Receipts: status", note: "failed uses destructive" }, { component: "Switch", where: "Settings: receipts on", note: "" }],
+      ds_gaps: [{ need: "An email preview frame", why: "Settings shows a live receipt preview; built from Card for now." }],
+      test_plan: [
+        { task: "Turn on receipts", persona: "Lena", success: "Turns receipts on with her logo in under 2 minutes", measure: "Task success" },
+        { task: "Fix a failed receipt", persona: "Lena", success: "Corrects and re-sends in under 30 s", measure: "Time on task" },
+      ],
+      analytics: [
+        { event: "receipts_turned_on", when: "Receipts are switched on", measure: "Task success" },
+        { event: "receipt_resent", when: "A failed receipt is re-sent", measure: "Time on task" },
+        { event: "receipt_failed", when: "A receipt fails to deliver", measure: "Error rate" },
+      ],
+    },
+    trace: [
+      { id: "FR-01", priority: "P1", text: "Turn receipts on with a logo", screens: ["Receipt settings"], journeys: ["Turn on receipts"], tests: ["Turn on receipts"] },
+      { id: "FR-02", priority: "P1", text: "Re-send a failed receipt", screens: ["Receipt"], journeys: ["Fix a failed receipt"], tests: ["Fix a failed receipt"] },
+      { id: "FR-03", priority: "P2", text: "Find any receipt", screens: ["Receipts"], journeys: ["Fix a failed receipt"], tests: ["Fix a failed receipt"] },
     ],
   };
 }

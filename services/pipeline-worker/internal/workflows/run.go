@@ -55,7 +55,7 @@ var RunStages = []StageDef{
 	{Number: 1, Key: "prd", Name: "PRD", Agent: "prd-reviewer", Role: "pm", Deps: []int{0}, Template: "prd",
 		PrepareTitle: "Reading the MRD", FinishTitle: "Review and product readiness"},
 	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "design-lead", Deps: []int{1}, Template: "design",
-		PrepareTitle: "Planning the screens", FinishTitle: "Putting it together and checking"},
+		PrepareTitle: "Design readiness", FinishTitle: "Putting it together and writing the design document"},
 	{Number: 3, Key: "architecture", Name: "Architecture", Agent: "architect", Role: "tech-lead", Deps: []int{1, 2}},
 	{Number: 4, Key: "breakdown", Name: "Breakdown", Agent: "planning-agent", Role: "pm", Deps: []int{1, 2, 3}},
 	{Number: 5, Key: "discovery", Name: "Service discovery", Agent: "catalog-agent", Role: "tech-lead", Deps: []int{3, 4}, Gate: "auto"},
