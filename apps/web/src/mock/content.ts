@@ -11,6 +11,8 @@ import type {
   DeployOutput,
   DesignOutput,
   DesignPack,
+  LeanBriefOutput,
+  LeanSpecOutput,
   DiscoveryOutput,
   FixOutput,
   Insights,
@@ -901,5 +903,146 @@ export function designPackFor(title: string): DesignPack {
       { id: "FR-02", priority: "P1", text: "Re-send a failed receipt", screens: ["Receipt"], journeys: ["Fix a failed receipt"], tests: ["Fix a failed receipt"] },
       { id: "FR-03", priority: "P2", text: "Find any receipt", screens: ["Receipts"], journeys: ["Fix a failed receipt"], tests: ["Fix a failed receipt"] },
     ],
+  };
+}
+
+// ---------- Lean flow (docs/plans/lean-flow.md): the one-page brief and spec, as the real steps write them ----------
+
+export function leanBriefFor(title: string, idea: string): LeanBriefOutput {
+  const fields = {
+    title,
+    problem: idea.trim().length > 30 ? idea.trim().slice(0, 280) : "Gym-goers lose motivation after a few weeks because nothing shows their progress or nudges them back.",
+    who: "People who train at a gym 2 to 4 times a week and carry their phone there",
+    why_now: "Gyms see record sign-ups each January, and most new members stop going by March.",
+    alternatives: ["Notes app", "Paper log", "Nothing"],
+    success: "500 people log at least 8 workouts in their first month, within 3 months of launch",
+    riskiest_assumption: "People will log a workout on their phone between sets instead of after the session.",
+    guesses: ["why_now", "alternatives", "success"],
+  };
+  const g = new Set(fields.guesses);
+  const mark = (k: string) => (g.has(k) ? " _(guess)_" : "");
+  const brief = `# ${title}\n\n**Problem.**${mark("problem")} ${fields.problem}\n\n**Who has it.**${mark("who")} ${fields.who}\n\n**Why now.**${mark("why_now")} ${fields.why_now}\n\n**What they use today.**${mark("alternatives")}\n${fields.alternatives.map((a) => `- ${a}`).join("\n")}\n\n**Success looks like.**${mark("success")} ${fields.success}\n\n**Riskiest assumption.** ${fields.riskiest_assumption}\n`;
+  const slides = [`# ${title}\n\n${fields.problem}`, `## Who has it\n\n${fields.who}\n\n## Why now\n\n${fields.why_now}`, `## What they use today\n\n${fields.alternatives.map((a) => `- ${a}`).join("\n")}`, `## Success\n\n${fields.success}\n\n## Riskiest assumption\n\n${fields.riskiest_assumption}`].join("\n\n---\n\n");
+  return { title, fields, brief, slides, guesses: fields.guesses };
+}
+
+export function leanSpecFor(title: string, v: number): LeanSpecOutput {
+  const crit = (given: string, when: string, then: string) => ({ given, when, then });
+  const stories: LeanSpecOutput["stories"] = [
+    { id: "US-1", epic: null, as_a: "regular gym-goer", i_can: "log a workout in a few taps", so_that: "keeping a record doesn't interrupt my training", priority: "must", goals: ["G-2"], criteria: [crit("I am at the gym", "I log today's workout", "it is saved with today's date"), crit("I have no signal", "I log a workout", "it is saved and syncs later")] },
+    { id: "US-2", epic: null, as_a: "regular gym-goer", i_can: "see my current streak", so_that: "I feel my progress and want to keep it going", priority: "must", goals: ["G-1"], criteria: [crit("I logged a workout on each of the last 3 days", "I open my progress", "I see a 3-day streak")] },
+    { id: "US-3", epic: null, as_a: "regular gym-goer", i_can: "get a gentle nudge after I miss my usual day", so_that: "I come back before the habit breaks", priority: "should", goals: ["G-1"], criteria: [crit("I usually train on Mondays and didn't log this Monday", "it is Tuesday morning", "I get one reminder, and no more that week")] },
+  ];
+  const nfr = { users_at_launch: 500, users_in_a_year: v > 1 ? 50000 : 5000, peak_requests_per_second: v > 1 ? 50 : 5, data_sensitivity: "health", uptime_percent: 99, regions: ["UK"], other: ["Logging works without signal and syncs later"], guesses: v > 1 ? ["uptime_percent"] : ["users_at_launch", "users_in_a_year", "peak_requests_per_second", "uptime_percent"] };
+  const goals = [
+    { id: "G-1", text: "New users build a habit", measure: "Users who log 8+ workouts in their first month", target: "40% of sign-ups" },
+    { id: "G-2", text: "Logging is quick", measure: "Median time to log a workout", target: "under 20 seconds" },
+  ];
+  const scope = { out_of_scope: ["Social sharing and friends", "Workout plans and coaching", "Wearable integrations"], open_questions: ["Should a rest day break the streak?"], risks: ["People forget to log at the gym, so streaks feel unfair"] };
+  const users = [{ name: "Regular gym-goer", need: "See progress and get nudged back after missing a session" }];
+  const prd = [
+    `# ${title}`, "", "## Users", ...users.map((u) => `- **${u.name}**: ${u.need}`), "", "## Goals", ...goals.map((g) => `- **${g.id}** ${g.text}: ${g.measure}, target ${g.target}`),
+    "", "## User stories", ...stories.flatMap((x) => [`- **${x.id}** [${x.priority}] As ${x.as_a}, I can ${x.i_can}, so that ${x.so_that}.`, ...x.criteria.map((c) => `  - Given ${c.given}, when ${c.when}, then ${c.then}.`)]),
+    "", "## Non-functional requirements", `- Users at launch: ${nfr.users_at_launch}`, `- Users in a year: ${nfr.users_in_a_year}`, `- Peak load: ${nfr.peak_requests_per_second} requests per second`, `- Data sensitivity: ${nfr.data_sensitivity}`, `- Uptime: ${nfr.uptime_percent}%`, `- Regions: ${nfr.regions.join(", ")}`,
+    "", "## Out of scope", ...scope.out_of_scope.map((x) => `- ${x}`), "", "## Open questions", ...scope.open_questions.map((x) => `- ${x}`),
+  ].join("\n");
+  return {
+    flow: "lean", title, users, goals, epics: [], stories, nfr, scope,
+    requirements: stories.map((x) => ({ id: x.id, priority: { must: "P1", should: "P2", could: "P3" }[x.priority], text: `As ${x.as_a}, I can ${x.i_can}` })),
+    prd, words: prd.split(/\s+/).length,
+  };
+}
+
+const LEAN_SQL = `CREATE TABLE users (
+  id uuid PRIMARY KEY,
+  usual_days smallint[] NOT NULL DEFAULT '{}',
+  created_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE TABLE workouts (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id),
+  done_on date NOT NULL,
+  synced_at timestamptz
+);
+CREATE INDEX workouts_user_day ON workouts (user_id, done_on);
+CREATE TABLE nudges (
+  id uuid PRIMARY KEY,
+  user_id uuid NOT NULL REFERENCES users (id),
+  week date NOT NULL,
+  sent_at timestamptz NOT NULL DEFAULT now()
+);`;
+
+const LEAN_OPENAPI = `openapi: 3.0.3
+info:
+  title: Workout streaks
+  version: 0.1.0
+paths:
+  /workouts:
+    post:
+      summary: Log a workout (works offline; the app syncs later)
+      x-tables: [workouts]
+      responses:
+        "201": { description: Logged }
+  /streak:
+    get:
+      summary: The current streak in days
+      x-tables: [workouts]
+      responses:
+        "200": { description: The streak }
+  /nudges/run:
+    post:
+      summary: Send this week's nudges to people who missed their usual day
+      x-tables: [users, workouts, nudges]
+      responses:
+        "202": { description: Started }
+`;
+
+export function leanArchitectureFor(title: string): ArchitectureOutput {
+  const parts = [
+    { id: "app", label: "Mobile web app", kind: "client" as const, change: "new" as const, note: "Saves workouts offline" },
+    { id: "api", label: "API service", kind: "service" as const, change: "new" as const, note: "Logs workouts, works out streaks" },
+    { id: "db", label: "PostgreSQL", kind: "store" as const, change: "new" as const, note: "" },
+    { id: "push", label: "Push notifications", kind: "external" as const, change: "new" as const, note: "Sends the nudge" },
+  ];
+  return {
+    flow: "lean",
+    doc: `# ${title}: how it's built\n\nBuilt with **node**. About **$25 a month**: a small container and a starter PostgreSQL.\n\n## Decisions\n- **One service and one database.** A single Node service with PostgreSQL. _Why:_ 500 users at launch and 5 requests a second need nothing more.\n- **Offline first in the app.** Workouts are saved on the phone and synced. _Why:_ gyms often have no signal.`,
+    runtime: "node",
+    architecture: { nodes: parts, edges: [{ from: "app", to: "api", label: "HTTPS JSON", change: "new" }, { from: "api", to: "db", label: "SQL", change: "new" }, { from: "api", to: "push", label: "nudge", change: "new" }] },
+    decisions: [
+      { id: "D-1", title: "One service and one database", status: "proposed", context: "500 users at launch and 5 requests a second need nothing more.", decision: "A single Node service with PostgreSQL.", consequences: [] },
+      { id: "D-2", title: "Offline first in the app", status: "proposed", context: "Gyms often have no signal.", decision: "Workouts are saved on the phone and synced.", consequences: [] },
+    ],
+    api_changes: [
+      { service: "api", method: "POST", path: "/workouts", summary: "Log a workout", change: "new" },
+      { service: "api", method: "GET", path: "/streak", summary: "The current streak in days", change: "new" },
+      { service: "api", method: "POST", path: "/nudges/run", summary: "Send this week's nudges", change: "new" },
+    ],
+    data_model: [
+      { name: "users", change: "new", fields: ["id", "usual_days", "created_at"] },
+      { name: "workouts", change: "new", fields: ["id", "user_id", "done_on", "synced_at"] },
+      { name: "nudges", change: "new", fields: ["id", "user_id", "week", "sent_at"] },
+    ],
+    goal_map: [],
+    contracts: { schema_sql: LEAN_SQL, openapi_yaml: LEAN_OPENAPI, migration: "migrations/20261231120000_init.sql", story_endpoints: [{ story: "US-1", endpoints: ["POST /workouts"] }, { story: "US-2", endpoints: ["GET /streak"] }, { story: "US-3", endpoints: ["POST /nudges/run"] }] },
+    additions: [],
+    flows: [{ story: "US-1", parts: ["app", "api", "db"] }, { story: "US-2", parts: ["app", "api", "db"] }, { story: "US-3", parts: ["api", "db", "push"] }],
+    cost: { monthly_usd: 25, note: "A small container and a starter PostgreSQL" },
+  };
+}
+
+export function leanStoriesFor(): BreakdownOutput {
+  const spec = leanSpecFor("", 1);
+  const us = (id: string) => spec.stories.find((s) => s.id === id)!;
+  const crit = (id: string, k: number) => { const c = us(id).criteria[k - 1]; return `${id}.${k}: Given ${c.given}, when ${c.when}, then ${c.then}`; };
+  const line = (id: string) => `As ${us(id).as_a}, I can ${us(id).i_can}, so that ${us(id).so_that}`;
+  return {
+    stories: [
+      { id: "S-1", title: "Log a workout, offline too", user_story: line("US-1"), acceptance: [crit("US-1", 1), crit("US-1", 2)], size: "M", requirement_refs: ["US-1"], depends_on: [], kind: "full", endpoints: ["POST /workouts"], tables: ["users", "workouts"] },
+      { id: "S-2", title: "Show the current streak", user_story: line("US-2"), acceptance: [crit("US-2", 1)], size: "S", requirement_refs: ["US-2"], depends_on: ["S-1"], kind: "full", endpoints: ["GET /streak"], tables: [] },
+      { id: "S-3", title: "Nudge after a missed usual day", user_story: line("US-3"), acceptance: [crit("US-3", 1)], size: "M", requirement_refs: ["US-3"], depends_on: ["S-1"], kind: "full", endpoints: ["POST /nudges/run"], tables: ["nudges"] },
+    ],
+    order: ["S-1", "S-2", "S-3"],
+    coverage: { criteria: 4, covered: 4 },
   };
 }

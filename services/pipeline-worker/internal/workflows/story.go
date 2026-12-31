@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"go.temporal.io/sdk/temporal"
@@ -39,7 +40,7 @@ func StoryWorkflow(ctx workflow.Context, in StoryInput) (string, error) {
 	run.Mode, run.PauseAfter, run.State = in.Mode, in.Pause, in.State
 	e := newEngine(ctx, run)
 	e.story = in.StoryID
-	e.stages = slices.Clone(StoryStages)
+	e.stages = slices.Clone(storyStagesFor(run.Flow))
 	if in.State == nil {
 		e.st.Mode, e.st.PauseAfter, e.st.Paused = in.Mode, in.Pause, in.Paused
 		if e.st.Mode == "" {
@@ -193,6 +194,8 @@ func (e *engine) prepareBox(def StageDef, ss *StageState) (json.RawMessage, erro
 			title = s.ID + ": " + s.Title
 		}
 	}
+	// A pull request's title isn't Markdown, but an @ in it still notifies people.
+	title = strings.ReplaceAll(strings.Join(strings.Fields(title), " "), "@", "@\u200b")
 	prev := e.st.Box
 	var box activities.BoxInfo
 	if err := workflow.ExecuteActivity(e.boxes, e.code.PrepareBox, activities.PrepareBoxInput{
@@ -207,7 +210,15 @@ func (e *engine) prepareBox(def StageDef, ss *StageState) (json.RawMessage, erro
 		box.Branch, box.PR, box.Attempt = prev.Branch, prev.PR, prev.Attempt
 		e.st.Box = &box
 	} else if def.Number == 12 {
-		body := fmt.Sprintf("Proposed by Shipyard for run %q, story %s. Review it before merging: Shipyard never merges.", e.in.Title, title)
+		body := fmt.Sprintf("Proposed by Shipyard for run \"%s\", story %s. Review it before merging: Shipyard never merges.", Plain(e.in.Title), Plain(title))
+		if e.in.Flow == Lean {
+			// Lean opens the pull request once, at the end, with a description written in code from the results.
+			all, err := e.loadInputs(StageDef{Number: 12, Deps: prStageDeps})
+			if err != nil {
+				return nil, err
+			}
+			body = PRDescription(e.in.Title, e.in.RunID, e.story, all.Stages, box.SHA)
+		}
 		if err := workflow.ExecuteActivity(e.boxes, e.code.FinishCode, activities.FinishCodeInput{
 			RunID: e.in.RunID, StoryID: e.story, Info: box, Attempt: ss.Version + 1, Title: title, Body: body,
 		}).Get(e.ctx, &box); err != nil {

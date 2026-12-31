@@ -54,6 +54,7 @@ func storyHarness(t *testing.T) (*harness, *boxLog) {
 		out := in.Info
 		out.Note = "kept with the run"
 		if h.withPR {
+			out.GitHub, out.Owner, out.Name = true, "arun", "fitness"
 			out.Branch, out.Attempt = "shipyard/s-1-r1-v1", in.Attempt
 			out.PR = &gitbroker.PullRequest{Number: 7, URL: "https://github.com/arun/fitness/pull/7", Branch: out.Branch}
 		}
@@ -180,4 +181,112 @@ func TestARetryAtCIAndMergeKeepsThePullRequestAlreadyOpened(t *testing.T) {
 	var box activities.BoxInfo
 	require.NoError(t, json.Unmarshal(h.agentRuns[12][1].Inputs.Box, &box))
 	require.Equal(t, 7, box.PR.Number)
+}
+
+func TestALeanStoryWritesItsCodeAsStepsInItsBox(t *testing.T) {
+	h, log := storyHarness(t)
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", Title: "t", StartFrom: "idea", Brief: "b", Mode: Autopilot, Flow: Lean})
+	require.Equal(t, "completed", h.result())
+	var code []StepInput
+	for _, s := range h.sections {
+		if s.Stage == 8 {
+			code = append(code, s)
+		}
+	}
+	require.Len(t, code, 4, "two steps for each of the two stories")
+	for _, s := range code {
+		require.Equal(t, "code", s.Template)
+		require.Equal(t, Lean, s.Inputs.Flow, "the steps know the run is lean")
+		var box activities.BoxInfo
+		require.NoError(t, json.Unmarshal(s.Inputs.Box, &box), "the steps get the story's box")
+		require.Equal(t, "sbx-"+s.StoryID, box.ID)
+	}
+	require.Equal(t, []string{"S-1", "S-1", "S-2", "S-2"}, []string{code[0].StoryID, code[1].StoryID, code[2].StoryID, code[3].StoryID})
+	require.Len(t, log.saved, 10, "the code's files are saved after the stage, as before")
+}
+
+func TestALeanStoryMovesOnWhenItsPullRequestMergesOnGitHub(t *testing.T) {
+	h, _ := storyHarness(t)
+	h.withPR = true
+	h.inputs = activities.Inputs{Title: "t", Stages: map[int]json.RawMessage{
+		4: json.RawMessage(`{"stories":[{"id":"S-1","title":"List"}]}`), 5: json.RawMessage(`{"repo":"arun/fitness","runtime":"node"}`),
+	}}
+	var c *activities.Code
+	asked := 0
+	h.env.OnActivity(c.PRState, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.PRStateInput) (gitbroker.PRState, error) {
+		asked++
+		require.Equal(t, activities.PRStateInput{Owner: "arun", Name: "fitness", Number: 7}, in)
+		if asked < 3 {
+			return gitbroker.PRState{State: "open", Branch: "shipyard/s-1-r1-v1"}, nil
+		}
+		return gitbroker.PRState{State: "merged", Branch: "shipyard/s-1-r1-v1"}, nil
+	})
+	in := RunInput{RunID: "r1", Title: "t", StartFrom: "prd", PRD: "# p", Mode: "custom", PauseAfter: []int{12}, Flow: Lean}
+	h.env.ExecuteWorkflow(RunWorkflow, in)
+	require.Equal(t, "completed", h.result(), "nobody approved in Shipyard: the merge on GitHub was enough")
+	require.Equal(t, 3, asked, "asked GitHub every few minutes until it merged")
+	var merge activities.ApproveVersionInput
+	for _, a := range h.approved {
+		if a.Stage == 12 {
+			merge = a
+		}
+	}
+	require.Equal(t, "github", merge.User)
+}
+
+func TestALeanStoryStopsWhenItsPullRequestIsClosedWithoutMerging(t *testing.T) {
+	h, _ := storyHarness(t)
+	h.withPR = true
+	h.inputs = activities.Inputs{Title: "t", Stages: map[int]json.RawMessage{
+		4: json.RawMessage(`{"stories":[{"id":"S-1","title":"List"}]}`), 5: json.RawMessage(`{"repo":"arun/fitness","runtime":"node"}`),
+	}}
+	var c *activities.Code
+	h.env.OnActivity(c.PRState, mock.Anything, mock.Anything).Return(gitbroker.PRState{State: "closed", Branch: "shipyard/s-1-r1-v1"}, nil)
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", Title: "t", StartFrom: "prd", PRD: "# p", Mode: "custom", PauseAfter: []int{12}, Flow: Lean})
+	require.Equal(t, "rejected", h.result())
+}
+
+func TestABugRunGoesStraightToItsBugStory(t *testing.T) {
+	h, _ := storyHarness(t)
+	h.inputs = activities.Inputs{Title: "t", Stages: map[int]json.RawMessage{
+		4: json.RawMessage(`{"stories":[{"id":"B-1","title":"Fix: totals wrong"}],"order":["B-1"]}`), 5: json.RawMessage(`{"repo":"arun/fitness","runtime":"node"}`),
+	}}
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", Title: "Bug: totals", StartFrom: StartBug, Brief: "What happened: x", Mode: Autopilot, Flow: Lean})
+	require.Equal(t, "completed", h.result())
+	for n := range 6 {
+		require.Empty(t, h.agentRuns[n], "stage %d was done before the bug run started", n)
+	}
+	var code []StepInput
+	for _, sc := range h.sections {
+		if sc.Stage == 8 {
+			code = append(code, sc)
+		}
+	}
+	require.NotEmpty(t, code, "the bug story is built")
+	require.Equal(t, "B-1", code[0].StoryID)
+}
+
+func TestEvenInAutopilotALeanStoryWaitsForItsMergeOnGitHub(t *testing.T) {
+	h, _ := storyHarness(t)
+	h.withPR = true
+	h.inputs = activities.Inputs{Title: "t", Stages: map[int]json.RawMessage{
+		4: json.RawMessage(`{"stories":[{"id":"S-1","title":"List"}]}`), 5: json.RawMessage(`{"repo":"arun/fitness","runtime":"node"}`),
+	}}
+	var c *activities.Code
+	asked := 0
+	h.env.OnActivity(c.PRState, mock.Anything, mock.Anything).Return(func(context.Context, activities.PRStateInput) (gitbroker.PRState, error) {
+		asked++
+		if asked < 2 {
+			return gitbroker.PRState{State: "open", Branch: "shipyard/s-1-r1-v1"}, nil
+		}
+		return gitbroker.PRState{State: "merged", Branch: "shipyard/s-1-r1-v1"}, nil
+	})
+	h.env.ExecuteWorkflow(RunWorkflow, RunInput{RunID: "r1", Title: "t", StartFrom: "prd", PRD: "# p", Mode: Autopilot, Flow: Lean})
+	require.Equal(t, "completed", h.result())
+	require.Equal(t, 2, asked, "autopilot doesn't count as merging: it waited for GitHub")
+	for _, a := range h.approved {
+		if a.Stage == 12 {
+			require.Equal(t, "github", a.User)
+		}
+	}
 }

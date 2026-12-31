@@ -86,6 +86,8 @@ type Run struct {
 	CreatedAt    time.Time `json:"created_at"`
 	CostUSD      float64   `json:"cost_usd"`
 	ProductID    string    `json:"product_id"`
+	// Flow is lean (the 5 stages people see, 5 approvals) or full (every stage and document).
+	Flow string `json:"flow"`
 	// Scope is what the run is (kind), the company goal it serves, its markets and where it came from; nil for older
 	// runs, which read as features.
 	Scope json.RawMessage `json:"scope,omitempty"`
@@ -171,6 +173,7 @@ type Approval struct {
 	ID        string     `json:"id"`
 	RunID     string     `json:"run_id"`
 	RunTitle  string     `json:"run_title"`
+	RunFlow   string     `json:"run_flow"` // lean or full: the stage names people see
 	StoryID   string     `json:"story_id"`
 	Stage     int        `json:"stage"`
 	Kind      string     `json:"kind"`
@@ -186,10 +189,28 @@ type Approval struct {
 
 type NewRun struct {
 	ID, Title, StartFrom, Brief, PRD, Mode, User string
+	Flow                                         string // lean or full
 	PauseAfter                                   []int
 	ProductID                                    string
 	Product                                      json.RawMessage // snapshot; nil for a run without a product
 	Scope                                        json.RawMessage // kind, goal, markets, origin
+}
+
+// LeanStageNames are the same stages as the lean flow names them: people see them grouped as Idea, Spec, Design,
+// Build (3 to 11) and Ship (12 to 14).
+var LeanStageNames = []string{"Idea", "Spec", "Design", "Architecture", "Technical stories", "Repository", "Readiness",
+	"Starting point and fixes", "Code", "Unit tests", "QA", "Security and review", "Pull request and merge",
+	"Preview and production", "Verify"}
+
+// StageName is stage n's name in a flow.
+func StageName(flow string, n int) string {
+	if n < 0 || n >= len(StageNames) {
+		return ""
+	}
+	if flow == "lean" {
+		return LeanStageNames[n]
+	}
+	return StageNames[n]
 }
 
 // StageNames are stage 0 (MRD, optional) and the 14 stages, in order.
@@ -198,12 +219,12 @@ var StageNames = []string{"MRD", "PRD", "Design", "Architecture", "Breakdown", "
 
 type Store struct{ Pool *pgxpool.Pool }
 
-const runCols = `id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd, product_id, scope`
+const runCols = `id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd, product_id, scope, flow`
 
 func scanRun(row pgx.Row, extra ...any) (Run, error) {
 	var r Run
 	var scope []byte
-	dest := append([]any{&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.StartFrom, &r.Mode, &r.PauseAfter, &r.Paused, &r.CreatedBy, &r.CreatedAt, &r.CostUSD, &r.ProductID, &scope}, extra...)
+	dest := append([]any{&r.ID, &r.Title, &r.Status, &r.CurrentStage, &r.StartFrom, &r.Mode, &r.PauseAfter, &r.Paused, &r.CreatedBy, &r.CreatedAt, &r.CostUSD, &r.ProductID, &scope, &r.Flow}, extra...)
 	err := row.Scan(dest...)
 	if len(scope) > 0 {
 		r.Scope = scope
@@ -217,13 +238,62 @@ func (s *Store) CreateRun(ctx context.Context, n NewRun) (Run, error) {
 		pa = []int{}
 	}
 	first := 1
-	if n.StartFrom == "idea" {
+	switch n.StartFrom {
+	case "idea":
 		first = 0
+	case "bug":
+		first = 6 // stages 0 to 5 are copied from the feature
 	}
 	return scanRun(s.Pool.QueryRow(ctx, `
-		INSERT INTO runs (id, title, prd, brief, start_from, mode, pause_after, status, current_stage, created_by, product_id, product, scope)
-		VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10,$11,$12) RETURNING `+runCols,
-		n.ID, n.Title, n.PRD, n.Brief, n.StartFrom, n.Mode, pa, first, n.User, n.ProductID, nullJSON(n.Product), nullJSON(n.Scope)))
+		INSERT INTO runs (id, title, prd, brief, start_from, mode, pause_after, status, current_stage, created_by, product_id, product, scope, flow)
+		VALUES ($1,$2,$3,$4,$5,$6,$7,'running',$8,$9,$10,$11,$12,$13) RETURNING `+runCols,
+		n.ID, n.Title, n.PRD, n.Brief, n.StartFrom, n.Mode, pa, first, n.User, n.ProductID, nullJSON(n.Product), nullJSON(n.Scope), flowOr(n.Flow)))
+}
+
+// Seed is a stage a new run starts with already done: a bug run's architecture, story and repository, copied from
+// the run it reports a bug in. Output nil means the stage is skipped.
+type Seed struct {
+	Number  int
+	Name    string
+	Output  json.RawMessage
+	Summary string
+}
+
+// SeedStages writes stages a run starts with, each approved as version 1 by user (or skipped), in one transaction.
+func (s *Store) SeedStages(ctx context.Context, runID, user string, seeds []Seed) error {
+	tx, err := s.Pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, sd := range seeds {
+		if sd.Output == nil {
+			if _, err := tx.Exec(ctx, `INSERT INTO stages (run_id, story_id, number, name, status) VALUES ($1,'',$2,$3,'skipped')
+				ON CONFLICT (run_id, story_id, number) DO UPDATE SET status='skipped'`, runID, sd.Number, sd.Name); err != nil {
+				return err
+			}
+			continue
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO stage_versions (run_id, story_id, stage, version, source, output, summary, created_by)
+			VALUES ($1,'',$2,1,'human',$3,$4,$5)`, runID, sd.Number, []byte(sd.Output), sd.Summary, user); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO stages (run_id, story_id, number, name, status, output, summary, current_version, approved_version, finished_at)
+			VALUES ($1,'',$2,$3,'done',$4,$5,1,1,now())
+			ON CONFLICT (run_id, story_id, number) DO UPDATE SET status='done', output=EXCLUDED.output, summary=EXCLUDED.summary,
+				current_version=1, approved_version=1, finished_at=now()`, runID, sd.Number, sd.Name, []byte(sd.Output), sd.Summary); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
+}
+
+// flowOr is the flow to store: lean or full, full when unset (the column's default for older runs).
+func flowOr(f string) string {
+	if f == "lean" {
+		return "lean"
+	}
+	return "full"
 }
 
 // nullJSON stores an empty snapshot as SQL NULL.
@@ -295,7 +365,8 @@ func (s *Store) GetRun(ctx context.Context, id string) (RunDetail, error) {
 		byNum[st.Number] = st
 	}
 	// Always return all 15 stages so the UI can draw the strip.
-	for i, name := range StageNames {
+	for i := range StageNames {
+		name := StageName(r.Flow, i)
 		if st, ok := byNum[i]; ok {
 			st.Name = name
 			d.Stages = append(d.Stages, st)
@@ -322,7 +393,11 @@ func (s *Store) GetStage(ctx context.Context, runID, storyID string, number int)
 	} else if err != nil {
 		return d, err
 	}
-	st.Name = StageNames[number]
+	var flow string
+	if err := s.Pool.QueryRow(ctx, `SELECT flow FROM runs WHERE id=$1`, runID).Scan(&flow); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return d, err
+	}
+	st.Name = StageName(flow, number)
 	d.Stage = st
 
 	rows, err := s.Pool.Query(ctx, `SELECT version, source, summary, agent, model, cost_usd, latency_ms, reason, created_by, created_at
@@ -428,11 +503,11 @@ func (s *Store) DeleteEvent(ctx context.Context, id int64) error {
 	return err
 }
 
-const approvalCols = `a.id, a.run_id, r.title, a.story_id, a.stage, a.kind, a.role, a.version, a.status, a.summary, a.decided_by, a.reason, a.created_at, a.decided_at`
+const approvalCols = `a.id, a.run_id, r.title, r.flow, a.story_id, a.stage, a.kind, a.role, a.version, a.status, a.summary, a.decided_by, a.reason, a.created_at, a.decided_at`
 
 func scanApproval(row pgx.Row) (Approval, error) {
 	var a Approval
-	err := row.Scan(&a.ID, &a.RunID, &a.RunTitle, &a.StoryID, &a.Stage, &a.Kind, &a.Role, &a.Version, &a.Status, &a.Summary, &a.DecidedBy, &a.Reason, &a.CreatedAt, &a.DecidedAt)
+	err := row.Scan(&a.ID, &a.RunID, &a.RunTitle, &a.RunFlow, &a.StoryID, &a.Stage, &a.Kind, &a.Role, &a.Version, &a.Status, &a.Summary, &a.DecidedBy, &a.Reason, &a.CreatedAt, &a.DecidedAt)
 	return a, err
 }
 func (s *Store) Inbox(ctx context.Context) ([]Approval, error) {

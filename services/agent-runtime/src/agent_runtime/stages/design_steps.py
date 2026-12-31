@@ -76,9 +76,10 @@ def _prd_output(inp: StageInput) -> dict:
 
 
 def prd_requirements(prd: dict) -> list[dict]:
-    """The PRD's functional requirements (id, priority, text); empty for a PRD without sections."""
+    """The PRD's functional requirements (id, priority, text): a full PRD's requirements section, or a lean spec's
+    `requirements` (one per user story); empty for a PRD without either."""
     secs = prd.get("sections") if isinstance(prd.get("sections"), dict) else {}
-    items = (secs.get("requirements") or {}).get("items") or []
+    items = (secs.get("requirements") or {}).get("items") or prd.get("requirements") or []
     return [
         {"id": str(r["id"]), "priority": str(r.get("priority", "")), "text": str(r.get("text", ""))[:200]}
         for r in items

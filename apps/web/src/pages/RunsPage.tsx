@@ -5,7 +5,7 @@ import { Link } from "react-router-dom";
 import { Avatar, Empty, ErrorBox, MiniRail, Skeleton, StatusPill } from "../components/ui";
 import { ago, money } from "../format";
 import { useSession } from "../session";
-import { LAST_LIVE, stageName } from "../stages";
+import { progressIn, stageNameIn } from "../stages";
 
 const FILTERS = [
   { key: "all", label: "All", match: () => true },
@@ -14,7 +14,7 @@ const FILTERS = [
   { key: "done", label: "Finished", match: (s: string) => ["completed", "rejected", "failed"].includes(s) },
 ] as const;
 
-const KIND_LABEL = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change" } as const;
+const KIND_LABEL = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change", bug: "Bug fix" } as const;
 
 export function RunsPage() {
   const { api, has } = useSession();
@@ -78,11 +78,11 @@ export function RunsPage() {
                   <span className="pill t-stone">{KIND_LABEL[r.scope?.kind ?? "feature"]}</span>
                 </div>
                 <div className="item-sub" style={{ marginTop: 2 }}>
-                  {stageName(r.current_stage)} · {r.current_stage + 1} of {LAST_LIVE + 1} · started {ago(r.created_at)}
+                  {stageNameIn(r.flow, r.current_stage)} · {progressIn(r.flow, r.current_stage).at} of {progressIn(r.flow, r.current_stage).of} · started {ago(r.created_at)}
                 </div>
               </div>
               <div style={{ width: 180 }}>
-                <MiniRail current={r.current_stage} status={r.status} />
+                <MiniRail current={r.current_stage} status={r.status} flow={r.flow} />
               </div>
               <div style={{ width: 150, display: "flex", justifyContent: "flex-end" }}>
                 <StatusPill status={r.paused ? "paused" : r.status} />

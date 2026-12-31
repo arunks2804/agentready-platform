@@ -2,6 +2,7 @@ package workflows
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -199,4 +200,50 @@ func TestAReviewSendsOnlyTheNamedStepsBackOnce(t *testing.T) {
 	require.Equal(t, []string{"two primary buttons"}, h.sections[4].Problems, "a step sent back is told why")
 	require.Equal(t, []string{"no back link"}, h.sections[5].Problems)
 	require.Len(t, h.sections[6].Done, 3, "the review sees every screen again")
+}
+
+func TestTheLeanFlowHasFiveApprovalsAndItsOwnFirstStages(t *testing.T) {
+	lean := runStagesFor(Lean)
+	require.Equal(t, "brief", lean[0].Template)
+	require.Equal(t, "spec", lean[1].Template)
+	require.Equal(t, "design", lean[2].Template)
+	require.Equal(t, "build-plan", lean[3].Template, "Build (plan) runs as checked steps too")
+	require.Equal(t, "tech-stories", lean[4].Template)
+	require.Empty(t, RunStages[3].Template, "the full flow keeps its one-call architecture")
+	asks := []int{}
+	for _, d := range append(slices.Clone(lean), storyStagesFor(Lean)...) {
+		if d.Gate != "auto" {
+			asks = append(asks, d.Number)
+		}
+	}
+	require.Equal(t, LeanPauseAfter, asks, "review mode asks a person exactly where the lean flow's approvals are")
+	require.Equal(t, "Pull request and merge", storyStagesFor(Lean)[6].Name)
+	code := storyStagesFor(Lean)[2]
+	require.True(t, code.Number == 8 && code.Box && code.Template == "code", "lean Code runs as steps in the story's box")
+	require.Empty(t, StoryStages[2].Template, "the full flow's Code is one call")
+
+	// Runs from before flows existed have no flow and keep the full stages.
+	require.Equal(t, RunStages, runStagesFor(""))
+	require.Equal(t, StoryStages, storyStagesFor(""))
+	require.NotEqual(t, "auto", StoryStages[1].Gate, "the full flow still asks at Fix gaps")
+	require.Equal(t, DefaultPauseAfter, defaultPauses("full"))
+	require.Equal(t, LeanPauseAfter, defaultPauses(Lean))
+}
+
+func TestALeanRunWritesTheBriefAndSpecAsSteps(t *testing.T) {
+	orig := LeanRunStages
+	LeanRunStages = LeanRunStages[:2]
+	t.Cleanup(func() { LeanRunStages = orig })
+	h := newHarness(t)
+	h.steps[0] = &stepHarness{sections: []StepSection{{"brief", "One-page brief"}}}
+	h.steps[1] = &stepHarness{sections: []StepSection{{"goals", "Users and goals"}, {"stories", "User stories"}}}
+	in := ideaRun()
+	in.Flow = Lean
+	h.env.ExecuteWorkflow(RunWorkflow, in)
+	require.Equal(t, "completed", h.result())
+	var got []string
+	for _, s := range h.sections {
+		got = append(got, s.Template+"."+s.Key)
+	}
+	require.Equal(t, []string{"brief.brief", "spec.goals", "spec.stories"}, got)
 }

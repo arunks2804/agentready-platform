@@ -21,10 +21,11 @@ import type {
   TraceStep,
   VerifyOutput,
 } from "../api/outputs";
+import { isLeanBrief, isLeanSpec } from "../api/outputs";
 import { foldDiff, lineDiff, mainText } from "../diff";
 import { agentFailure, ago, budgetStop, money, plural } from "../format";
 import { useSession } from "../session";
-import { agentName, doneLabel, GATE_LABEL, STAGE_INFO, STAGES, stageGroup, stageName, stageRole } from "../stages";
+import { agentName, doneLabelIn, GATE_LABEL, stageGroupIn, stageInfoIn, stageNameIn, stageRole, stagesFor } from "../stages";
 import { useToast } from "../toast";
 import { Dock, type DockQuestion } from "./Dock";
 import { ChatComposer, ChatThreadView, type EntryContext } from "./Chat";
@@ -34,6 +35,7 @@ import { STAGE_LABEL, useChat, useChatSend } from "./chatHooks";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { ChatEntry, RunDetail } from "../api/client";
 import { MRDView, PRDView } from "./StageOutputs";
+import { BriefView, SpecView } from "./views/LeanViews";
 import { isTemplatedMRD, MRD_SECTION_TITLES, type StageStep } from "../api/mrd";
 import { isTemplatedPRD, PRD_SECTION_TITLES } from "../api/prd";
 import { SectionsEditor } from "./SectionsEditor";
@@ -66,7 +68,7 @@ const ASKERS = ["pm", "tech-lead", "service-owner", "sre"];
 /** Stages whose output a person can edit here; code stages are edited in their pull request. */
 const EDITABLE = new Set([0, 1, 2, 4]);
 
-export function StagePanel({ runId, number, story = "", finished, stories }: { runId: string; number: number; story?: string; finished: boolean; stories?: Story[] }) {
+export function StagePanel({ runId, number, story = "", finished, stories, flow }: { runId: string; number: number; story?: string; finished: boolean; stories?: Story[]; flow?: string }) {
   const { api, has } = useSession();
   const qc = useQueryClient();
   const toast = useToast();
@@ -129,7 +131,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const decide = useMutation({
     mutationFn: ({ id, ...d }: { id: string; decision: "approve" | "reject"; reason?: string }) => api.decide(id, d),
     onSuccess: (_d, v) => {
-      toast(v.decision === "approve" ? `${v.id && open?.kind === "merge" ? "Merged" : open?.kind === "promote" ? "Promoted" : "Approved"}: ${stageName(number)}${story ? ` · ${story}` : ""}` : `Rejected ${stageName(number)}`);
+      toast(v.decision === "approve" ? `${v.id && open?.kind === "merge" ? "Merged" : open?.kind === "promote" ? "Promoted" : "Approved"}: ${stageNameIn(flow, number)}${story ? ` · ${story}` : ""}` : `Rejected ${stageNameIn(flow, number)}`);
       refresh();
     },
   });
@@ -165,6 +167,9 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
   const report = s.readiness[0];
   const missing = report?.items.filter((i) => i.blocking && i.status === "fail") ?? [];
   const out = s.output as Record<string, unknown> | undefined;
+  // A lean spec is changed by asking (each step redoes with the request), not by editing its page: the page is built
+  // from the steps, so a hand edit would drift from the stories later stages read.
+  const handEditable = EDITABLE.has(number) && !(number === 1 && isLeanSpec(out));
   const trace = (out?.trace as TraceStep[] | undefined) ?? undefined;
   const editing = draft !== null || secDraft !== null;
 
@@ -189,6 +194,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
     setTab("output");
     if (number === 0 && isTemplatedMRD(out)) return setSecDraft(structuredClone(out.mrd as unknown as Record<string, unknown>));
     if (number === 1 && isTemplatedPRD(out)) return setSecDraft(structuredClone(out.sections as unknown as Record<string, unknown>));
+    if (number === 0 && isLeanBrief(out)) return setDraft(out.brief);
     setDraft(number === 0 ? String(out.prd_draft ?? "") : number === 1 ? String(out.prd ?? "") : number === 2 ? String(out.doc ?? "") : structuredClone(out as unknown as BreakdownOutput));
     setTab("output");
   }
@@ -200,7 +206,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
       return;
     }
     if (draft === null) return;
-    const output = number === 0 ? { ...out, prd_draft: draft } : number === 1 ? { ...out, prd: draft } : number === 2 ? { ...out, doc: draft } : (draft as unknown as Record<string, unknown>);
+    const output = number === 0 && isLeanBrief(out) ? { ...out, brief: draft } : number === 0 ? { ...out, prd_draft: draft } : number === 1 ? { ...out, prd: draft } : number === 2 ? { ...out, doc: draft } : (draft as unknown as Record<string, unknown>);
     send.mutate({ kind: "edit", output: output as Record<string, unknown>, text: note || undefined });
   }
   const onComment = (chatHere ? canAsk : canChange) && !editing ? (sec: string) => {
@@ -272,7 +278,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
       </button>
       {questions.length > 0 && !(open && open.kind !== "needs_input" && open.kind !== "failed" && has(open.role)) && questionsNote}
       <span className="tiny muted grow">{canChange ? "Ask, or say what to change" : "Ask about this stage"}</span>
-      {EDITABLE.has(number) && !!out && canChange && !["running", "checking"].includes(s.status) && (
+      {handEditable && !!out && canChange && !["running", "checking"].includes(s.status) && (
         <button type="button" className="btn btn-sm btn-ghost" onClick={startEdit} title="Edit by hand">
           Edit
         </button>
@@ -304,15 +310,15 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         <div className="stage-head">
           <div className="grow">
             <div className="eyebrow">
-              Stage {s.number} · {stageGroup(s.number)}
+              Stage {s.number} · {stageGroupIn(flow, s.number)}
               {story && ` · ${story}`}
             </div>
             <h2 id="stage-title" className="stage-title" style={{ marginTop: 6 }}>
-              {s.name} <StatusPill status={s.status} label={doneLabel(s.number, s.status === "done" && !!s.approved_version, out)} />
+              {s.name} <StatusPill status={s.status} label={doneLabelIn(flow, s.number, s.status === "done" && !!s.approved_version, out)} />
             </h2>
             <div className="meta">
               <span>
-                <Bot aria-hidden /> {agentName(s.agent ?? STAGES[number].agent)}
+                <Bot aria-hidden /> {agentName(s.agent ?? stagesFor(flow)[number].agent)}
               </span>
               {s.model && s.model !== "—" && (
                 <span>
@@ -331,13 +337,13 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
                 </span>
               )}
               <span title="What happens when the agent finishes">
-                <ShieldCheck aria-hidden /> {GATE_LABEL[STAGES[number].gate]}
+                <ShieldCheck aria-hidden /> {GATE_LABEL[stagesFor(flow)[number].gate]}
               </span>
             </div>
           </div>
         </div>
 
-        <StateNotice s={s} runId={runId} open={open} canChange={canChange} onRetry={() => send.mutate({ kind: "retry" })} busy={send.isPending} />
+        <StateNotice flow={flow} s={s} runId={runId} open={open} canChange={canChange} onRetry={() => send.mutate({ kind: "retry" })} busy={send.isPending} />
         {(decide.isError || send.isError) && (
           <div style={{ margin: "12px 22px 0" }}>
             <ErrorBox error={decide.error ?? send.error} />
@@ -362,9 +368,9 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         </div>
         <div className="panel" role="tabpanel">
           {tab === "output" && (
-            <Output runId={runId} s={s} out={out} stories={stories} onComment={onComment} editor={editor} draft={draft} setDraft={setDraft} canChange={canChange} busy={send.isPending} send={send.mutate} />
+            <Output flow={flow} runId={runId} s={s} out={out} stories={stories} onComment={onComment} editor={editor} draft={draft} setDraft={setDraft} canChange={canChange} busy={send.isPending} send={send.mutate} />
           )}
-          {tab === "readiness" && <ReadinessTab s={s} canResolve={canResolve} />}
+          {tab === "readiness" && <ReadinessTab flow={flow} s={s} canResolve={canResolve} />}
           {tab === "trace" && trace && <TraceView steps={trace} />}
           {tab === "discussion" && <DiscussionTab s={s} asking={ask.isPending} error={ask.error} />}
           {tab === "versions" && <VersionsTab runId={runId} s={s} canRestore={canChange && EDITABLE.has(number) && !story} />}
@@ -380,7 +386,7 @@ export function StagePanel({ runId, number, story = "", finished, stories }: { r
         onSendAnswers={onSendAnswers}
         canChange={canChange && !!out && !["running", "checking"].includes(s.status)}
         canAsk={canAsk && !!out}
-        editable={EDITABLE.has(number) && !!out}
+        editable={handEditable && !!out}
         section={section}
         onClearSection={() => setSection(null)}
         onChange={(text) => send.mutate({ kind: "change", text })}
@@ -446,6 +452,7 @@ export function StageSteps({ steps, failed, design }: { steps: StageStep[]; fail
 }
 
 function Output({
+  flow,
   runId,
   s,
   out,
@@ -458,6 +465,7 @@ function Output({
   busy,
   send,
 }: {
+  flow?: string;
   runId: string;
   s: StageDetail;
   out?: Record<string, unknown>;
@@ -483,7 +491,7 @@ function Output({
           <div className="serif" style={{ fontSize: 22, color: "var(--ink)" }}>
             {["running", "checking"].includes(s.status) ? "The output appears here when the agent finishes." : s.status === "skipped" ? "Skipped" : "Not started yet"}
           </div>
-          <div style={{ maxWidth: 560 }}>{STAGE_INFO[s.number]}</div>
+          <div style={{ maxWidth: 560 }}>{stageInfoIn(flow, s.number)}</div>
         </div>
       </div>
     );
@@ -503,6 +511,7 @@ function Output({
   function stageView() {
   switch (s.number) {
     case 0:
+      if (isLeanBrief(o)) return <BriefView out={o} editor={editor} />;
       return (
         <>
           {!editor && ["done", "waiting"].includes(s.status) && <MrdToProduct runId={runId} out={o as MRDOutput} />}
@@ -510,6 +519,7 @@ function Output({
         </>
       );
     case 1:
+      if (isLeanSpec(o)) return <SpecView out={o} onComment={onComment} />;
       return (
         <PRDView
           out={o as PRDOutput}
@@ -571,8 +581,8 @@ function AddAndRetry({ runId, onRetry, busy }: { runId: string; onRetry: () => v
   );
 }
 
-function StateNotice({ s, runId, open, canChange, onRetry, busy }: { s: StageDetail; runId: string; open?: Approval; canChange: boolean; onRetry: () => void; busy: boolean }) {
-  const agent = agentName(s.agent ?? s.readiness[0]?.agent ?? STAGES[s.number].agent);
+function StateNotice({ flow, s, runId, open, canChange, onRetry, busy }: { flow?: string; s: StageDetail; runId: string; open?: Approval; canChange: boolean; onRetry: () => void; busy: boolean }) {
+  const agent = agentName(s.agent ?? s.readiness[0]?.agent ?? stagesFor(flow)[s.number].agent);
   const DOING: Record<number, string> = {
     0: "Searching the web, reading sources and writing the MRD.",
     1: "Reading the PRD and checking it against the template.",
@@ -664,9 +674,9 @@ function StateNotice({ s, runId, open, canChange, onRetry, busy }: { s: StageDet
   }
 }
 
-function ReadinessTab({ s, canResolve }: { s: StageDetail; canResolve: boolean }) {
+function ReadinessTab({ flow, s, canResolve }: { flow?: string; s: StageDetail; canResolve: boolean }) {
   const reports = s.readiness;
-  if (!reports.length) return <p className="muted">The readiness check runs before the agent starts. {STAGE_INFO[s.number]}</p>;
+  if (!reports.length) return <p className="muted">The readiness check runs before the agent starts. {stageInfoIn(flow, s.number)}</p>;
   const [latest, ...older] = reports;
   return (
     <div style={{ maxWidth: 820 }}>

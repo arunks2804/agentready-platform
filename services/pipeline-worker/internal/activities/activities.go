@@ -64,6 +64,8 @@ type Inputs struct {
 	Scope json.RawMessage `json:"scope,omitempty"`
 	// Box is the story's sandbox (box stages only): its address, repository and, at stage 12, the pull request.
 	Box json.RawMessage `json:"box,omitempty"`
+	// Flow is the run's flow (lean or full; empty for runs from before flows existed), set by the workflow.
+	Flow string `json:"flow,omitempty"`
 }
 
 type LoadVersionInput struct {

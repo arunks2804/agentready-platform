@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import type { Approval } from "../api/client";
 import { ago } from "../format";
 import { useSession } from "../session";
-import { stageName } from "../stages";
+import { stageNameIn } from "../stages";
 import { useToast } from "../toast";
 
 export const KIND = {
@@ -26,7 +26,7 @@ export function useApprove() {
   return useMutation({
     mutationFn: (a: Approval) => api.decide(a.id, { decision: "approve" }),
     onSuccess: (_d, a) => {
-      toast(`${a.kind === "merge" ? "Merged" : a.kind === "promote" ? "Promoted" : "Approved"} ${stageName(a.stage)}${a.story_id ? ` · ${a.story_id}` : a.version ? ` v${a.version}` : ""} · ${a.run_title}`);
+      toast(`${a.kind === "merge" ? "Merged" : a.kind === "promote" ? "Promoted" : "Approved"} ${stageNameIn(a.run_flow, a.stage)}${a.story_id ? ` · ${a.story_id}` : a.version ? ` v${a.version}` : ""} · ${a.run_title}`);
       qc.invalidateQueries({ queryKey: ["inbox"] });
       qc.invalidateQueries({ queryKey: ["runs"] });
       qc.invalidateQueries({ queryKey: ["run", a.run_id] });
@@ -49,7 +49,7 @@ export function InboxRow({ a, compact = false, selected, onSelect }: { a: Approv
       <div className="grow">
         <div className="item-title">{a.run_title}</div>
         <div className="item-sub">
-          {k.label} · {stageName(a.stage)}
+          {k.label} · {stageNameIn(a.run_flow, a.stage)}
           {a.story_id ? ` · ${a.story_id}` : a.version ? ` v${a.version}` : ""} {a.summary && `· ${a.summary}`}
         </div>
       </div>
@@ -61,11 +61,11 @@ export function InboxRow({ a, compact = false, selected, onSelect }: { a: Approv
   return (
     <div className={`item hoverable${selected ? " sel" : ""}`} onClick={onSelect} aria-current={selected || undefined}>
       {onSelect ? (
-        <button type="button" className="row grow" style={{ all: "unset", display: "flex", alignItems: "center", gap: 14, flex: 1, minWidth: 0, cursor: "pointer" }} aria-label={`${k.label}: ${a.run_title}, ${stageName(a.stage)}`}>
+        <button type="button" className="row grow" style={{ all: "unset", display: "flex", alignItems: "center", gap: 14, flex: 1, minWidth: 0, cursor: "pointer" }} aria-label={`${k.label}: ${a.run_title}, ${stageNameIn(a.run_flow, a.stage)}`}>
           {body}
         </button>
       ) : (
-        <Link to={stageLink(a)} className="row grow" style={{ textDecoration: "none", gap: 14, minWidth: 0 }} aria-label={`${k.label}: ${a.run_title}, ${stageName(a.stage)}`}>
+        <Link to={stageLink(a)} className="row grow" style={{ textDecoration: "none", gap: 14, minWidth: 0 }} aria-label={`${k.label}: ${a.run_title}, ${stageNameIn(a.run_flow, a.stage)}`}>
           {body}
         </Link>
       )}

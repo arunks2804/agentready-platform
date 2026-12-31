@@ -4,7 +4,9 @@ import (
 	"archive/tar"
 	"bytes"
 	"compress/gzip"
+	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -38,6 +40,16 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	f.bodies[key] = body
 	reply := func(code int, v any) { w.WriteHeader(code); _ = json.NewEncoder(w).Encode(v) }
 	switch {
+	case key == "GET /repos/arun/app/pulls/7":
+		reply(200, map[string]any{"state": "closed", "merged": true, "head": map[string]any{"ref": "shipyard/x"}})
+	case key == "GET /repos/arun/app/pulls/8":
+		reply(200, map[string]any{"state": "open", "merged": false, "mergeable_state": "dirty"})
+	case key == "GET /repos/arun/app/pulls/9":
+		reply(200, map[string]any{"state": "closed", "merged": false})
+	case key == "GET /repos/arun/taken":
+		reply(200, map[string]any{"id": 11, "name": "taken", "description": "Someone's own project", "default_branch": "main", "owner": map[string]any{"login": "arun"}})
+	case key == "GET /repos/arun/ours":
+		reply(200, map[string]any{"id": 22, "name": "ours", "description": ShipyardMark + "Fitness", "default_branch": "main", "owner": map[string]any{"login": "arun"}})
 	case key == "GET /user":
 		reply(200, map[string]any{"login": "arun"})
 	case key == "POST /user/repos" || strings.HasPrefix(key, "POST /orgs/"):
@@ -118,6 +130,63 @@ func TestCreateRepoIsPrivateUnderTheTokensAccount(t *testing.T) {
 	body := f.bodies["POST /user/repos"]
 	if body["private"] != true || body["auto_init"] != true || r.DefaultBranch != "main" || r.Owner != "arun" {
 		t.Fatalf("body %v, repo %+v", body, r)
+	}
+}
+
+// madeRepos is Shipyard's record of the repositories it created.
+type madeRepos map[string]int64
+
+func (m madeRepos) WillCreate(_ context.Context, n string) error {
+	if _, ok := m[n]; !ok {
+		m[n] = 0
+	}
+	return nil
+}
+func (m madeRepos) Forget(_ context.Context, n string) error {
+	if m[n] == 0 {
+		delete(m, n)
+	}
+	return nil
+}
+func (m madeRepos) Created(_ context.Context, n string, id int64) error { m[n] = id; return nil }
+func (m madeRepos) IsOurs(_ context.Context, n string, id int64) (bool, error) {
+	got, ok := m[n]
+	if ok && (got == 0 || got == id) {
+		m[n] = id
+		return true, nil
+	}
+	return false, nil
+}
+
+func TestANewProductNeverTakesOverSomeoneElsesRepository(t *testing.T) {
+	_, b := setup(t)
+	made := madeRepos{}
+	if _, err := b.FindOrCreate(t.Context(), "", "taken", "Fitness", true, made); !errors.Is(err, ErrRepoTaken) {
+		t.Fatalf("a same-named repository Shipyard didn't make stops for a person, got %v", err)
+	}
+	if _, err := b.FindOrCreate(t.Context(), "", "ours", "Fitness", true, made); !errors.Is(err, ErrRepoTaken) {
+		t.Fatalf("a description saying Shipyard made it is not proof (anyone with access can write it): %v", err)
+	}
+	made["arun/ours"] = 99
+	if _, err := b.FindOrCreate(t.Context(), "", "ours", "Fitness", true, made); !errors.Is(err, ErrRepoTaken) {
+		t.Fatalf("a different repository under the name Shipyard used is refused: %v", err)
+	}
+	made["arun/ours"] = 22
+	if r, err := b.FindOrCreate(t.Context(), "", "ours", "Fitness", true, made); err != nil || r.Name != "ours" {
+		t.Fatalf("Shipyard's own repository (an earlier story of the product) is used: %+v %v", r, err)
+	}
+	if r, err := b.FindOrCreate(t.Context(), "", "taken", "", false, made); err != nil || r.Name != "taken" {
+		t.Fatalf("a repository connected to the product is used as it is: %+v %v", r, err)
+	}
+	f, b := setup(t)
+	if _, err := b.FindOrCreate(t.Context(), "", "fresh", "Fitness", true, made); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := made["arun/fresh"]; !ok {
+		t.Fatal("a new repository is recorded as Shipyard's")
+	}
+	if d, _ := f.bodies["POST /user/repos"]["description"].(string); !strings.HasPrefix(d, ShipyardMark) {
+		t.Fatalf("a new repository is marked as Shipyard's: %q", d)
 	}
 }
 
@@ -284,5 +353,18 @@ func TestTheTokenIsSentOnlyToTheAPI(t *testing.T) {
 		if tok != "Bearer test-token" {
 			t.Fatalf("token header = %q", tok)
 		}
+	}
+}
+
+func TestWhereAPullRequestStands(t *testing.T) {
+	_, b := setup(t)
+	for n, want := range map[int]PRState{7: {State: "merged", Branch: "shipyard/x"}, 8: {State: "open", Conflicts: true}, 9: {State: "closed"}} {
+		got, err := b.PullRequestState(t.Context(), "arun", "app", n)
+		if err != nil || got != want {
+			t.Fatalf("#%d: %+v %v, want %+v", n, got, err, want)
+		}
+	}
+	if _, err := b.PullRequestState(t.Context(), "arun", "../x", 7); err == nil {
+		t.Fatal("bad names are refused before any request")
 	}
 }

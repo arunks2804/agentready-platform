@@ -129,17 +129,19 @@ describe("New run", () => {
     const start = screen.getByRole("button", { name: "Start run" });
     expect(start).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByRole("button", { name: /A feature/ })).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(screen.getByRole("button", { name: /^Full/ }));
     expect(screen.getByRole("button", { name: /Straight to the PRD/ })).toHaveAttribute("aria-pressed", "true");
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
     await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
     await userEvent.click(start);
-    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "brief", mode: "review", kind: "feature", brief: "Merchants can't send receipts for payments." });
+    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "brief", mode: "review", kind: "feature", flow: "full", brief: "Merchants can't send receipts for payments." });
     expect(await screen.findByText("navigated")).toBeInTheDocument();
   });
 
   it("an initiative suggests market research first, with the goal and markets it serves", async () => {
     const api = open();
     await userEvent.click(screen.getByRole("button", { name: /An initiative/ }));
+    await userEvent.click(screen.getByRole("button", { name: /^Full/ }));
     const research = screen.getByRole("button", { name: /Research the market first/ });
     expect(research).toHaveAttribute("aria-pressed", "true");
     expect(within(research).getByText(/Suggested for an initiative/)).toBeInTheDocument();
@@ -197,13 +199,14 @@ describe("New run", () => {
     await userEvent.type(prd, "# PRD: Receipts");
     await userEvent.click(screen.getByRole("button", { name: /Autopilot/ }));
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "prd", mode: "autopilot", kind: "feature", prd: "# PRD: Receipts" });
+    expect(api.createRun).toHaveBeenCalledWith({ title: "Receipts", start_from: "prd", mode: "autopilot", kind: "feature", flow: "lean", prd: "# PRD: Receipts" });
   });
 
   it("custom mode sends the chosen pauses", async () => {
     const api = open();
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
     await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
+    await userEvent.click(screen.getByRole("button", { name: /^Full/ }));
     await userEvent.click(screen.getByRole("button", { name: /Research the market first/ }));
     await userEvent.click(screen.getByRole("button", { name: /Custom/ }));
     const grid = screen.getByRole("group", { name: "Pause after these stages" });
@@ -212,6 +215,20 @@ describe("New run", () => {
     await userEvent.click(within(grid).getByLabelText("8 · Code"));
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
     expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ mode: "custom", pause_after: [1, 3, 4, 7, 8, 12, 13] }));
+  });
+
+  it("is lean by default: a one-page brief and spec, and 5 approvals", async () => {
+    const api = open();
+    expect(screen.getByRole("button", { name: /^Lean/ })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("button", { name: /Start with a one-page brief/ })).toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Title"), "Receipts");
+    await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
+    await userEvent.click(screen.getByRole("button", { name: /Custom/ }));
+    const grid = screen.getByRole("group", { name: "Pause after these stages" });
+    expect(within(grid).getByLabelText("1 · Spec")).toBeChecked();
+    expect(within(grid).getByLabelText("3 · Architecture")).not.toBeChecked(); // lean builds without asking
+    await userEvent.click(screen.getByRole("button", { name: "Start run" }));
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ flow: "lean", mode: "custom", pause_after: [0, 1, 2, 12, 13] }));
   });
 
   it("says what's missing at the field when Start run is clicked", async () => {

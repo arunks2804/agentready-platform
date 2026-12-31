@@ -2,11 +2,11 @@ import { Lightbulb, FileText, Search } from "lucide-react";
 import { Link } from "react-router-dom";
 import type { Run } from "../api/client";
 import { ago, money } from "../format";
-import { stageName } from "../stages";
+import { stageNameIn } from "../stages";
 import { Avatar, MiniRail, StatusPill } from "./ui";
 
-const KIND: Record<string, string> = { product: "New product", initiative: "Initiative", feature: "Feature" };
-const START: Record<string, string> = { idea: "researched", brief: "straight to PRD", prd: "from a PRD" };
+const KIND: Record<string, string> = { product: "New product", initiative: "Initiative", feature: "Feature", change: "Change", bug: "Bug fix" };
+const START: Record<string, string> = { idea: "researched", brief: "straight to PRD", prd: "from a PRD", bug: "from a bug report" };
 const MODE: Record<string, string> = { review: "Review each stage", autopilot: "Autopilot", custom: "Custom pauses" };
 
 export function RunCard({ run, quiet = false }: { run: Run; quiet?: boolean }) {
@@ -20,10 +20,10 @@ export function RunCard({ run, quiet = false }: { run: Run; quiet?: boolean }) {
       <div>
         <div className="run-card-title">{run.title}</div>
         <div className="small muted" style={{ marginTop: 4 }}>
-          {run.status === "completed" ? "Finished at" : "At"} <b style={{ color: "var(--ink-2)", fontWeight: 500 }}>{stageName(run.current_stage)}</b> · {MODE[run.mode] ?? run.mode}
+          {run.status === "completed" ? "Finished at" : "At"} <b style={{ color: "var(--ink-2)", fontWeight: 500 }}>{stageNameIn(run.flow, run.current_stage)}</b> · {MODE[run.mode] ?? run.mode}
         </div>
       </div>
-      <MiniRail current={run.current_stage} status={run.status} />
+      <MiniRail current={run.current_stage} status={run.status} flow={run.flow} />
       <div className="row tiny muted">
         <Avatar name={run.created_by} size={20} />
         <span>{run.created_by}</span>

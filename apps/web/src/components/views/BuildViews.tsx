@@ -94,9 +94,58 @@ export function RepoReadinessView({ out }: { out: RepoReadinessOutput }) {
   );
 }
 
+/** Lean flow: a new repository's starting point, written by code, and the CI file only a person may add. */
+function StartingPoint({ out }: { out: FixOutput }) {
+  if (!out.template?.length && !out.ci) return null;
+  return (
+    <section aria-label="Starting point">
+      <SecTitle icon={FilePlus2}>Starting point</SecTitle>
+      {out.template && out.template.length > 0 && <p className="small" style={{ margin: "0 0 8px" }}>Written by code, the same for every new repository of this stack: <span className="mono">{out.template.join(", ")}</span></p>}
+      {out.ci && (
+        <div className="card card-pad stack" style={{ gap: 6 }}>
+          <b className="small">Add the CI file yourself, once: {out.ci.path}</b>
+          <span className="tiny muted">{out.ci.note}</span>
+          <pre className="mono tiny" style={{ whiteSpace: "pre-wrap", margin: 0 }}>{out.ci.content}</pre>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Lean flow: what Code's steps decided and checked. */
+function CodeSteps({ out }: { out: BuildOutput }) {
+  if (!out.lld && !out.checks?.length) return null;
+  return (
+    <section aria-label="Code steps" className="stack" style={{ gap: 10 }}>
+      {out.reproduction && (
+        <p className="small" style={{ margin: 0 }}>
+          <Bug size={14} aria-hidden style={{ verticalAlign: -2 }} /> Reproduced first by <span className="mono">{out.reproduction.test_path}</span>, which failed before the fix: {out.reproduction.expected_failure}
+        </p>
+      )}
+      {out.checks && out.checks.length > 0 && (
+        <div className="row" style={{ gap: 6, flexWrap: "wrap" }} aria-label="Quick checks">
+          {out.checks.map((c) => (
+            <span key={c.check} className={`chip ${c.ok ? "t-sage" : "t-rose"}`}>{c.check} {c.ok ? "passes" : "fails"}</span>
+          ))}
+          {(out.generated ?? []).length > 0 && <span className="chip">{out.generated!.length} generated from openapi.yaml</span>}
+        </div>
+      )}
+      {out.lld && (
+        <details className="card card-pad">
+          <summary style={{ cursor: "pointer" }}>Low-level design: {out.lld.files.length} files, {out.lld.tests.length} tests</summary>
+          <ol className="small" style={{ margin: "8px 0 0" }}>{out.lld.flow.map((f) => <li key={f}>{f}</li>)}</ol>
+          {out.lld.failures.length > 0 && <p className="small muted" style={{ margin: "6px 0 0" }}>When it fails: {out.lld.failures.join(" · ")}</p>}
+          <ul className="small" style={{ margin: "6px 0 0" }}>{out.lld.tests.map((t) => <li key={t.file + t.proves}><span className="mono">{t.file}</span>: {t.proves}</li>)}</ul>
+        </details>
+      )}
+    </section>
+  );
+}
+
 export function FixView({ out }: { out: FixOutput }) {
   return (
     <div className="stack-lg">
+      <StartingPoint out={out} />
       <div className="hero-row">
         <ScoreRing score={out.before} size={72} label="Before" />
         <ArrowRight size={22} className="muted" aria-hidden />
@@ -106,7 +155,7 @@ export function FixView({ out }: { out: FixOutput }) {
             Readiness {out.before} → {out.after}
           </div>
           <p className="muted" style={{ margin: "6px 0 0" }}>
-            {out.prs.length ? `${plural(out.prs.length, "pull request")} close${out.prs.length === 1 ? "s" : ""} the gaps. Each fix was checked again before it counts.` : "Nothing to fix: the repository already has what agents need."}
+            {out.prs.length ? `${plural(out.prs.length, "pull request")} close${out.prs.length === 1 ? "s" : ""} the gaps. Each fix was checked again before it counts.` : out.template?.length ? "The starting point was written by code and checked again." : "Nothing to fix: the repository already has what agents need."}
           </p>
         </div>
       </div>
@@ -151,6 +200,7 @@ export function BuildView({ out }: { out: BuildOutput }) {
   return (
     <div className="stack-lg">
       <PRCard pr={out.pr} />
+      <CodeSteps out={out} />
       <div className="two-col">
         <section>
           <SecTitle icon={ListOrdered}>The agent's plan</SecTitle>

@@ -152,6 +152,12 @@ export interface ArchitectureOutput extends Pick<DesignOutput, "architecture" | 
   goal_map: { goal: string; covered_by: string[] }[];
   /** Problems the checks still found after one retry (arrows to nothing, ids used twice). */
   problems?: string[];
+  /** Lean flow: the contract files every story builds against, and why each part beyond the simplest shape is there. */
+  flow?: "lean";
+  contracts?: { schema_sql: string; openapi_yaml: string; migration: string; story_endpoints: { story: string; endpoints: string[] }[] };
+  additions?: { part: string; nfr: string; why: string }[];
+  flows?: { story: string; parts: string[] }[];
+  cost?: { monthly_usd: number; note: string };
 }
 
 /** Every stage's output may say why it waits for a person even in autopilot (tests fail, a security blocker). */
@@ -168,12 +174,18 @@ export interface Story {
   size: "S" | "M" | "L";
   requirement_refs: string[];
   depends_on: string[];
+  /** Lean flow: what the story builds, from the contract files. */
+  kind?: "database" | "api" | "screens" | "tests" | "full";
+  endpoints?: string[];
+  tables?: string[];
 }
 export interface BreakdownOutput {
   stories: Story[];
   notes?: string;
   /** Build order: a story comes after the ones it depends on. */
   order?: string[];
+  /** Lean flow: how many of the spec's acceptance criteria the stories cover (all, once the checks pass). */
+  coverage?: { criteria: number; covered: number };
 }
 
 // ---------- 4 Service discovery ----------
@@ -224,6 +236,9 @@ export interface FixOutput {
   after: number;
   rechecked: { id: string; title: string; status: "pass" | "fail" | "warn" }[];
   trace: TraceStep[];
+  /** Lean flow: the files of the fixed starting point written by code, and the CI file a person adds once. */
+  template?: string[];
+  ci?: { path: string; content: string; note: string } | null;
 }
 
 // ---------- 7 Build ----------
@@ -234,6 +249,12 @@ export interface BuildOutput {
   files: { path: string; status: "added" | "modified" | "deleted"; additions: number; deletions: number }[];
   diff: string; // unified diff of the most important file
   trace: TraceStep[];
+  /** Lean flow: Code as steps: the low-level design, the handlers generated from openapi.yaml, and the quick checks. */
+  lld?: { files: { path: string; change: string; why: string }[]; flow: string[]; failures: string[]; tests: { file: string; proves: string }[] } | null;
+  generated?: string[];
+  checks?: { check: string; ok: boolean; tail: string }[];
+  /** A bug story: the test that reproduced the bug before it was fixed. */
+  reproduction?: { test_path: string; expected_failure: string } | null;
 }
 
 // ---------- 8 Unit tests ----------
@@ -281,7 +302,7 @@ export interface CIOutput {
 export interface DeployOutput {
   story: StoryRef;
   release: { name: string; chart: string; image: string; version: string };
-  envs: { name: "staging" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number }; where?: string; why?: string }[];
+  envs: { name: "staging" | "preview" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number }; where?: string; why?: string }[];
   changes: string[];
   log?: string;
 }
@@ -349,3 +370,41 @@ export interface Settings {
   defaults: { mode: "review" | "autopilot" | "custom"; autopilot_promotes: boolean; autopilot_merges: boolean; sandbox_minutes: number };
   people: { name: string; email: string; roles: string[] }[];
 }
+
+/** Lean flow, Idea: the one-page brief (docs/plans/lean-flow.md). */
+export interface LeanBriefOutput {
+  title: string;
+  fields: { title: string; problem: string; who: string; why_now: string; alternatives: string[]; success: string; riskiest_assumption: string; guesses: string[] };
+  brief: string; // Markdown
+  slides: string; // Markdown slides, --- between them
+  guesses: string[];
+}
+
+export interface UserStory {
+  id: string;
+  epic?: string | null;
+  as_a: string;
+  i_can: string;
+  so_that: string;
+  priority: "must" | "should" | "could";
+  goals: string[];
+  criteria: { given: string; when: string; then: string }[];
+}
+
+/** Lean flow, Spec: the one-page PRD. `requirements` is what Design and Architecture read. */
+export interface LeanSpecOutput {
+  flow: "lean";
+  title: string;
+  users: { name: string; need: string }[];
+  goals: { id: string; text: string; measure: string; target: string }[];
+  epics: { id: string; title: string }[];
+  stories: UserStory[];
+  nfr: { users_at_launch: number; users_in_a_year: number; peak_requests_per_second: number; data_sensitivity: string; uptime_percent: number; regions: string[]; other: string[]; guesses: string[] };
+  scope: { out_of_scope: string[]; open_questions: string[]; risks: string[] };
+  requirements: { id: string; priority: string; text: string }[];
+  prd: string; // Markdown, one page
+  words: number;
+}
+
+export const isLeanBrief = (o: unknown): o is LeanBriefOutput => !!o && typeof o === "object" && "fields" in o && "brief" in o;
+export const isLeanSpec = (o: unknown): o is LeanSpecOutput => !!o && typeof o === "object" && (o as { flow?: string }).flow === "lean";

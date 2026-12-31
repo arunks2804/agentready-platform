@@ -32,6 +32,17 @@ func (c *Code) StopSandbox(ctx context.Context, id string) error {
 	return c.Sandboxes.Stop(ctx, id)
 }
 
+type PRStateInput struct {
+	Owner  string `json:"owner"`
+	Name   string `json:"name"`
+	Number int    `json:"number"`
+}
+
+// PRState is where the story's pull request stands on GitHub (open, merged or closed).
+func (c *Code) PRState(ctx context.Context, in PRStateInput) (gitbroker.PRState, error) {
+	return c.Git.PullRequestState(ctx, in.Owner, in.Name, in.Number)
+}
+
 type CreateRepoInput struct {
 	Owner       string `json:"owner"` // empty: the token's own account
 	Name        string `json:"name"`

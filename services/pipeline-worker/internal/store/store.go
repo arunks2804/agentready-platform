@@ -252,6 +252,32 @@ func (s *Store) SaveBox(ctx context.Context, runID, storyID string, info, tgz []
 	return err
 }
 
+// WillCreate, Forget, Created and IsOurs keep made_repos: the repositories Shipyard created, by GitHub's id.
+func (s *Store) WillCreate(ctx context.Context, fullName string) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO made_repos (full_name, github_id) VALUES ($1, 0) ON CONFLICT (full_name) DO NOTHING`, fullName)
+	return err
+}
+
+func (s *Store) Forget(ctx context.Context, fullName string) error {
+	_, err := s.DB.Exec(ctx, `DELETE FROM made_repos WHERE full_name=$1 AND github_id=0`, fullName)
+	return err
+}
+
+func (s *Store) Created(ctx context.Context, fullName string, id int64) error {
+	_, err := s.DB.Exec(ctx, `INSERT INTO made_repos (full_name, github_id) VALUES ($1, $2)
+		ON CONFLICT (full_name) DO UPDATE SET github_id=EXCLUDED.github_id`, fullName, id)
+	return err
+}
+
+// IsOurs: the recorded id matches, or Shipyard was creating it (id 0: the create answered but wasn't recorded).
+func (s *Store) IsOurs(ctx context.Context, fullName string, id int64) (bool, error) {
+	tag, err := s.DB.Exec(ctx, `UPDATE made_repos SET github_id=$2 WHERE full_name=$1 AND github_id IN (0, $2)`, fullName, id)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
 func (s *Store) LoadBox(ctx context.Context, runID, storyID string) (info, tgz []byte, found bool, err error) {
 	err = s.DB.QueryRow(ctx, `SELECT info, files FROM story_boxes WHERE run_id=$1 AND story_id=$2`, runID, storyID).Scan(&info, &tgz)
 	if errors.Is(err, pgx.ErrNoRows) {

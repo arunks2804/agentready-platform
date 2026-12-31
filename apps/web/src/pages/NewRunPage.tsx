@@ -8,7 +8,7 @@ import { estimate } from "../budget";
 import { ErrorBox } from "../components/ui";
 import { PRD_TEMPLATE, titleFromPrd } from "../prdTemplate";
 import { useSession } from "../session";
-import { STAGES } from "../stages";
+import { stagesFor } from "../stages";
 import { useToast } from "../toast";
 import { parseMarkets, readPrefill } from "../newRunLink";
 import type { ChatEntry } from "../api/client";
@@ -18,6 +18,8 @@ const MAX_PRD = 200_000;
 const MAX_BRIEF = 5000;
 // Where "Custom" pauses by default: the human checkpoints.
 const DEFAULT_PAUSE = [0, 1, 2, 3, 4, 7, 12, 13];
+/** Lean asks people 5 times: the brief, spec, design, merge and production (like the worker's LeanPauseAfter). */
+const LEAN_PAUSE = [0, 1, 2, 12, 13];
 
 const KINDS: { key: RunKind; title: string; text: string; Icon: typeof Eye }[] = [
   { key: "product", title: "A new product", text: "Something new to the company. Usually starts with market research.", Icon: Box },
@@ -32,6 +34,20 @@ const STARTS: { key: StartFrom; title: string; text: string; Icon: typeof Eye }[
   { key: "idea", title: "Research the market first", text: "The Research Agent searches the web and writes the MRD section by section (market size, segments, personas and more). Then the PRD is written from it.", Icon: Search },
   { key: "brief", title: "Straight to the PRD", text: "No market research. The agent writes the PRD from your idea, the product and the goal, and marks what it inferred as assumptions for you to confirm.", Icon: Lightbulb },
   { key: "prd", title: "I have a PRD", text: "Paste or load a PRD. The agent maps it into the PRD template and fills any gaps as assumptions.", Icon: FileText },
+];
+
+/** How each start reads in the lean flow: a one-page brief and spec instead of the MRD and full PRD. */
+const LEAN_STARTS: Record<StartFrom, string> = {
+  idea: "The agent turns your idea into a one-page brief (problem, who, why now, success with a number) for you to approve. Then the spec is written from it.",
+  brief: "No brief. The agent writes the one-page spec straight from your idea: goals with numbers, user stories and NFRs.",
+  prd: "Paste or load a PRD. The agent turns it into the one-page spec: goals, user stories with acceptance criteria and NFRs.",
+};
+const LEAN_START_TITLE: Record<StartFrom, string> = { idea: "Start with a one-page brief", brief: "Straight to the spec", prd: "I have a PRD" };
+
+type FlowKey = "lean" | "full";
+const FLOWS: { key: FlowKey; title: string; text: string }[] = [
+  { key: "lean", title: "Lean", text: "5 stages: Idea, Spec, Design, Build, Ship. One-page brief and spec, a working prototype, then code. You approve 5 times: brief, spec, design, merge and production." },
+  { key: "full", title: "Full", text: "Every stage and document: the MRD with market research, the full PRD, the design document, architecture and backlog approval." },
 ];
 
 const lowerFirst = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
@@ -83,7 +99,8 @@ export function NewRunPage() {
     if (!titleTyped && t) setTitleRaw(t);
   };
   const [mode, setMode] = useState<Mode>("review");
-  const [pauseAfter, setPauseAfter] = useState<number[]>(DEFAULT_PAUSE);
+  const [flow, setFlow] = useState<FlowKey>("lean");
+  const [pauseAfter, setPauseAfter] = useState<number[]>(LEAN_PAUSE);
   const products = useQuery({ queryKey: ["products"], queryFn: api.listProducts });
   const systems = useQuery({ queryKey: ["design-systems"], queryFn: api.listDesignSystems });
   const company = useQuery({ queryKey: ["company"], queryFn: api.getCompany });
@@ -154,7 +171,7 @@ export function NewRunPage() {
       }
       return;
     }
-    const body: CreateRun = { start_from: startFrom, mode, kind };
+    const body: CreateRun = { start_from: startFrom, mode, kind, flow };
     if (title.trim()) body.title = title.trim(); // optional: the server names it from the idea
     if (productId && !creatingNew) body.product_id = productId;
     if (isChange) {
@@ -296,6 +313,18 @@ export function NewRunPage() {
         ))}
       </div>
 
+      <h2 className="h2" style={{ marginTop: 26 }}>
+        Which flow?
+      </h2>
+      <div className="modes" role="group" aria-label="Which flow">
+        {FLOWS.map((o) => (
+          <button key={o.key} type="button" className="mode" aria-pressed={flow === o.key} onClick={() => { setFlow(o.key); setPauseAfter(o.key === "lean" ? LEAN_PAUSE : DEFAULT_PAUSE); }}>
+            <b>{o.title}{o.key === "lean" && <span className="chip t-sage" style={{ marginLeft: 6 }}>Recommended</span>}</b>
+            <span>{o.text}</span>
+          </button>
+        ))}
+      </div>
+
       {isChange ? (
         <div className="card card-pad stack" style={{ marginTop: 18, gap: 8 }}>
           <label className="stack" style={{ gap: 6 }} htmlFor="feature">
@@ -319,9 +348,9 @@ export function NewRunPage() {
             <span className="choice-icon">
               <o.Icon size={20} aria-hidden />
             </span>
-            <h3>{o.title}</h3>
+            <h3>{flow === "lean" ? LEAN_START_TITLE[o.key] : o.title}</h3>
             {o.key === suggested && <span className="pill t-lav choice-tag">Suggested for {lowerFirst(KINDS.find((k) => k.key === kind)!.title)}</span>}
-            <p>{o.text}</p>
+            <p>{flow === "lean" ? LEAN_STARTS[o.key] : o.text}</p>
           </button>
         ))}
       </div>
@@ -450,7 +479,7 @@ export function NewRunPage() {
       </div>
       {mode === "custom" && (
         <div className="pause-grid" role="group" aria-label="Pause after these stages">
-          {STAGES.filter((s) => s.live && (startFrom === "idea" || s.number > 0)).map((s) => (
+          {stagesFor(flow).filter((s) => s.live && (startFrom === "idea" || s.number > 0)).map((s) => (
             <label key={s.number} className="check">
               <input type="checkbox" checked={pauseAfter.includes(s.number)} onChange={() => togglePause(s.number)} />
               {s.number} · {s.name}

@@ -44,6 +44,7 @@ type fakeStore struct {
 	decided  string
 	undone   bool
 	failed   string
+	seeded   map[string][]db.Seed
 }
 
 func (f *fakeStore) CreateRun(_ context.Context, n db.NewRun) (db.Run, error) {
@@ -107,6 +108,13 @@ func (f *fakeStore) Decide(_ context.Context, _, status, user, _ string) (db.App
 	a := f.approval
 	a.Status, a.DecidedBy = status, &user
 	return a, nil
+}
+func (f *fakeStore) SeedStages(_ context.Context, runID, _ string, seeds []db.Seed) error {
+	if f.seeded == nil {
+		f.seeded = map[string][]db.Seed{}
+	}
+	f.seeded[runID] = seeds
+	return nil
 }
 func (f *fakeStore) Undecide(context.Context, string) error {
 	f.undone = true

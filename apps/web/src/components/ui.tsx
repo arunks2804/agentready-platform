@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Stage } from "../api/client";
-import { COMING_SOON, LAST_LIVE, STAGES } from "../stages";
+import { COMING_SOON, groupsFor, progressIn, STAGES, stagesFor } from "../stages";
 
 type Tone = "sage" | "honey" | "rose" | "lav" | "stone" | "grad";
 const STATUS: Record<string, { label: string; tone: Tone; Icon: LucideIcon }> = {
@@ -63,12 +63,6 @@ export function Avatar({ name, ring = false, size = 28 }: { name: string; ring?:
   return ring ? <span className="avatar-ring">{a}</span> : a;
 }
 
-export const GROUPS = [
-  { label: "Discover", from: 0, span: 2 },
-  { label: "Plan", from: 2, span: 4 },
-  { label: "Build · per story", from: 6, span: 7 },
-  { label: "Ship", from: 13, span: 2 },
-];
 
 const RING_ICON: Record<string, LucideIcon> = { done: Check, rejected: X, failed: X, stale: RotateCcw, needs_input: CircleHelp };
 const PRIORITY = ["needs_input", "failed", "rejected", "waiting", "checking", "running", "stale"];
@@ -83,8 +77,8 @@ export interface RailNode {
 }
 
 /** One node per stage: per-story stages combine their stories (the most urgent status wins). */
-export function railNodes(stages: Stage[]): RailNode[] {
-  return STAGES.map((d) => {
+export function railNodes(stages: Stage[], flow?: string | null): RailNode[] {
+  return stagesFor(flow).map((d) => {
     const all = stages.filter((s) => s.number === d.number);
     const real = all.filter((s) => !d.perStory || s.story_id);
     const list = real.length ? real : all;
@@ -96,14 +90,15 @@ export function railNodes(stages: Stage[]): RailNode[] {
 }
 
 /** The pipeline as story rings: a gradient ring marks where the run is, and what needs you. */
-export function Rail({ stages, selected, onSelect }: { stages: Stage[]; selected?: number; onSelect?: (n: number) => void }) {
-  const nodes = railNodes(stages);
+export function Rail({ stages, selected, onSelect, flow }: { stages: Stage[]; selected?: number; onSelect?: (n: number) => void; flow?: string | null }) {
+  const nodes = railNodes(stages, flow);
+  const defs = stagesFor(flow);
   const reached = Math.max(...nodes.filter((s) => s.status !== "pending").map((s) => s.number), 0);
   return (
     <nav aria-label="Pipeline stages" className="rail-wrap">
       <div>
         <div className="rail-groups" aria-hidden>
-          {GROUPS.map((g) => (
+          {groupsFor(flow).map((g) => (
             <div key={g.label} className={`rail-group${STAGES.slice(g.from, g.from + g.span).some((d) => d.live) ? "" : " soon"}`} style={{ gridColumn: `${g.from + 1} / span ${g.span}` }}>
               {g.label}
             </div>
@@ -124,7 +119,7 @@ export function Rail({ stages, selected, onSelect }: { stages: Stage[]; selected
                   disabled={soon}
                   title={soon ? COMING_SOON : undefined}
                   aria-current={selected === s.number ? "step" : undefined}
-                  aria-label={`Stage ${s.number}, ${STAGES[s.number].name}: ${label}`}
+                  aria-label={`Stage ${s.number}, ${defs[s.number].name}: ${label}`}
                 >
                   <span className="ring">
                     <span className="ring-in">{live ? <Sparkles aria-hidden /> : Icon ? <Icon aria-hidden /> : s.number}</span>
@@ -160,10 +155,12 @@ export function StatusDot({ status }: { status: string }) {
 }
 
 /** A compact progress strip for run cards and lists. */
-export function MiniRail({ current, status }: { current: number; status: string }) {
+export function MiniRail({ current: stage, status, flow }: { current: number; status: string; flow?: string | null }) {
+  const { at, of } = progressIn(flow, stage);
+  const current = at - 1;
   return (
-    <div className="mini" aria-label={`Stage ${current + 1} of ${LAST_LIVE + 1}`} role="img">
-      {Array.from({ length: LAST_LIVE + 1 }, (_, i) => {
+    <div className="mini" aria-label={`Stage ${at} of ${of}`} role="img">
+      {Array.from({ length: of }, (_, i) => {
         const cls = i < current || (i === current && status === "completed") ? "done" : i === current ? (["needs_input", "rejected", "failed"].includes(status) ? "block" : "now") : "";
         return <i key={i} className={cls} />;
       })}
