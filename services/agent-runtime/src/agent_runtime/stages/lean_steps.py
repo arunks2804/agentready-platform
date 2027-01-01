@@ -353,17 +353,22 @@ NOT_IN_JOURNEY_KINDS = ("setup", "admin", "background")
 # What each kind of left-out must-have says, in its own words: the agent's label alone isn't trusted, or "setup"
 # would cover anything.
 _KIND_WORDS = {
+    # Setting up an account or the app, not a feature that shows someone's profile or settings.
     "setup": re.compile(
-        r"\b(sign[- ]?(up|in)|log[- ]?(in|out)|register (an |my )?account|otp|password|verify|verification|onboard\w*|"
-        r"profile|settings?|preferences?|language|permissions?|consent|notifications? settings)\b",
+        r"\b(sign[- ]?(up|in)|log[- ]?(in|out)|register (an |my |a new )?account|create (an |my )?account|otp|"
+        r"password|verify|verification|onboard\w*|(set up|create|edit|complete|update) (my |their |a |your )?"
+        r"(profile|account)|(choose|set|change|pick) (my |the |a )?(language|preferences?|settings)|"
+        r"(notification|privacy|app|account) settings|permissions?|consent)\b",
         re.I,
     ),
     "admin": re.compile(
         r"\b(admins?|administrator|staff|moderat\w*|operators?|support (team|staff)|back[- ]?office)\b", re.I
     ),
+    # Sent or run for the person, not something they open and look at ("see a feed of notifications").
     "background": re.compile(
-        r"\b(reminders?|alerts?|notif\w*|emails?|sms|push|scheduled|nightly|daily job|automatic\w*|sync\w*|"
-        r"backups?|reports? (are )?sent)\b",
+        r"\b((get|gets|receive|receives|is sent|are sent|send|sends)( an?| them| me)?( push| email| sms)? "
+        r"(reminders?|alerts?|notifications?|emails?|sms|messages?)|reminders? (is |are )?sent|scheduled|nightly|"
+        r"daily job|automatic\w*|sync\w*|backups?)\b",
         re.I,
     ),
 }
@@ -467,6 +472,8 @@ def goal_users(goal: dict) -> int | None:
     nums = [
         float(m.group(1).replace(",", "")) * _SCALE.get((m.group(2) or "").lower(), 1)
         for m in _NUMBER.finditer(f"{goal.get('measure', '')} {goal.get('target', '')}")
+        # "by 2027" is a date, not people
+        if m.group(2) or not re.fullmatch(r"(19|20|21)\d\d", m.group(1))
     ]
     return int(max(nums)) if nums and max(nums) >= 100 else None
 

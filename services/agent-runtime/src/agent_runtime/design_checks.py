@@ -3,6 +3,7 @@ actually does (measured, not taken from its notes), and the theme's contrast. A 
 
 from __future__ import annotations
 
+import itertools
 import re
 
 # The rules every screen's notes cover (skills/design-laws.md), in order.
@@ -386,22 +387,26 @@ def align_given(d: dict, given: dict) -> dict:
     taken: set[int] = {
         i for i, j in enumerate(d["journeys"]) for g in given.get("journeys") or [] if norm(j["task"]) == norm(g["job"])
     }
-    for g in given.get("journeys") or []:
-        if any(norm(j["task"]) == norm(g["job"]) for j in d["journeys"]):
-            continue
-        want = _words(g["job"])
-        best, score = None, 0.0
-        for i, j in enumerate(d["journeys"]):
-            if i in taken:
-                continue
-            s = len(want & _words(j["task"])) / max(len(want | _words(j["task"])), 1)
-            s += 1.0 if norm(j.get("persona", "")) == norm(g.get("persona", "")) else 0.0
-            if s > score:
-                best, score = i, s
-        if best is not None and score > 0.15:
-            d["journeys"][best]["task"] = g["job"][:160]
-            d["journeys"][best]["persona"] = g.get("persona") or d["journeys"][best]["persona"]
-            taken.add(best)
+    # Match the reworded ones as a whole, the assignment with the most words in common (at most 4 each way, so
+    # trying every order is cheap), so one journey can't take another's closest match.
+    todo = [g for g in given.get("journeys") or [] if not any(norm(j["task"]) == norm(g["job"]) for j in d["journeys"])]
+    free = [i for i in range(len(d["journeys"])) if i not in taken]
+
+    def score(g: dict, i: int) -> float:
+        want, have = _words(g["job"]), _words(d["journeys"][i]["task"])
+        s = len(want & have) / max(len(want | have), 1)
+        s += 1.0 if norm(d["journeys"][i].get("persona", "")) == norm(g.get("persona", "")) else 0.0
+        return s if s > 0.15 else 0.0
+
+    best: tuple[float, tuple] = (0.0, ())
+    for order in itertools.permutations(free + [None] * len(todo), len(todo)):
+        total = sum(score(g, i) for g, i in zip(todo, order, strict=True) if i is not None)
+        if total > best[0]:
+            best = (total, order)
+    for g, i in zip(todo, best[1], strict=False):
+        if i is not None and score(g, i) > 0:
+            d["journeys"][i]["task"] = g["job"][:160]
+            d["journeys"][i]["persona"] = g.get("persona") or d["journeys"][i]["persona"]
     # The top tasks are the approved journeys' jobs, word for word.
     if jobs_in_order := [g["job"][:160] for g in given.get("journeys") or [] if g.get("job")]:
         d["top_tasks"] = jobs_in_order[:4]

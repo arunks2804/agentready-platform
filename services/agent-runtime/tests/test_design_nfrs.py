@@ -172,3 +172,15 @@ def test_define_fills_in_code_what_it_would_otherwise_ask_again():
     assert out["priorities"] == [{"id": "R-1", "moscow": "must"}, {"id": "R-2", "moscow": "should"},
                                  {"id": "R-3", "moscow": "wont"}]  # fmt: skip
     assert fill_define(d, reqs, lean=False)["priorities"] == d["priorities"], "the full flow's designer decides"
+
+
+def test_reworded_journeys_are_matched_as_a_whole_not_first_come_first_served():
+    from agent_runtime.design_checks import align_given, check_define_given
+
+    given = {"personas": [], "journeys": [{"persona": "Asha", "job": "Book a slot for a health check"},
+                                          {"persona": "Priya", "job": "Get a vaccination slot booked"}]}  # fmt: skip
+    d = {"personas": [], "journeys": [{"persona": "X", "task": "Book a slot for a vaccination"},
+                                      {"persona": "Y", "task": "Book a slot for a checkup"}]}  # fmt: skip
+    out = align_given(d, given)
+    assert [j["task"] for j in out["journeys"]] == ["Get a vaccination slot booked", "Book a slot for a health check"]
+    assert check_define_given(out, given) == []

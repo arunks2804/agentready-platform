@@ -215,3 +215,11 @@ describe("the hand-edit recheck catches what the agent checks catch", () => {
     expect(w.some((x) => x.includes("first-release must-haves but no journey"))).toBe(true);
   });
 });
+
+describe("goalUsers", () => {
+  it("doesn't count a year as people", async () => {
+    const { goalUsers } = await import("../standards/requirements");
+    expect(goalUsers({ text: "", measure: "Weekly active users", target: "500 users by 2026" })).toBe(500);
+    expect(goalUsers({ text: "", measure: "Runners signed up", target: "2k runners by 2027" })).toBe(2000);
+  });
+});

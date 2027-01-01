@@ -55,7 +55,9 @@ const SCALE: Record<string, number> = { k: 1_000, thousand: 1_000, lakh: 100_000
 export function goalUsers(g: { text: string; measure: string; target: string }): number | null {
   const t = `${g.measure} ${g.target}`;
   if (!PEOPLE.test(t) || /[$€£₹%]/.test(`${g.text} ${t}`)) return null;
-  const nums = [...t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k|m|lakh|million|thousand)?\b/gi)].map((m) => Number(m[1].replace(/,/g, "")) * (SCALE[(m[2] ?? "").toLowerCase()] ?? 1));
+  const nums = [...t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k|m|lakh|million|thousand)?\b/gi)]
+    .filter((m) => m[2] || !/^(19|20|21)\d\d$/.test(m[1])) // "by 2027" is a date, not people
+    .map((m) => Number(m[1].replace(/,/g, "")) * (SCALE[(m[2] ?? "").toLowerCase()] ?? 1));
   const top = nums.length ? Math.max(...nums) : 0;
   return top >= 100 ? Math.round(top) : null;
 }

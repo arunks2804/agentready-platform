@@ -530,3 +530,21 @@ def test_a_left_out_must_have_is_the_kind_its_own_words_say():
     assert any(
         p.startswith("R-2 'Add a runner as a run buddy' isn't setup work") for p in check_journeys(gamed, GOALS, areas)
     )
+
+
+def test_kind_words_dont_excuse_features_that_only_mention_a_profile_or_notifications():
+    from agent_runtime.stages.lean_steps import _KIND_WORDS
+
+    assert not _KIND_WORDS["setup"].search("View a runner's profile and past runs")
+    assert not _KIND_WORDS["background"].search("See a feed of notifications about new reports near you")
+    assert _KIND_WORDS["setup"].search("Set up my profile with pace and area")
+    assert _KIND_WORDS["setup"].search("Change notification settings")
+    assert _KIND_WORDS["background"].search("Get a reminder the evening before a run")
+    assert _KIND_WORDS["background"].search("Runners receive a push notification when a buddy invites them")
+
+
+def test_a_year_in_a_goal_isnt_a_number_of_people():
+    from agent_runtime.stages.lean_steps import goal_users
+
+    assert goal_users({"measure": "Weekly active users", "target": "500 users by 2026"}) == 500
+    assert goal_users({"measure": "Runners signed up", "target": "2k runners by 2027"}) == 2000
