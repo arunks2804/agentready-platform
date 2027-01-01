@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import dataclass, field
 
@@ -152,3 +153,15 @@ async def run_text_agent(
         1,
         [res.call_id],
     )
+
+
+def plain_error(e: Exception | str) -> str:
+    """What went wrong with an agent's answer, in a sentence a person can read on the run page (the technical detail
+    stays in the logs). Also what the next try is told, so it says what to do differently."""
+    text = str(e)
+    logging.getLogger(__name__).warning("an agent's answer was unusable: %s", text[:500])
+    if "cut off" in text:
+        return "The answer was too long and got cut off before the end; trying again with more room."
+    if "timed out" in text.lower() or "timeout" in text.lower():
+        return "The model took too long to answer; trying again."
+    return "The answer didn't come back in the expected shape; asking again."

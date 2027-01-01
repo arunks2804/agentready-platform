@@ -163,3 +163,63 @@ describe("Build and Ship test the NFRs", () => {
     expect(screen.getByText(/not proof/)).toBeTruthy();
   });
 });
+
+describe("the market on the Research page", () => {
+  const sources = [
+    { id: "S1", title: "Running in India", url: "https://example.org/running" },
+    { id: "S2", title: "Bad link", url: "javascript:alert(1)" },
+  ];
+  const m = {
+    industry: "Consumer fitness",
+    regions: ["India"],
+    competitors: [{ name: "Zyber", does_well: "Pace-matched runners nearby (S1, S2)", falls_short: "No social feed" }],
+    size: {
+      tam: { value: "10M", how: "Runners in India (S1)", basis: "source", sources: ["S1"] },
+      sam: { value: "1M", how: "City runners", basis: "estimate", sources: [] },
+      som: { value: "100k", how: "10% of SAM", basis: "estimate", sources: [] },
+    },
+  } as unknown as Parameters<typeof MarketView>[0]["m"];
+
+  it("says what each part is: market size, competitors in a table, and the sources it read", () => {
+    render(<MarketView m={m} sources={sources} />);
+    expect(screen.getByRole("heading", { name: "Market size" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Competitors and what people use today" })).toBeTruthy();
+    const row = within(screen.getByRole("table", { name: "Competitors" })).getByRole("row", { name: /Zyber/ });
+    expect(row).toHaveTextContent("Pace-matched runners nearby");
+    expect(row).toHaveTextContent("No social feed");
+    expect(screen.getByRole("list", { name: "Sources" })).toHaveTextContent("Running in India");
+  });
+
+  it("turns source ids in the text into links, and never a javascript: link", () => {
+    render(<MarketView m={m} sources={sources} />);
+    const row = within(screen.getByRole("table", { name: "Competitors" })).getByRole("row", { name: /Zyber/ });
+    expect(within(row).getByRole("link", { name: "S1" })).toHaveAttribute("href", "https://example.org/running");
+    expect(within(row).queryByRole("link", { name: "S2" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Bad link" })).toBeNull();
+  });
+});
+
+describe("the hand-edit recheck catches what the agent checks catch", () => {
+  it("flags users in a year below a goal's user number, goals under other NFRs, and a persona with no journey", () => {
+    const out = leanRequirementsFor("Workout streaks", 1, {}, research);
+    const edited = {
+      ...out,
+      goals: [{ id: "G-1", text: "Grow", measure: "Weekly active users", target: "10,000 in 6 months" }],
+      nfr: { ...out.nfr, users_in_a_year: 5000, other: ["2,000 buddy runs completed per week by month 6", "Usable on slow 3G"] },
+      journeys: [],
+    };
+    const w = recheckRequirements(edited).problems?.warnings ?? [];
+    expect(w).toContain("Users in a year (5,000) is below goal G-1 (10,000): raise users in a year, or lower the goal.");
+    expect(w.some((x) => x.startsWith("'2,000 buddy runs") && x.includes("is a goal"))).toBe(true);
+    expect(w.some((x) => x.startsWith("'Usable on slow 3G"))).toBe(false);
+    expect(w.some((x) => x.includes("first-release must-haves but no journey"))).toBe(true);
+  });
+});
+
+describe("goalUsers", () => {
+  it("doesn't count a year as people", async () => {
+    const { goalUsers } = await import("../standards/requirements");
+    expect(goalUsers({ text: "", measure: "Weekly active users", target: "500 users by 2026" })).toBe(500);
+    expect(goalUsers({ text: "", measure: "Runners signed up", target: "2k runners by 2027" })).toBe(2000);
+  });
+});

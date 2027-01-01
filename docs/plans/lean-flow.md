@@ -65,10 +65,12 @@ work) and ends with **Assemble** (code only: build the output, the page people s
 3. Feature areas: up to 8 areas, each with one-line requirements `R-n`: priority, release (first or later),
    persona, and 1 to 3 done-when checks for the first release. Check: every goal is served; a first-release
    must-have exists; personas are real.
-4. Key journeys: 2 or 3, each a persona, a job, the steps and the requirements it uses. Check: every first-release
-   must-have is in a journey or says why not.
-5. NFRs: from the product, the rest guessed and marked. Checks: users and peak load fit together; a cost limit below
-   the smallest shape is flagged; the data sensitivity matches what the requirements handle.
+4. Key journeys: 1 to 4, each a persona, a job, the steps and the requirements it uses, going all the way to the job
+   done. Checks: every persona with a first-release must-have gets a journey; every first-release must-have is in a
+   journey, or left out only as setup, admin or background work (never "a separate flow" or "not core").
+5. NFRs: from the product, the rest guessed and marked. Checks: users and peak load fit together; users in a year
+   reaches any user number in the goals; "other" holds qualities, not goals; a cost limit below the smallest shape
+   is flagged; the data sensitivity matches what the requirements handle.
 6. Scope: out of scope, open questions, risks.
 7. Assemble: the three pages, and `requirements` so later stages read it as a PRD.
 

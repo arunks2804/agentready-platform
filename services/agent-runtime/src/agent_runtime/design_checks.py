@@ -3,6 +3,7 @@ actually does (measured, not taken from its notes), and the theme's contrast. A 
 
 from __future__ import annotations
 
+import itertools
 import re
 
 # The rules every screen's notes cover (skills/design-laws.md), in order.
@@ -342,6 +343,97 @@ _GO_FIND = re.compile(r"search results|list of (documents|articles|links|results
 _ANSWER = re.compile(r"\banswer\b|\bsummary\b|\bresult:|\btotal\b", re.I)
 _SPINNER = re.compile(r"spinner|loading\s*(\.\.\.|…)|kit\.loading\(", re.I)
 _STREAM = re.compile(r"stream|getReader|EventSource|partial|typing", re.I)
+
+
+def _words(t: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2}
+
+
+def align_given(d: dict, given: dict) -> dict:
+    """Lean: the approved personas' names and journeys' jobs, put back in code where the model reworded them.
+
+    Copying words exactly is code's job: each given persona takes the closest-named persona, and each given journey
+    the same persona's journey (or any unclaimed one) whose task shares the most words with the job."""
+    if not given:
+        return d
+    d = {
+        **d,
+        "personas": [dict(p) for p in d.get("personas") or []],
+        "journeys": [dict(j) for j in d.get("journeys") or []],
+    }
+    names = {norm(p["name"]) for p in d["personas"]}
+    for gp in given.get("personas") or []:
+        if norm(gp["name"]) in names:
+            continue
+        first = norm(gp["name"]).split(" ")[0]
+        for p in d["personas"]:
+            n = norm(p["name"])
+            if n not in {norm(x["name"]) for x in given.get("personas") or []} and (
+                first in n.split(" ") or n in norm(gp["name"])
+            ):
+                p["name"] = gp["name"]
+                names.add(norm(gp["name"]))
+                break
+        else:
+            # Left out: carried over from the Requirements as the PM approved it (who, job, pain, device).
+            if len(d["personas"]) < 4:
+                d["personas"].append({
+                    "name": gp["name"], "role": str(gp.get("who") or gp["name"])[:80],
+                    "goals": [str(gp.get("job") or "Get the job done")[:200]],
+                    "pains": [str(gp.get("pain") or "Not stated")[:200]], "device": str(gp.get("device") or "mobile"),
+                    "situation": str(gp.get("who") or gp["name"])[:200], "accessibility": [], "source": "prd",
+                })  # fmt: skip
+                names.add(norm(gp["name"]))
+    taken: set[int] = {
+        i for i, j in enumerate(d["journeys"]) for g in given.get("journeys") or [] if norm(j["task"]) == norm(g["job"])
+    }
+    # Match the reworded ones as a whole, the assignment with the most words in common (at most 4 each way, so
+    # trying every order is cheap), so one journey can't take another's closest match.
+    todo = [g for g in given.get("journeys") or [] if not any(norm(j["task"]) == norm(g["job"]) for j in d["journeys"])]
+    free = [i for i in range(len(d["journeys"])) if i not in taken]
+
+    def score(g: dict, i: int) -> float:
+        want, have = _words(g["job"]), _words(d["journeys"][i]["task"])
+        s = len(want & have) / max(len(want | have), 1)
+        s += 1.0 if norm(d["journeys"][i].get("persona", "")) == norm(g.get("persona", "")) else 0.0
+        return s if s > 0.15 else 0.0
+
+    best: tuple[float, tuple] = (0.0, ())
+    for order in itertools.permutations(free + [None] * len(todo), len(todo)):
+        total = sum(score(g, i) for g, i in zip(todo, order, strict=True) if i is not None)
+        if total > best[0]:
+            best = (total, order)
+    for g, i in zip(todo, best[1], strict=False):
+        if i is not None and score(g, i) > 0:
+            d["journeys"][i]["task"] = g["job"][:160]
+            d["journeys"][i]["persona"] = g.get("persona") or d["journeys"][i]["persona"]
+    # The top tasks are the approved journeys' jobs, word for word.
+    if jobs_in_order := [g["job"][:160] for g in given.get("journeys") or [] if g.get("job")]:
+        d["top_tasks"] = jobs_in_order[:4]
+    return d
+
+
+_MOSCOW = {"P1": "must", "P2": "should", "P3": "could", "P4": "wont"}
+
+
+def fill_define(d: dict, reqs: list[dict], lean: bool) -> dict:
+    """What Define can have filled in code rather than asked again: `chosen` as the exact name of the concept it
+    names, and (lean) a MoSCoW priority for every requirement the model left out, from the approved priority."""
+    d = {**d}
+    names = {norm(c["name"]): c["name"] for c in d.get("concepts") or []}
+    if norm(d.get("chosen", "")) not in names:
+        hit = [n for k, n in names.items() if k in norm(d.get("chosen", "")) or norm(d.get("chosen", "")) in k]
+        if len(hit) == 1:
+            d["chosen"] = hit[0]
+    if lean and reqs:
+        known = {r["id"] for r in reqs}
+        pri = [p for p in d.get("priorities") or [] if p.get("id") in known]
+        have = {p["id"] for p in pri}
+        pri += [
+            {"id": r["id"], "moscow": _MOSCOW.get(r.get("priority", ""), "could")} for r in reqs if r["id"] not in have
+        ]
+        d["priorities"] = pri
+    return d
 
 
 def check_define_given(d: dict, given: dict) -> list[str]:

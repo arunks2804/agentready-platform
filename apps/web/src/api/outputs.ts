@@ -493,7 +493,7 @@ export interface LeanRequirementsOutput {
   personas: ReqPersona[];
   areas: { name: string; requirements: Requirement[] }[];
   journeys: ReqJourney[];
-  not_in_journey: { id: string; why: string }[];
+  not_in_journey: { id: string; kind?: "setup" | "admin" | "background"; why: string }[];
   nfr: import("../standards/nfr").NFRs;
   nfr_sources: Partial<Record<import("../standards/nfr").NfrKey, "product" | "run" | "default">>;
   nfr_changes: { field: string; from: unknown; to: unknown; reason: string }[];

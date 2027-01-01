@@ -5,8 +5,8 @@ description: Lean flow, Requirements step 5. What's out of scope, the open quest
 tools: []
 output_schema: SpecScope
 limits:
-  max_tokens: 1000
-  timeout_s: 120
+  max_tokens: 4096
+  timeout_s: 200
 settings:
   temperature: 0.2
   json_output: true

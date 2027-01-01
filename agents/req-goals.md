@@ -5,8 +5,8 @@ description: Lean flow, Requirements step 1. Up to 3 goals with a number each, a
 tools: []
 output_schema: ReqGoalsPersonas
 limits:
-  max_tokens: 1500
-  timeout_s: 120
+  max_tokens: 4096
+  timeout_s: 200
 settings:
   temperature: 0.2
   json_output: true

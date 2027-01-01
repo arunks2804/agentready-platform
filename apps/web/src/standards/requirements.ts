@@ -48,6 +48,22 @@ export function requirementsMarkdown(o: LeanRequirementsOutput): string {
   return out.join("\n") + "\n";
 }
 
+const PEOPLE = /\b(users?|people|members|customers|subscribers|sign-?ups|accounts|active|runners|riders|players|patients|students|learners|shoppers|buyers|sellers|drivers)\b/i;
+const SCALE: Record<string, number> = { k: 1_000, thousand: 1_000, lakh: 100_000, m: 1_000_000, million: 1_000_000 };
+
+/** The number of people a goal counts ("10,000 weekly active users"), or null when it counts something else. */
+export function goalUsers(g: { text: string; measure: string; target: string }): number | null {
+  const t = `${g.measure} ${g.target}`;
+  if (!PEOPLE.test(t) || /[$€£₹%]/.test(`${g.text} ${t}`)) return null;
+  const nums = [...t.matchAll(/(\d[\d,]*(?:\.\d+)?)\s*(k|m|lakh|million|thousand)?\b/gi)]
+    .filter((m) => m[2] || !/^(19|20|21)\d\d$/.test(m[1])) // "by 2027" is a date, not people
+    .map((m) => Number(m[1].replace(/,/g, "")) * (SCALE[(m[2] ?? "").toLowerCase()] ?? 1));
+  const top = nums.length ? Math.max(...nums) : 0;
+  return top >= 100 ? Math.round(top) : null;
+}
+
+const GOAL_LIKE = /\b(by month \d+|within \d+ (days|weeks|months|years)|in (the first )?\d+ (weeks|months)|weekly active|monthly active|daily active|sign-?ups?|rsvps?|downloads|revenue|retention|conversion|paying (users|customers))\b/i;
+
 /** After a hand edit: the doc rebuilt and checked, as agent-runtime's recheck does. `blocking` stops the approval. */
 export function recheckRequirements(o: LeanRequirementsOutput): LeanRequirementsOutput {
   const blocking: string[] = [];
@@ -67,6 +83,15 @@ export function recheckRequirements(o: LeanRequirementsOutput): LeanRequirements
   }
   const used = new Set([...o.journeys.flatMap((j) => j.uses), ...o.not_in_journey.map((n) => n.id)]);
   for (const r of reqs) if (r.priority === "must" && r.release === "first" && !used.has(r.id)) warnings.push(`${r.id} is a first-release must-have but in no journey.`);
+  const haveJourney = new Set(o.journeys.map((j) => j.persona.toLowerCase()));
+  const owners = [...new Set(reqs.filter((r) => r.priority === "must" && r.release === "first" && personas.has(r.persona.toLowerCase()) && !haveJourney.has(r.persona.toLowerCase())).map((r) => r.persona))];
+  if (owners.length) warnings.push(`${owners.sort().join(", ")} ${owners.length === 1 ? "has" : "have"} first-release must-haves but no journey.`);
+  for (const g of o.goals) {
+    const want = goalUsers(g);
+    if (want && o.nfr.users_in_a_year !== undefined && o.nfr.users_in_a_year < want)
+      warnings.push(`Users in a year (${o.nfr.users_in_a_year.toLocaleString("en-US")}) is below goal ${g.id} (${want.toLocaleString("en-US")}): raise users in a year, or lower the goal.`);
+  }
+  for (const x of o.nfr.other ?? []) if (GOAL_LIKE.test(x) && /\d/.test(x)) warnings.push(`'${x.slice(0, 80)}' in other NFRs is a goal, not how well the app works.`);
   for (const j of o.journeys) for (const u of j.uses) if (!ids.includes(u)) warnings.push(`The journey '${j.job}' uses ${u}, which isn't a requirement.`);
   const next: LeanRequirementsOutput = { ...o, problems: { blocking, warnings } };
   if (blocking.length) return next;

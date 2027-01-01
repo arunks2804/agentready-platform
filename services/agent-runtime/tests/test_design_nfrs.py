@@ -125,3 +125,62 @@ def test_the_design_doc_has_the_fast_path_and_the_nfr_statements():
     doc = document("Streaks", {"screens": []}, pack)
     assert "## How the design meets the NFRs" in doc and "- Card numbers are masked except the last 4 (pay)" in doc
     assert "| See my streak | 1 | OK |" in doc
+
+
+def test_the_approved_personas_and_journeys_are_put_back_in_code_where_the_model_reworded_them():
+    from agent_runtime.design_checks import align_given, check_define_given
+
+    given = {
+        "personas": [{"name": "Arjun"}, {"name": "Neha"}],
+        "journeys": [
+            {"persona": "Arjun", "job": "Find a partner, invite, run together and post the run"},
+            {"persona": "Neha", "job": "Register her race and reach Indian runners directly"},
+        ],
+    }
+    d = {
+        "personas": [{"name": "Arjun Mehta"}, {"name": "Neha"}],
+        "journeys": [
+            {"persona": "Neha", "task": "Register a race so runners can find it"},
+            {"persona": "Arjun Mehta", "task": "Find a running partner and run together"},
+        ],
+    }
+    out = align_given(d, given)
+    assert check_define_given(out, given) == []
+    assert [j["task"] for j in out["journeys"]] == [given["journeys"][1]["job"], given["journeys"][0]["job"]]
+    assert d["journeys"][0]["task"] == "Register a race so runners can find it", (
+        "the model's answer isn't changed in place"
+    )
+    assert out["top_tasks"] == [g["job"] for g in given["journeys"]], "the top tasks are the approved jobs"
+    # a persona the model left out is carried over from the Requirements
+    dropped = align_given({**d, "personas": d["personas"][:1]}, {**given, "personas": [*given["personas"], {
+        "name": "Sandeep", "who": "Running coach in Bengaluru", "job": "Find students", "pain": "Word of mouth only",
+        "device": "mobile"}]})  # fmt: skip
+    assert "Sandeep" in [p["name"] for p in dropped["personas"]]
+    # a journey the model left out still goes back to it
+    short = {**d, "journeys": d["journeys"][:1]}
+    assert any("Find a partner" in p for p in check_define_given(align_given(short, given), given))
+
+
+def test_define_fills_in_code_what_it_would_otherwise_ask_again():
+    from agent_runtime.design_checks import fill_define
+
+    d = {"chosen": "the Buddy-first concept", "concepts": [{"name": "Buddy-first"}, {"name": "Feed-first"}],
+         "priorities": [{"id": "R-1", "moscow": "must"}, {"id": "R-99", "moscow": "must"}]}  # fmt: skip
+    reqs = [{"id": "R-1", "priority": "P1"}, {"id": "R-2", "priority": "P2"}, {"id": "R-3", "priority": "P4"}]
+    out = fill_define(d, reqs, lean=True)
+    assert out["chosen"] == "Buddy-first"
+    assert out["priorities"] == [{"id": "R-1", "moscow": "must"}, {"id": "R-2", "moscow": "should"},
+                                 {"id": "R-3", "moscow": "wont"}]  # fmt: skip
+    assert fill_define(d, reqs, lean=False)["priorities"] == d["priorities"], "the full flow's designer decides"
+
+
+def test_reworded_journeys_are_matched_as_a_whole_not_first_come_first_served():
+    from agent_runtime.design_checks import align_given, check_define_given
+
+    given = {"personas": [], "journeys": [{"persona": "Asha", "job": "Book a slot for a health check"},
+                                          {"persona": "Priya", "job": "Get a vaccination slot booked"}]}  # fmt: skip
+    d = {"personas": [], "journeys": [{"persona": "X", "task": "Book a slot for a vaccination"},
+                                      {"persona": "Y", "task": "Book a slot for a checkup"}]}  # fmt: skip
+    out = align_given(d, given)
+    assert [j["task"] for j in out["journeys"]] == ["Get a vaccination slot booked", "Book a slot for a health check"]
+    assert check_define_given(out, given) == []

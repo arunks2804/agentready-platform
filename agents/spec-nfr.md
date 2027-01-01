@@ -5,8 +5,8 @@ description: Lean flow, Requirements step 4. How well the app must work, as numb
 tools: []
 output_schema: SpecNfr
 limits:
-  max_tokens: 1200
-  timeout_s: 120
+  max_tokens: 4096
+  timeout_s: 200
 settings:
   temperature: 0.1
   json_output: true
@@ -34,7 +34,9 @@ confirms each one:
 - `uptime_percent`: 99 for a new product, 99.9 when people depend on it for work or money.
 - `hosting_regions`: where it runs and the data is kept: the launch regions, or where the law says data must stay.
 - `monthly_cost_limit_usd`: only when the input or product says a budget. Otherwise leave it out.
-- `other` (0–5): anything else that matters, as a number when possible ("works offline for 24 hours").
+- `other` (0–5): any other quality the app must have, as a number when possible ("works offline for 24 hours",
+  "usable on a slow 3G connection", "available in Hindi and English"). **Never a goal**: user counts, sign-ups,
+  RSVPs, revenue or "by month 6" targets are goals and already on page 1, not how well the app works.
 
 These numbers decide the design, architecture and tests later: a big number adds a queue, a cache or more copies,
 which costs money. Don't inflate them.

@@ -13,6 +13,7 @@ from urllib.parse import urlparse
 
 from ..mrd_sections import applicable, check_section, clean_sources, load_template, missing_sections, write_order
 from ..runner import AgentOutputError, run_json_agent
+from ..runner import plain_error as _plain
 from ..schemas import MRDSection, ResearchPlan
 from ..specs import SpecError, load_spec
 from ..web import WebError
@@ -256,7 +257,7 @@ async def mrd_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: di
             "key": key,
             "ok": False,
             "output": None,
-            "problems": [f"The answer wasn't usable JSON: {e}"[:400]],
+            "problems": [_plain(e)],
             "call": None,
         }
     ids = {s["id"] for s in ctx.get("sources") or []}

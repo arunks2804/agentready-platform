@@ -1,3 +1,4 @@
+import { agentFailure } from "../format";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -414,6 +415,33 @@ describe("Run detail and stage page", () => {
       accepted_risks: [{ item_id: "x.other", reason: "Not needed for research" }],
     });
     expect(screen.queryByRole("button", { name: /Approve/ })).not.toBeInTheDocument();
+  });
+
+  it("offers Try again, not a question box, when the readiness check itself broke", async () => {
+    const d = stageDetail({
+      ...stage(1, { status: "needs_input", agent: "req-goals" }),
+      output: undefined,
+      versions: [],
+      approvals: [{ ...approval, stage: 1, kind: "needs_input", version: 0, role: "platform-admin" }],
+      readiness: [{
+        id: "rr3", agent: "req-goals", ready: false, cost_usd: 0, created_at: now,
+        items: [{ id: "preflight.error", kind: "access", title: "The readiness check could not run", status: "fail", blocking: true, owner_role: "platform-admin",
+          evidence: "activity error (type: preflight, scheduledEventID: 244): agent spec not found: spec-writer (type: SpecError, retryable: false)" }],
+      }],
+    });
+    const api = renderRun(d, runDetail({ current_stage: 1, status: "needs_input" }));
+    expect(await screen.findByText("The check before this stage couldn't run.")).toBeInTheDocument();
+    expect(screen.getByText(/not a question for you/)).toBeInTheDocument();
+    expect(screen.queryByText(/needs 1 answer before it can start/)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/^Answer:/)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(api.stageEvent).toHaveBeenCalledWith("r1", 1, { kind: "retry" });
+  });
+
+  it("says in plain words which step still had problems after its tries", () => {
+    const f = agentFailure('Requirements section "Key journeys" still fails its checks after 3 attempts: R-2 is a must-have', (a) => a);
+    expect(f.what).toBe('"Key journeys" still had problems after 3 tries.');
+    expect(f.next).toMatch(/^Retry/);
   });
 
   it("retries a failed agent", async () => {
