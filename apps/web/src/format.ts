@@ -23,6 +23,9 @@ export function agentFailure(raw: string | undefined, name: (agent: string) => s
     return { what: "This run reached its spending cap, and only paid models could answer.", next: "Add money to this run and retry, or retry later when a free model is free." };
   if (budget === "month")
     return { what: "This month's budget for paid models is used up.", next: "A platform admin can raise it in Settings, then retry." };
+  const stuck = /section "([^"]+)" still fails its checks after (\d+) attempts/i.exec(raw ?? "");
+  if (stuck)
+    return { what: `"${stuck[1]}" still had problems after ${stuck[2]} tries.`, next: "Retry: it starts that step again with the problems it had. If it keeps failing, ask for a change in the chat." };
   if (e.includes("no json") || e.includes("invalid output") || e.includes("invalidagentoutput"))
     return { what: `${who}'s answer was cut off or wasn't in the shape the platform expects.`, next: "Retry: it often works the next time. If it keeps failing, shorten the input." };
   if (e.includes("timeout") || e.includes("deadline") || e.includes("timed out"))

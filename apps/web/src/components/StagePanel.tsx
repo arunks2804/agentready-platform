@@ -69,6 +69,9 @@ const ASKERS = ["pm", "tech-lead", "service-owner", "sre"];
 /** Stages whose output a person can edit here; code stages are edited in their pull request. */
 const EDITABLE = new Set([0, 1, 2, 4]);
 
+/** The readiness item the worker writes when the check itself couldn't run (pipeline-worker run.go preflight). */
+const PREFLIGHT_ERROR = "preflight.error";
+
 export function StagePanel({ runId, number, story = "", finished, stories, flow }: { runId: string; number: number; story?: string; finished: boolean; stories?: Story[]; flow?: string }) {
   const { api, has } = useSession();
   const qc = useQueryClient();
@@ -180,7 +183,10 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
   const chatCanChange = (n: number, at = story) => (!finished || (n >= 6 && !!at)) && (has("pm") || has(stageRole(n)));
   const canAsk = ASKERS.some(has);
   const report = s.readiness[0];
-  const missing = report?.items.filter((i) => i.blocking && i.status === "fail") ?? [];
+  const failing = report?.items.filter((i) => i.blocking && i.status === "fail") ?? [];
+  // The check itself broke (a fault in Shipyard): that's not a question for anyone, so it gets Try again, not a box.
+  const checkBroke = failing.find((i) => i.id === PREFLIGHT_ERROR);
+  const missing = failing.filter((i) => i.id !== PREFLIGHT_ERROR);
   const out = s.output as Record<string, unknown> | undefined;
   // A lean spec is changed by asking (each step redoes with the request), not by editing its page: the page is built
   // from the steps, so a hand edit would drift from the stories later stages read.
@@ -195,7 +201,7 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
   let questions: DockQuestion[] = [];
   let questionsTitle = "";
   let onSendAnswers: ((a: { id: string; answer: string }[], r: { id: string; reason: string }[]) => void) | undefined;
-  const canResolve = !finished && s.status === "needs_input" && (has("pm") || missing.some((i) => has(i.owner_role)));
+  const canResolve = !finished && s.status === "needs_input" && missing.length > 0 && (has("pm") || missing.some((i) => has(i.owner_role)));
   if (canResolve) {
     questions = missing.map((i) => ({ id: i.id, question: i.question || i.title, why: i.evidence, blocking: i.blocking, tag: `${i.title} · ${i.owner_role}`, canAcceptRisk: true }));
     questionsTitle = `${agentName(report?.agent)} needs ${plural(questions.length, "answer")} before it can start`;
@@ -377,7 +383,7 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
           </div>
         </div>
 
-        <StateNotice flow={flow} s={s} runId={runId} open={open} canChange={canChange} onRetry={() => send.mutate({ kind: "retry" })} busy={send.isPending} />
+        <StateNotice flow={flow} s={s} runId={runId} open={open} canChange={canChange} onRetry={() => send.mutate({ kind: "retry" })} busy={send.isPending} checkBroke={checkBroke && !missing.length ? (checkBroke.evidence ?? "") : undefined} />
         {(decide.isError || send.isError) && (
           <div style={{ margin: "12px 22px 0" }}>
             <ErrorBox error={decide.error ?? send.error} />
@@ -429,7 +435,7 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
         approval={decidable && has(open.role) ? open : undefined}
         approveLabel={approveLabel}
         approveBlocked={approveBlocked}
-        waitingOn={decidable && !has(open.role) ? open.role : open?.kind === "needs_input" && !canResolve ? open.role : undefined}
+        waitingOn={decidable && !has(open.role) ? open.role : open?.kind === "needs_input" && !canResolve && !checkBroke ? open.role : undefined}
         onApprove={() => open && decide.mutate({ id: open.id, decision: "approve" })}
         onReject={(reason) => open && decide.mutate({ id: open.id, decision: "reject", reason })}
         editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => (setDraft(null), setSecDraft(null), setReqDraft(null)) } : undefined}
@@ -628,7 +634,7 @@ function AddAndRetry({ runId, onRetry, busy }: { runId: string; onRetry: () => v
   );
 }
 
-function StateNotice({ flow, s, runId, open, canChange, onRetry, busy }: { flow?: string; s: StageDetail; runId: string; open?: Approval; canChange: boolean; onRetry: () => void; busy: boolean }) {
+function StateNotice({ flow, s, runId, open, canChange, onRetry, busy, checkBroke }: { flow?: string; s: StageDetail; runId: string; open?: Approval; canChange: boolean; onRetry: () => void; busy: boolean; checkBroke?: string }) {
   const agent = agentName(s.agent ?? s.readiness[0]?.agent ?? stagesFor(flow)[s.number].agent);
   const DOING: Record<number, string> = {
     0: "Searching the web, reading sources and writing the MRD.",
@@ -675,6 +681,26 @@ function StateNotice({ flow, s, runId, open, canChange, onRetry, busy }: { flow?
     case "running":
       return <Working agent={agent} doing={DOING[s.number]} since={s.progress?.since ?? s.started_at} progress={s.progress} />;
     case "needs_input":
+      if (checkBroke !== undefined)
+        return (
+          <div className="notice t-rose">
+            <TriangleAlert aria-hidden />
+            <div className="grow">
+              <b>The check before this stage couldn't run.</b> This is a fault in Shipyard, not a question for you. Try again; if it keeps failing, a platform admin can look at the details.
+              {checkBroke && (
+                <details className="tiny muted" style={{ marginTop: 6 }}>
+                  <summary>Details</summary>
+                  <span className="mono" style={{ wordBreak: "break-word" }}>{checkBroke}</span>
+                </details>
+              )}
+            </div>
+            {canChange && (
+              <button className="btn btn-sm btn-primary" type="button" onClick={onRetry} disabled={busy}>
+                <RotateCcw size={14} aria-hidden /> Try again
+              </button>
+            )}
+          </div>
+        );
       return (
         <div className="notice t-rose">
           <CircleHelp aria-hidden />
@@ -773,7 +799,12 @@ function ReadinessTab({ flow, s, canResolve }: { flow?: string; s: StageDetail; 
             </div>
             {(i.evidence || i.answer || (i.question && i.status === "fail")) && (
               <div className="ck-body">
-                {i.evidence && <div>{i.evidence}</div>}
+                {i.evidence && i.id === PREFLIGHT_ERROR ? (
+                  <details>
+                    <summary>A fault in Shipyard stopped the check. Use Try again above.</summary>
+                    <span className="mono tiny" style={{ wordBreak: "break-word" }}>{i.evidence}</span>
+                  </details>
+                ) : i.evidence && <div>{i.evidence}</div>}
                 {i.answer && <div>Answer: {i.answer}</div>}
                 {i.question && i.status === "fail" && (
                   <div style={{ marginTop: 6, fontWeight: 500, color: "var(--ink)" }}>

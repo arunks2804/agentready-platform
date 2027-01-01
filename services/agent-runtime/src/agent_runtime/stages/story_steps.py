@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 
 from ..runner import AgentOutputError, run_json_agent
+from ..runner import plain_error as _plain
 from ..schemas import Lld, Reproduction
 from ..specs import load_spec
 from ..stacks import ci_file, contract_files, handlers, starting_point
@@ -224,7 +225,7 @@ async def _call(inp: StageInput, deps: Deps, agent: str, schema, body: str, prob
     try:
         return await run_json_agent(load_spec(agent), schema, body, gateway=deps.gateway, run_id=inp.run_id), None
     except AgentOutputError as e:
-        return None, f"The answer wasn't usable JSON: {e}"[:400]
+        return None, _plain(e)
 
 
 def _meta(r) -> dict | None:

@@ -5,8 +5,8 @@ description: Lean flow, Research step 2. The market (industry, regions, TAM/SAM/
 tools: []
 output_schema: LeanMarket
 limits:
-  max_tokens: 2000
-  timeout_s: 150
+  max_tokens: 8192
+  timeout_s: 300
 settings:
   temperature: 0.2
   json_output: true

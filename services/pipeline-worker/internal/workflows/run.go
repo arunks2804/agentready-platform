@@ -80,7 +80,7 @@ var LeanRunStages = []StageDef{
 	// which the PM approves at stage 1 (goals, personas, feature areas, journeys and the NFRs).
 	{Number: 0, Key: "research", Name: "Research", Agent: "brief-writer", Role: "pm", Template: "brief", Gate: "auto",
 		PrepareTitle: "Reading the idea and researching the market", FinishTitle: "Putting the research together"},
-	{Number: 1, Key: "requirements", Name: "Requirements", Agent: "spec-writer", Role: "pm", Deps: []int{0}, Template: "spec",
+	{Number: 1, Key: "requirements", Name: "Requirements", Agent: "req-goals", Role: "pm", Deps: []int{0}, Template: "spec",
 		PrepareTitle: "Requirements readiness", FinishTitle: "Putting the Requirements doc together"},
 	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "design-lead", Deps: []int{1}, Template: "design",
 		PrepareTitle: "Design readiness", FinishTitle: "Putting it together and writing the design document"},

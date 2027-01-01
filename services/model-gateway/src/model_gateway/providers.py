@@ -79,6 +79,8 @@ class LiteLLMBackend:
         )
         if json_output and model.json_mode:
             kwargs["response_format"] = {"type": "json_object"}
+        if json_output and model.think_off:
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
         try:
             # Hard cap per model, so a slow provider can't use up the caller's whole budget.
             r = await asyncio.wait_for(litellm.acompletion(**kwargs), timeout + 5)

@@ -22,6 +22,7 @@ from ..prd_sections import (
     render_markdown,
 )
 from ..runner import AgentOutputError, run_json_agent
+from ..runner import plain_error as _plain
 from ..schemas import PRDReview, PRDSection
 from ..specs import SpecError, load_spec
 from . import Deps, StageInput, StageResult, data, goal_titles, product_block, requested_parts, requests_block
@@ -200,7 +201,7 @@ async def prd_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: di
             "key": key,
             "ok": False,
             "output": None,
-            "problems": [f"The answer wasn't usable JSON: {e}"[:400]],
+            "problems": [_plain(e)],
             "call": None,
         }
     ids = {s["id"] for s in ctx.get("sources") or [] if s.get("id")}

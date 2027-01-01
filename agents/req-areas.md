@@ -5,8 +5,8 @@ description: Lean flow, Requirements step 2. Feature areas (epic level) with one
 tools: []
 output_schema: ReqAreas
 limits:
-  max_tokens: 4000
-  timeout_s: 180
+  max_tokens: 8192
+  timeout_s: 300
 settings:
   temperature: 0.2
   json_output: true

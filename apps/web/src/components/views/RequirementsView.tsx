@@ -16,39 +16,54 @@ const SOURCE_CHIP = {
 
 const isHttp = (u: string) => /^https?:\/\//i.test(u);
 
+type Source = { id: string; title: string; url: string };
+
+/** A source id (S1) as a link to that source. Only web links: a source URL comes from web research, so never a
+ * javascript: or data: link. */
+function SourceLink({ id, src }: { id: string; src: Map<string, Source> }) {
+  const s = src.get(id);
+  return s && isHttp(s.url)
+    ? <a className="tiny" href={s.url} target="_blank" rel="noreferrer noopener" title={s.title}>{id}</a>
+    : <span className="tiny muted" title={s?.title}>{id}</span>;
+}
+
+/** Text that names sources inline, "(S1, S5)": the ids become links. */
+function Cited({ text, src }: { text: string; src: Map<string, Source> }) {
+  const parts = text.split(/\b(S\d{1,2})\b/);
+  return <>{parts.map((p, i) => (i % 2 === 1 && src.has(p) ? <SourceLink key={i} id={p} src={src} /> : p))}</>;
+}
+
 /** The market on page 1 (and on the Research stage): industry, regions, TAM/SAM/SOM with sources, competitors. */
-export function MarketView({ m, sources }: { m: LeanMarket; sources?: { id: string; title: string; url: string }[] }) {
+export function MarketView({ m, sources }: { m: LeanMarket; sources?: Source[] }) {
   const src = new Map((sources ?? []).map((s) => [s.id, s]));
   return (
-    <div className="card card-pad stack" style={{ gap: 8 }} aria-label="Market">
+    <div className="card card-pad stack" style={{ gap: 12 }} aria-label="Market">
       <p className="small" style={{ margin: 0 }}>
         <b>{m.industry}</b> · launching in {m.regions.join(", ")}{m.later_regions?.length ? `, later ${m.later_regions.join(", ")}` : ""}
       </p>
       {m.size && (
-        <table className="tbl" aria-label="Market size">
-          <thead><tr><th scope="col">Size</th><th scope="col">Value</th><th scope="col">How it was worked out</th></tr></thead>
-          <tbody>
-            {([["tam", "TAM: everyone who could use it"], ["sam", "SAM: who this product can reach"], ["som", "SOM: what it can win in 1 to 3 years"]] as const).map(([k, label]) => {
-              const f = m.size![k];
-              return (
-                <tr key={k}>
-                  <th scope="row" style={{ width: 230 }}>{label}</th>
-                  <td><b>{f.value}</b> {f.basis === "estimate" && <span className="chip t-honey">estimate</span>}</td>
-                  <td className="small">
-                    {f.how}{" "}
-                    {f.sources.map((id) => {
-                      const s = src.get(id);
-                      // Only web links: a source URL comes from web research, so never a javascript: or data: link.
-                      return s && isHttp(s.url)
-                        ? <a key={id} className="tiny" href={s.url} target="_blank" rel="noreferrer noopener" title={s.title}>[{id}]</a>
-                        : <span key={id} className="tiny muted" title={s?.title}>[{id}]</span>;
-                    })}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        <section className="stack" style={{ gap: 4 }}>
+          <h4 style={{ margin: 0 }}>Market size</h4>
+          <p className="tiny muted" style={{ margin: 0 }}>How big the chance is, from everyone who could use it down to what this product can win.</p>
+          <table className="tbl" aria-label="Market size">
+            <thead><tr><th scope="col">Size</th><th scope="col">Value</th><th scope="col">How it was worked out</th></tr></thead>
+            <tbody>
+              {([["tam", "TAM: everyone who could use it"], ["sam", "SAM: who this product can reach"], ["som", "SOM: what it can win in 1 to 3 years"]] as const).map(([k, label]) => {
+                const f = m.size![k];
+                return (
+                  <tr key={k}>
+                    <th scope="row" style={{ width: 230 }}>{label}</th>
+                    <td><b>{f.value}</b> {f.basis === "estimate" && <span className="chip t-honey" title="Worked out, not found in a source">estimate</span>}</td>
+                    <td className="small">
+                      <Cited text={f.how} src={src} />{" "}
+                      {f.sources.map((id, i) => <span key={id}>{i ? ", " : "("}<SourceLink id={id} src={src} />{i === f.sources.length - 1 ? ")" : ""}</span>)}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </section>
       )}
       {m.internal && (
         <p className="small" style={{ margin: 0 }}>
@@ -56,9 +71,35 @@ export function MarketView({ m, sources }: { m: LeanMarket; sources?: { id: stri
         </p>
       )}
       {!!m.competitors?.length && (
-        <ul className="small" style={{ margin: 0 }} aria-label="Competitors">
-          {m.competitors.map((c) => <li key={c.name}><b>{c.name}</b>: does well: {c.does_well}; falls short: {c.falls_short}</li>)}
-        </ul>
+        <section className="stack" style={{ gap: 4 }}>
+          <h4 style={{ margin: 0 }}>Competitors and what people use today</h4>
+          <p className="tiny muted" style={{ margin: 0 }}>Who else solves this, what they do well, and the gap this product can fill.</p>
+          <table className="tbl" aria-label="Competitors">
+            <thead><tr><th scope="col">Name</th><th scope="col">Does well</th><th scope="col">Falls short</th></tr></thead>
+            <tbody>
+              {m.competitors.map((c) => (
+                <tr key={c.name}>
+                  <th scope="row" style={{ width: 180 }}>{c.name}</th>
+                  <td className="small"><Cited text={c.does_well} src={src} /></td>
+                  <td className="small"><Cited text={c.falls_short} src={src} /></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </section>
+      )}
+      {!!sources?.length && (
+        <details>
+          <summary className="small"><b>Sources</b> ({sources.length} web pages it read)</summary>
+          <ol className="small" style={{ margin: "6px 0 0" }} aria-label="Sources">
+            {sources.map((s) => (
+              <li key={s.id} style={{ listStyle: "none" }}>
+                <span className="muted">{s.id}</span>{" "}
+                {isHttp(s.url) ? <a href={s.url} target="_blank" rel="noreferrer noopener">{s.title || s.url}</a> : <span>{s.title}</span>}
+              </li>
+            ))}
+          </ol>
+        </details>
       )}
       {m.size && !(sources ?? []).length && <p className="tiny muted" style={{ margin: 0 }}>No web sources were available, so these figures are estimates.</p>}
     </div>

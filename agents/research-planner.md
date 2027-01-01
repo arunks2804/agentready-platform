@@ -4,8 +4,8 @@ description: Plans the web searches for an MRD from a product brief.
 tools: []
 output_schema: ResearchPlan
 limits:
-  max_tokens: 1536
-  timeout_s: 90
+  max_tokens: 4096
+  timeout_s: 200
 settings:
   temperature: 0.2
   json_output: true

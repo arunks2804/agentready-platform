@@ -66,6 +66,7 @@ export const AGENT_NAME: Record<string, string> = {
   "prd-writer": "PRD Writer",
   "brief-writer": "Brief Writer",
   "spec-writer": "Spec Writer",
+  "req-goals": "Requirements Writer",
   "ux-designer": "UX Designer",
   architect: "Architect",
   "planning-agent": "Planning Agent",
@@ -111,7 +112,7 @@ export type Flow = "lean" | "full";
  * Build and Ship. Research moves on by itself; the PM approves the Requirements. */
 const LEAN: Partial<Record<number, Partial<StageDef>>> = {
   0: { name: "Research", short: "Research", agent: "brief-writer", gate: "auto" },
-  1: { name: "Requirements", short: "Reqs", agent: "spec-writer" },
+  1: { name: "Requirements", short: "Reqs", agent: "req-goals" },
   3: { gate: "auto" },
   4: { name: "Tech plan", short: "Tech plan", role: "tech-lead" },
   5: { name: "Repository", short: "Repo" },

@@ -653,7 +653,7 @@ class Failure(BaseModel):
 
 
 class Journey(BaseModel):
-    task: str = Field(min_length=3, max_length=120)
+    task: str = Field(min_length=3, max_length=160)
     persona: str = Field(min_length=2, max_length=40)
     entry: str = Field(min_length=3, max_length=160)
     steps: list[JourneyStep] = Field(min_length=2, max_length=8)
@@ -681,9 +681,10 @@ class DesignRule(BaseModel):
 class DesignDefine(BaseModel):
     """Phase 2: who it's for, their top tasks and journeys, the problem, the principles and the chosen concept."""
 
-    personas: list[Persona] = Field(min_length=1, max_length=3)
-    top_tasks: list[str] = Field(min_length=1, max_length=3)
-    journeys: list[Journey] = Field(min_length=1, max_length=3)
+    # Up to 4, as the lean Requirements may approve 4 personas and a journey each.
+    personas: list[Persona] = Field(min_length=1, max_length=4)
+    top_tasks: list[str] = Field(min_length=1, max_length=4)
+    journeys: list[Journey] = Field(min_length=1, max_length=4)
     problem: str = Field(min_length=10, max_length=400)
     principles: list[DesignRule] = Field(min_length=3, max_length=6)
     priorities: list[Priority] = Field(default_factory=list, max_length=40)
@@ -1007,19 +1008,24 @@ class ReqJourney(BaseModel):
     persona: str = Field(min_length=2, max_length=40)
     job: str = Field(min_length=5, max_length=160)
     steps: list[Annotated[str, Field(min_length=3, max_length=120)]] = Field(min_length=2, max_length=6)
-    uses: list[ReqId] = Field(min_length=1, max_length=10)
+    uses: list[ReqId] = Field(min_length=1, max_length=15)
     answer: bool = Field(default=False, description="The job is getting an answer (a number, a status, advice)")
 
 
 class NotInJourney(BaseModel):
     id: ReqId
+    # Only these are reasons a must-have needs no journey: anything a person does to get the job done is in one.
+    kind: Literal["setup", "admin", "background"] = Field(
+        description="setup: sign-up, onboarding or a setting; admin: staff or operator tools; background: happens "
+        "without the person (a reminder, an email, a nightly job)"
+    )
     why: str = Field(min_length=5, max_length=200)
 
 
 class ReqJourneys(BaseModel):
-    """Requirements step: 2 or 3 key journeys, one per main job."""
+    """Requirements step: the key journeys, one per main job and per persona with a first-release must-have."""
 
-    journeys: list[ReqJourney] = Field(min_length=1, max_length=3)
+    journeys: list[ReqJourney] = Field(min_length=1, max_length=4)
     not_in_journey: list[NotInJourney] = Field(default_factory=list, max_length=20)
 
 

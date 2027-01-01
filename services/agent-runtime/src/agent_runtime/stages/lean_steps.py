@@ -21,6 +21,7 @@ import re
 from pydantic import ValidationError
 
 from ..runner import AgentOutputError, run_json_agent
+from ..runner import plain_error as _plain
 from ..schemas import LeanBrief, LeanMarket, ReqAreas, ReqGoalsPersonas, ReqJourneys, ResearchPlan, SpecNfr, SpecScope
 from ..specs import load_spec
 from . import Deps, StageInput, StageResult, data, product_block, product_of, requested_parts, requests_block
@@ -72,7 +73,7 @@ async def _ask(inp: StageInput, deps: Deps, key: str, agent: str, schema, body: 
     try:
         r = await run_json_agent(load_spec(agent), schema, body, gateway=deps.gateway, run_id=inp.run_id)
     except AgentOutputError as e:
-        return {"key": key, "ok": False, "output": None, "problems": [f"The answer wasn't usable JSON: {e}"[:400]],
+        return {"key": key, "ok": False, "output": None, "problems": [_plain(e)],
                 "call": None}  # fmt: skip
     probs = check(r.output)
     return {"key": key, "ok": not probs, "output": r.output, "problems": probs, "call": _call(r)}
@@ -348,6 +349,26 @@ def check_areas(a: dict, goals: dict | None) -> list[str]:
     return problems
 
 
+NOT_IN_JOURNEY_KINDS = ("setup", "admin", "background")
+# What each kind of left-out must-have says, in its own words: the agent's label alone isn't trusted, or "setup"
+# would cover anything.
+_KIND_WORDS = {
+    "setup": re.compile(
+        r"\b(sign[- ]?(up|in)|log[- ]?(in|out)|register (an |my )?account|otp|password|verify|verification|onboard\w*|"
+        r"profile|settings?|preferences?|language|permissions?|consent|notifications? settings)\b",
+        re.I,
+    ),
+    "admin": re.compile(
+        r"\b(admins?|administrator|staff|moderat\w*|operators?|support (team|staff)|back[- ]?office)\b", re.I
+    ),
+    "background": re.compile(
+        r"\b(reminders?|alerts?|notif\w*|emails?|sms|push|scheduled|nightly|daily job|automatic\w*|sync\w*|"
+        r"backups?|reports? (are )?sent)\b",
+        re.I,
+    ),
+}
+
+
 def check_journeys(j: dict, goals: dict | None, areas: dict | None) -> list[str]:
     problems = []
     personas = {_norm(p["name"]) for p in (goals or {}).get("personas") or []}
@@ -362,11 +383,40 @@ def check_journeys(j: dict, goals: dict | None, areas: dict | None) -> list[str]
     off = {n["id"] for n in j.get("not_in_journey") or []}
     if reqs and (bad := sorted(off - set(reqs))):
         problems.append(f"not_in_journey names {', '.join(bad)}, which aren't requirements.")
+    for n in j.get("not_in_journey") or []:
+        if "kind" in n and n["kind"] not in NOT_IN_JOURNEY_KINDS:
+            problems.append(
+                f"{n['id']} is left out of the journeys as '{n['kind']}': only setup, admin or background work can be."
+            )
+        elif (
+            (r := reqs.get(n["id"]))
+            and r["priority"] == "must"
+            and r["release"] == "first"
+            and n.get("kind") in _KIND_WORDS
+        ):
+            if not _KIND_WORDS[n["kind"]].search(r.get("text", "")):
+                who = r.get("persona") or "a person"
+                problems.append(
+                    f"{n['id']} '{r.get('text', '')[:60]}' isn't {n['kind']} work: it's something {who} does, so put "
+                    f"it in {who}'s journey."
+                )
     for r in reqs.values():
         if r["priority"] == "must" and r["release"] == "first" and r["id"] not in used | off:
             problems.append(
-                f"{r['id']} is a first-release must-have but in no journey: add it, or say why it needs none."
+                f"{r['id']} is a first-release must-have but in no journey: add it to one, or list it in "
+                "not_in_journey if it's setup, admin or background work."
             )
+    # Every persona with a first-release must-have gets a journey: their job is why the product exists.
+    have = {_norm(x["persona"]) for x in j["journeys"]}
+    owners = {_norm(r.get("persona", "")): r.get("persona", "") for r in reqs.values()
+              if r["priority"] == "must" and r["release"] == "first" and r.get("persona")}  # fmt: skip
+    if personas:
+        owners = {k: v for k, v in owners.items() if k in personas}
+    if missing := [v for k, v in owners.items() if k not in have]:
+        problems.append(
+            f"{', '.join(sorted(missing))} {'has' if len(missing) == 1 else 'have'} first-release must-haves but no "
+            "journey: give each persona's main job a journey."
+        )
     return problems
 
 
@@ -399,10 +449,53 @@ def merge_nfr(agent: dict, product: dict) -> tuple[dict, dict, list[dict]]:
     return {k: v for k, v in nfr.items() if v is not None}, sources, changes
 
 
-def check_nfr(n: dict, areas: dict | None = None, product: dict | None = None) -> list[str]:
+# A goal that counts people: "10,000 weekly active users", "5k runners signed up".
+_PEOPLE = re.compile(
+    r"\b(users?|people|members|customers|subscribers|sign-?ups|accounts|active|runners|riders|players|patients|"
+    r"students|learners|shoppers|buyers|sellers|drivers)\b",
+    re.I,
+)
+_NUMBER = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*(k|m|lakh|million|thousand)?\b", re.I)
+_SCALE = {"k": 1_000, "thousand": 1_000, "lakh": 100_000, "m": 1_000_000, "million": 1_000_000}
+
+
+def goal_users(goal: dict) -> int | None:
+    """The number of people a goal counts, in code, or None when it counts something else (runs, RSVPs, money)."""
+    text = f"{goal.get('text', '')} {goal.get('measure', '')} {goal.get('target', '')}"
+    if not _PEOPLE.search(f"{goal.get('measure', '')} {goal.get('target', '')}") or re.search(r"[$€£₹%]", text):
+        return None
+    nums = [
+        float(m.group(1).replace(",", "")) * _SCALE.get((m.group(2) or "").lower(), 1)
+        for m in _NUMBER.finditer(f"{goal.get('measure', '')} {goal.get('target', '')}")
+    ]
+    return int(max(nums)) if nums and max(nums) >= 100 else None
+
+
+# An "other" NFR that is really a business goal: a count of people or actions, or money, by a date.
+_GOAL_LIKE = re.compile(
+    r"\b(by month \d+|within \d+ (days|weeks|months|years)|in (the first )?\d+ (weeks|months)|weekly active|"
+    r"monthly active|daily active|sign-?ups?|rsvps?|downloads|revenue|retention|conversion|"
+    r"paying (users|customers))\b",
+    re.I,
+)
+
+
+def check_nfr(n: dict, areas: dict | None = None, product: dict | None = None, goals: dict | None = None) -> list[str]:
     problems = []
     if n["users_in_a_year"] < n["users_at_launch"]:
         problems.append("Users in a year is lower than users at launch; check the numbers.")
+    for o in n.get("other") or []:
+        if _GOAL_LIKE.search(o) and re.search(r"\d", o):
+            problems.append(
+                f"'{o[:80]}' in other NFRs is a goal, not how well the app works: leave goals on page 1 and keep other "
+                "for qualities like 'usable on a slow 3G connection'."
+            )
+    for g in (goals or {}).get("goals") or []:
+        if (want := goal_users(g)) and n["users_in_a_year"] < want:
+            problems.append(
+                f"Users in a year ({n['users_in_a_year']:,}) is below goal {g.get('id', '')} ({want:,}: "
+                f"'{g.get('target', '')}'): raise users in a year, or lower the goal."
+            )
     if n["users_at_launch"] and n["peak_requests_per_second"] > n["users_at_launch"] * 10:
         problems.append("Peak requests per second is more than 10 per user at launch; check the number.")
     if n["users_in_a_year"] and n["concurrent_users"] > max(n["users_in_a_year"], n["users_at_launch"]):
@@ -539,7 +632,7 @@ async def spec_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: d
     if key == "goals" and (ps := product_of(inp).get("personas")):
         body += "\n\n" + data("product_personas", json.dumps(ps, ensure_ascii=False)[:3000])
     if done:
-        body += "\n\n" + data("written", json.dumps(done, ensure_ascii=False)[:12000])
+        body += "\n\n" + data("written", json.dumps(done, ensure_ascii=False)[:24000])
     if prev := ((inp.previous or {}).get("steps") or {}).get(key):
         body += "\n\n" + data("previous_version_of_this_step", json.dumps(prev, ensure_ascii=False)[:6000])
     if ctx.get("requests"):
@@ -550,13 +643,28 @@ async def spec_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done: d
     if key == "areas":
         return await _ask(inp, deps, key, "req-areas", ReqAreas, body, problems, lambda a: check_areas(a, goals))
     if key == "journeys":
+        # Every requirement in short, and the must-haves to cover, in code: the written steps can be too long to pass
+        # whole, and a journey can't cover a requirement it never saw.
+        reqs = all_requirements(areas or {})
+        short = "\n".join(
+            f"{r['id']} [{r['priority']}, {r['release']}, {r.get('persona', '')}] {r.get('text', '')}" for r in reqs
+        )
+        must = [r for r in reqs if r["priority"] == "must" and r["release"] == "first"]
+        # Sorted by persona in code, so the model only writes each persona's journey, not who gets which id.
+        by: dict[str, list[str]] = {}
+        for r in must:
+            by.setdefault(str(r.get("persona") or "anyone"), []).append(r["id"])
+        plan = "\n".join(f"{p}'s journey uses: {', '.join(ids)}" for p, ids in by.items())
+        body += "\n\n" + data("requirements", short[:8000])
+        body += "\n\n" + data("must_cover", ", ".join(r["id"] for r in must) or "none")
+        body += "\n\n" + data("journey_per_persona", plan or "none")
         return await _ask(inp, deps, key, "req-journeys", ReqJourneys, body, problems,
                           lambda j: check_journeys(j, goals, areas))  # fmt: skip
     if key == "nfr":
         product = ctx.get("product_nfrs") or {}
         body += "\n\n" + data("product_nfrs", json.dumps(product) if product else "none: the product sets no NFRs yet")
         return await _ask(inp, deps, key, "spec-nfr", SpecNfr, body, problems,
-                          lambda n: check_nfr(n, areas, product))  # fmt: skip
+                          lambda n: check_nfr(n, areas, product, goals))  # fmt: skip
     if key == "scope":
         return await _ask(inp, deps, key, "spec-scope", SpecScope, body, problems, check_scope)
     raise AgentOutputError(f"the requirements have no step {key!r}")
@@ -646,7 +754,7 @@ def recheck(out: dict, product: dict) -> dict:
         warnings += check_goals(steps["goals"]) + check_areas(steps["areas"], steps["goals"])
         warnings += check_journeys(steps["journeys"], steps["goals"], steps["areas"])
         try:
-            warnings += check_nfr(SpecNfr.model_validate(nfr).model_dump(), steps["areas"], product)
+            warnings += check_nfr(SpecNfr.model_validate(nfr).model_dump(), steps["areas"], product, steps["goals"])
         except ValidationError as e:
             # Name each field and what's wrong, in the label people see on the page.
             bad = "; ".join(

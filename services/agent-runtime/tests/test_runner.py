@@ -117,3 +117,14 @@ def test_json_examples_in_specs_are_valid(agent, schema):
 
     text = (Path(__file__).resolve().parents[3] / "agents" / f"{agent}.md").read_text()
     getattr(schemas, schema).model_validate(extract_json(text.split("```json", 1)[1]))
+
+
+def test_an_unusable_answer_is_told_in_plain_words():
+    from agent_runtime.runner import plain_error
+
+    cut = "lean-researcher: invalid output after 2 attempts: the answer from nemotron-super was cut off before the end"
+    assert plain_error(cut) == "The answer was too long and got cut off before the end; trying again with more room."
+    assert plain_error("1 validation error for ReqJourneys\njourneys.0.kind\n  Field required") == (
+        "The answer didn't come back in the expected shape; asking again."
+    )
+    assert "nemotron" not in plain_error(cut) and "validation" not in plain_error("1 validation error")

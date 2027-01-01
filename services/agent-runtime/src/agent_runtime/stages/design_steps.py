@@ -15,6 +15,7 @@ import re
 import sqlite3
 
 from ..design_checks import (
+    align_given,
     check_define,
     check_define_given,
     check_fast_path_review,
@@ -25,6 +26,7 @@ from ..design_checks import (
     check_structure,
     check_understand,
     fast_path,
+    fill_define,
     journey_steps_ok,
     measure_screen,
     sent_back,
@@ -34,6 +36,7 @@ from ..design_doc import build_pack, document
 from ..design_lint import lint_against_look, lint_prototype
 from ..prd_sections import prd_markdown
 from ..runner import AgentOutputError, run_json_agent
+from ..runner import plain_error as _plain
 from ..schemas import (
     DesignDatabase,
     DesignDefine,
@@ -443,7 +446,8 @@ async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done:
                     "given_personas_and_journeys", _js({k: given[k] for k in ("personas", "journeys")})
                 )
             r = await _agent(inp, deps, "design-strategist", DesignDefine, body, problems)
-            out, probs = r.output, check_define(r.output, reqs) + check_define_given(r.output, given)
+            out = fill_define(align_given(r.output, given), reqs, bool(given))
+            probs = check_define(out, reqs) + check_define_given(out, given)
         elif key == "structure":
             if reqs:
                 body += "\n\n" + data("requirements", _js(reqs))
@@ -506,7 +510,7 @@ async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done:
             probs += check_notes(notes, checks)
             out = {"code": code, "notes": notes}
     except AgentOutputError as e:
-        return {"key": key, "ok": False, "output": None, "problems": [f"The answer wasn't usable JSON: {e}"[:400]]}
+        return {"key": key, "ok": False, "output": None, "problems": [_plain(e)]}
     res = {"key": key, "ok": not probs, "output": out, "problems": probs, "call": _call([r])}
     if more:
         res["more"] = more

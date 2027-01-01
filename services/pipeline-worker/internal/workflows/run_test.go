@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -505,4 +507,15 @@ func TestUndoAllRestoresLaterStagesWithoutRerunningThem(t *testing.T) {
 	require.Equal(t, "human", last.Source)
 	require.Equal(t, "Restored v1 (undo)", last.Summary)
 	require.JSONEq(t, `{"prd":"v1"}`, string(last.Output))
+}
+
+// Every stage's agent has a spec file: the readiness check loads it before the stage runs, so a missing one stops a
+// real run at that stage (the fakes in these tests never load it).
+func TestEveryStageAgentHasASpecFile(t *testing.T) {
+	for _, stages := range [][]StageDef{RunStages, LeanRunStages, StoryStages} {
+		for _, d := range stages {
+			_, err := os.Stat(filepath.Join("..", "..", "..", "..", "agents", d.Agent+".md"))
+			require.NoError(t, err, "stage %d (%s) names agent %q, which has no agents/%s.md", d.Number, d.Name, d.Agent, d.Agent)
+		}
+	}
 }

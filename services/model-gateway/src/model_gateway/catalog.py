@@ -21,6 +21,9 @@ class Model:
     json_mode: bool = False
     # Tokens per minute the provider allows for one request (prompt + max_tokens), on its free tier. None: no limit.
     tpm: int | None = None
+    # A reasoning model that can skip its hidden thinking (NVIDIA NIM's chat_template_kwargs). Skipped for JSON answers:
+    # left on, the thinking uses up the answer's room and the JSON gets cut off.
+    think_off: bool = False
 
     def call_timeout(self, max_tokens: int) -> float:
         """How long one call may take: time to write a long answer at this model's speed, within 2 to 7 minutes."""
@@ -84,6 +87,7 @@ def load_catalog(text: str | None = None) -> Catalog:
                 tps=m.get("tps", 50.0),
                 json_mode=m.get("json_mode", False),
                 tpm=m.get("tpm"),
+                think_off=bool(m.get("think_off", False)),
             )
             for m in (p.get("models") or [])
         ]
