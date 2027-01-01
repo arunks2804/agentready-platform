@@ -9,6 +9,7 @@ import {
   FileCode2,
   FilePlus2,
   FlaskConical,
+  Gauge,
   GitMerge,
   ListOrdered,
   MessageSquareCode,
@@ -24,6 +25,7 @@ import type {
   CIOutput,
   DeployOutput,
   FixOutput,
+  NfrCheck,
   QAOutput,
   RepoCheck,
   RepoReadinessOutput,
@@ -36,6 +38,46 @@ import { Line, ScoreRing } from "../charts";
 import { CheckState, Diff, PRCard, SecTitle, Stat } from "./common";
 
 const fmtNum = (v: number) => (Math.abs(v) >= 100 ? Math.round(v) : Math.round(v * 10) / 10);
+
+const NFR_NAME: Record<string, string> = {
+  response_ms_p95: "Response time (p95)",
+  peak_requests_per_second: "Peak load",
+  data_sensitivity: "Data protection",
+  uptime_percent: "Uptime",
+  hosting_regions: "Hosting regions",
+};
+const NFR_STATUS: Record<NfrCheck["status"], [string, string]> = {
+  passed: ["Passed", "t-sage"],
+  missed: ["Missed", "t-rose"],
+  not_measured: ["Not measured", ""],
+  after_production: ["After production", "t-sky"],
+};
+
+/** The NFRs this stage tested in the sandbox: each passed, missed, not measured (with why), or waits for production. */
+export function NfrChecks({ rows, note }: { rows?: NfrCheck[]; note?: string }) {
+  if (!rows?.length) return null;
+  return (
+    <section>
+      <SecTitle icon={Gauge}>NFR checks</SecTitle>
+      <div className="card" style={{ overflow: "hidden" }}>
+        <table className="tbl" aria-label="NFR checks">
+          <thead><tr><th scope="col">NFR</th><th scope="col">Target</th><th scope="col">Result</th><th scope="col">Status</th></tr></thead>
+          <tbody>
+            {rows.map((r, i) => (
+              <tr key={i}>
+                <td>{NFR_NAME[r.nfr] ?? r.nfr}{(r.endpoint || r.check) && <div className="tiny muted mono">{r.endpoint ?? r.check}</div>}</td>
+                <td>{r.target}</td>
+                <td className="small">{r.result && <b>{r.result} </b>}<span className="muted">{r.detail}</span></td>
+                <td><span className={`pill ${NFR_STATUS[r.status][1]}`}>{NFR_STATUS[r.status][0]}</span></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {note && <p className="tiny muted" style={{ margin: "6px 0 0" }}>{note}</p>}
+    </section>
+  );
+}
 
 const CAT: Record<RepoCheck["category"], string> = { docs: "Docs", tests: "Tests", api: "API", ci: "CI", security: "Security", structure: "Structure" };
 
@@ -239,6 +281,7 @@ export function TestsView({ out }: { out: TestsOutput }) {
   const c = out.coverage;
   return (
     <div className="stack-lg">
+      <NfrChecks rows={out.nfr_checks} />
       <div className="stats">
         <Stat label="Tests added" value={out.added.length} sub={`${out.totals.passed} passing in the suite`} />
         <Stat label="Failed" value={out.totals.failed} tone={out.totals.failed ? "rose" : "sage"} sub={`${out.totals.skipped} skipped · ${out.totals.seconds}s`} />
@@ -337,6 +380,7 @@ export function SecurityView({ out }: { out: SecurityOutput }) {
   const verdict = { approve: ["Approves", "t-sage"], request_changes: ["Requests changes", "t-rose"], comment: ["Comments", "t-honey"] }[out.review.verdict];
   return (
     <div className="stack-lg">
+      <NfrChecks rows={out.nfr_checks} />
       <div className={`notice ${out.blocking ? "t-rose" : "t-sage"}`} style={{ margin: 0 }}>
         {out.blocking ? <TriangleAlert aria-hidden /> : <ShieldCheck aria-hidden />}
         <div>
@@ -426,6 +470,9 @@ export function CIView({ out }: { out: CIOutput }) {
           ) : out.merge.state === "ready" ? (
             <>
               <b>Ready to merge.</b> All checks pass. The service owner merges; the platform never merges on its own without approval.
+              <div className="tiny muted" style={{ marginTop: 4 }}>
+                You can push to this branch yourself: within about 3 minutes Shipyard picks up your commits, runs the tests and checks again, and keeps this pull request. It never overwrites your commits.
+              </div>
             </>
           ) : out.github === false ? (
             <>
@@ -464,6 +511,7 @@ export function CIView({ out }: { out: CIOutput }) {
 export function DeployView({ out }: { out: DeployOutput }) {
   return (
     <div className="stack-lg">
+      <NfrChecks rows={out.nfr_checks} note={out.nfr_note} />
       <div className="envs">
         {out.envs.map((e, i) => (
           <div key={e.name} className="env-wrap">

@@ -27,6 +27,9 @@ type fakeGitHub struct {
 	prFails  bool
 	prOpen   bool // the taken branch already has an open pull request
 	tarball  []byte
+	// The story's branch: its newest commit, and the files a person changed since startSHA.
+	branchHead string
+	theirs     []string
 }
 
 func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -54,6 +57,20 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(200, map[string]any{"login": "arun"})
 	case key == "POST /user/repos" || strings.HasPrefix(key, "POST /orgs/"):
 		reply(201, map[string]any{"name": body["name"], "html_url": "https://github.com/arun/" + body["name"].(string), "default_branch": "main", "private": true, "owner": map[string]any{"login": "arun"}})
+	case strings.HasSuffix(key, "/git/ref/heads/shipyard/story-42"):
+		reply(200, map[string]any{"object": map[string]any{"sha": f.branchHead}})
+	case strings.Contains(key, "/compare/"):
+		files := []map[string]any{}
+		for _, n := range f.theirs {
+			files = append(files, map[string]any{"filename": n})
+		}
+		reply(200, map[string]any{"status": "ahead", "files": files})
+	case r.Method == "PATCH" && strings.Contains(key, "/git/refs/heads/shipyard/"):
+		reply(200, map[string]any{})
+	case key == "PATCH /repos/arun/app/pulls/7":
+		reply(200, map[string]any{"html_url": "https://github.com/arun/app/pull/7"})
+	case strings.Contains(key, "/git/commits/") && r.Method == "GET":
+		reply(200, map[string]any{"tree": map[string]any{"sha": "tree0"}})
 	case strings.HasSuffix(key, "/git/ref/heads/main"):
 		reply(200, map[string]any{"object": map[string]any{"sha": startSHA}})
 	case strings.Contains(key, "/tarball/"):
@@ -366,5 +383,55 @@ func TestWhereAPullRequestStands(t *testing.T) {
 	}
 	if _, err := b.PullRequestState(t.Context(), "arun", "../x", 7); err == nil {
 		t.Fatal("bad names are refused before any request")
+	}
+}
+
+const pushedSHA = "3333333333333333333333333333333333333333"
+
+func TestAStorysPullRequestIsUpdatedOnItsOwnBranch(t *testing.T) {
+	f, b := setup(t)
+	f.branchHead = startSHA
+	pr, err := b.UpdatePullRequest(t.Context(), "arun", "app", "shipyard/story-42", startSHA, 7, "S-42", "new body", []Change{{Path: "src/a.js", Content: []byte("x")}})
+	if err != nil || pr.Number != 7 || pr.Head != "2222222222222222222222222222222222222222" {
+		t.Fatalf("pr = %+v, err = %v", pr, err)
+	}
+	if ref := f.bodies["PATCH /repos/arun/app/git/refs/heads/shipyard/story-42"]; ref["force"] != false {
+		t.Fatalf("the branch only moves forward: %v", ref)
+	}
+	if f.bodies["PATCH /repos/arun/app/pulls/7"]["body"] != "new body" {
+		t.Fatal("the description is updated")
+	}
+	for _, c := range f.calls {
+		if c == "POST /repos/arun/app/pulls" || c == "POST /repos/arun/app/git/refs" {
+			t.Fatalf("no new branch or pull request: %s", c)
+		}
+	}
+}
+
+func TestAPersonsPushIsKeptUnderShipyardsCommit(t *testing.T) {
+	f, b := setup(t)
+	f.branchHead, f.theirs = pushedSHA, []string{"README.md"}
+	if _, err := b.UpdatePullRequest(t.Context(), "arun", "app", "shipyard/story-42", startSHA, 7, "S-42", "", []Change{{Path: "src/a.js", Content: []byte("x")}}); err != nil {
+		t.Fatal(err)
+	}
+	if parents := f.bodies["POST /repos/arun/app/git/commits"]["parents"].([]any); parents[0] != pushedSHA {
+		t.Fatalf("parent = %v, want the person's commit", parents)
+	}
+}
+
+func TestShipyardNeverOverwritesAPersonsChangeToTheSameFile(t *testing.T) {
+	f, b := setup(t)
+	f.branchHead, f.theirs = pushedSHA, []string{"src/a.js"}
+	_, err := b.UpdatePullRequest(t.Context(), "arun", "app", "shipyard/story-42", startSHA, 7, "S-42", "", []Change{{Path: "src/a.js", Content: []byte("x")}})
+	if !errors.Is(err, ErrSameFiles) || !strings.Contains(err.Error(), "src/a.js") {
+		t.Fatalf("err = %v", err)
+	}
+	for _, c := range f.calls {
+		if strings.HasPrefix(c, "PATCH") || strings.HasSuffix(c, "/git/commits") {
+			t.Fatalf("nothing is committed: %s", c)
+		}
+	}
+	if _, err := b.UpdatePullRequest(t.Context(), "arun", "app", "main", startSHA, 7, "t", "", []Change{{Path: "a", Content: []byte("x")}}); err == nil {
+		t.Fatal("only shipyard/ branches are updated")
 	}
 }

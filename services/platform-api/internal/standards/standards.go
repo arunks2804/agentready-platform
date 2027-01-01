@@ -455,6 +455,8 @@ type Product struct {
 	// Markets the product serves and its personas so far: the next MRD starts from them instead of from scratch.
 	Markets  []string  `json:"markets,omitempty"`
 	Personas []Persona `json:"personas,omitempty"`
+	// NFRs are how well the product must work; each run starts from them (nfr.go).
+	NFRs *NFRs `json:"nfrs,omitempty"`
 }
 
 // Persona is one of a product's known personas, as an MRD named it.

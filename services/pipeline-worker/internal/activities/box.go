@@ -32,8 +32,11 @@ type BoxInfo struct {
 	SHA     string `json:"sha,omitempty"`  // the commit the box started from
 	GitHub  bool   `json:"github"`
 	// Set at CI and merge (stage 12).
-	Branch      string                 `json:"branch,omitempty"`
-	Attempt     int                    `json:"attempt,omitempty"` // the try the pull request was opened for
+	Branch  string `json:"branch,omitempty"`
+	Attempt int    `json:"attempt,omitempty"` // the try the pull request was opened for
+	// The branch's newest commit Shipyard knows: its own last commit, or a person's push it synced the box to. The
+	// box's files are that commit's plus whatever Shipyard changed since.
+	Head        string                 `json:"head,omitempty"`
 	PR          *gitbroker.PullRequest `json:"pr,omitempty"`
 	ChangeFiles []ChangeFile           `json:"change_files,omitempty"` // without GitHub: the change, kept with the run
 	Note        string                 `json:"note,omitempty"`
@@ -74,11 +77,49 @@ type PrepareBoxInput struct {
 	NewRepo bool     `json:"new_repo"` // stage 5: Shipyard creates it (with GitHub)
 	Title   string   `json:"title"`
 	Current *BoxInfo `json:"current,omitempty"`
+	// Sync: a person pushed to the story's branch, so the box starts again from the branch's newest commit. Only
+	// asked for while nothing Shipyard made is uncommitted (the pull request is open and waiting).
+	Sync bool `json:"sync,omitempty"`
 }
 
 // PrepareBox gives the story a ready box: the current one if it's still running, else a new one with the story's
 // saved files, else (the first time) the repository's code from GitHub, or an empty project without GitHub.
 func (c *Code) PrepareBox(ctx context.Context, in PrepareBoxInput) (BoxInfo, error) {
+	info, err := c.prepareBox(ctx, in)
+	if err != nil {
+		return info, err
+	}
+	if cur := in.Current; cur != nil && info.PR == nil && cur.PR != nil {
+		// Files saved before the pull request was opened: the story's pull request carries on.
+		info.Branch, info.PR, info.Attempt, info.Head = cur.Branch, cur.PR, cur.Attempt, cur.Head
+	}
+	if !in.Sync {
+		return info, nil
+	}
+	return c.syncBox(ctx, info)
+}
+
+// syncBox loads the story branch's newest commit into the box, when a person pushed to it.
+func (c *Code) syncBox(ctx context.Context, info BoxInfo) (BoxInfo, error) {
+	if !info.GitHub || info.Branch == "" || info.PR == nil || c.Git == nil || c.Git.Token == "" {
+		return info, nil
+	}
+	head, err := c.Git.HeadSHA(ctx, info.Owner, info.Name, info.Branch)
+	if err != nil || head == info.Head {
+		return info, err
+	}
+	code, err := c.Git.Tarball(ctx, info.Owner, info.Name, head)
+	if err != nil {
+		return info, err
+	}
+	if err := c.Sandboxes.Load(ctx, info.Address, code, true); err != nil {
+		return info, err
+	}
+	info.Head = head
+	return info, nil
+}
+
+func (c *Code) prepareBox(ctx context.Context, in PrepareBoxInput) (BoxInfo, error) {
 	if !storyRe.MatchString(in.StoryID) {
 		return BoxInfo{}, fmt.Errorf("not a story id: %q", in.StoryID)
 	}
@@ -197,8 +238,9 @@ type FinishCodeInput struct {
 	Body    string  `json:"body"`
 }
 
-// FinishCode works out the story's change. With GitHub it opens a pull request on a new branch (never merging it);
-// without, it keeps the changed text files with the run.
+// FinishCode works out the story's change. With GitHub it opens a pull request on a new branch, or, when the story's
+// pull request is still open, adds a commit to it on the same branch (never merging it); without, it keeps the
+// changed text files with the run.
 func (c *Code) FinishCode(ctx context.Context, in FinishCodeInput) (BoxInfo, error) {
 	info := in.Info
 	if err := sandboxAddress(info.Address); err != nil {
@@ -207,6 +249,15 @@ func (c *Code) FinishCode(ctx context.Context, in FinishCodeInput) (BoxInfo, err
 	now, err := c.Sandboxes.Collect(ctx, info.Address)
 	if err != nil {
 		return info, err
+	}
+	if info.GitHub && info.PR != nil && info.Branch != "" {
+		st, err := c.Git.PullRequestState(ctx, info.Owner, info.Name, info.PR.Number)
+		if err != nil {
+			return info, err
+		}
+		if st.State == "open" && st.Branch == info.Branch {
+			return c.updatePR(ctx, in, info, now)
+		}
 	}
 	base := EmptyTarGz()
 	if info.GitHub {
@@ -230,7 +281,47 @@ func (c *Code) FinishCode(ctx context.Context, in FinishCodeInput) (BoxInfo, err
 	if err != nil {
 		return info, err
 	}
-	info.PR, info.Attempt = &pr, max(1, in.Attempt)
+	info.PR, info.Attempt, info.Head = &pr, max(1, in.Attempt), pr.Head
+	return info, nil
+}
+
+// updatePR adds the box's change since the branch's last known commit to the story's open pull request.
+func (c *Code) updatePR(ctx context.Context, in FinishCodeInput, info BoxInfo, now []byte) (BoxInfo, error) {
+	if info.Head == "" {
+		// Opened before Shipyard kept the branch's commit: it's still the branch's newest unless someone pushed,
+		// which the update below checks.
+		head, err := c.Git.HeadSHA(ctx, info.Owner, info.Name, info.Branch)
+		if err != nil {
+			return info, err
+		}
+		info.Head = head
+	}
+	base, err := c.Git.Tarball(ctx, info.Owner, info.Name, info.Head)
+	if err != nil {
+		return info, err
+	}
+	changes, err := gitbroker.Diff(base, now)
+	if err != nil {
+		return info, err
+	}
+	info.Attempt = max(1, in.Attempt)
+	if len(changes) == 0 {
+		return info, nil // nothing new since the branch's last commit (a rerun of the checks after a push)
+	}
+	pr, err := c.Git.UpdatePullRequest(ctx, info.Owner, info.Name, info.Branch, info.Head, info.PR.Number, in.Title, in.Body, changes)
+	if errors.Is(err, gitbroker.ErrSameFiles) {
+		return info, temporal.NewNonRetryableApplicationError(fmt.Sprintf(
+			"Someone pushed to %s while Shipyard worked, changing the same files (%s). Shipyard won't overwrite their work: "+
+				"ask in the chat to redo the change on top of theirs, or finish it on GitHub.",
+			info.Branch, strings.TrimPrefix(err.Error(), gitbroker.ErrSameFiles.Error()+": ")), "SameFiles", nil)
+	}
+	if err != nil {
+		return info, err
+	}
+	if pr.URL == "" {
+		pr.URL = info.PR.URL
+	}
+	info.PR, info.Head = &pr, pr.Head
 	return info, nil
 }
 

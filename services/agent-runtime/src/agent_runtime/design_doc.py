@@ -197,6 +197,14 @@ def document(title: str, plan: dict, pack: dict) -> str:
             _bullets(f"`{e['event']}` when {e['when']} → {e['measure']}" for e in h["analytics"]),
             "",
         ]
+    if pack.get("fast_path"):
+        out += ["## Fast to the answer", "", "| Journey | Steps | Notes |", "|---|---|---|"]
+        out += [
+            f"| {_cell(f['task'])} | {f['steps']} | {_cell(' '.join(f['notes']) or 'OK')} |" for f in pack["fast_path"]
+        ]
+        out.append("")
+    if pack.get("meets_nfrs"):
+        out += ["## How the design meets the NFRs", "", _bullets(s["statement"] + (f" ({', '.join(s['screens'])})" if s.get("screens") else "") for s in pack["meets_nfrs"]), ""]  # fmt: skip
     if pack["trace"]:
         out += ["## Traceability", "", "| Requirement | Screens | Journeys | Tests |", "|---|---|---|---|"]
         out += [f"| {_cell(t['id'] + ' ' + t['priority'])} | {_cell(', '.join(t['screens']))} | {_cell(', '.join(t['journeys']))} | {_cell(', '.join(t['tests']))} |" for t in pack["trace"]]  # fmt: skip

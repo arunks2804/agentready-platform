@@ -1,9 +1,18 @@
-import { CheckCircle2, ClipboardList, Compass, Download, FileText, LayoutGrid, Route, ScanSearch, Users, XCircle } from "lucide-react";
+import { CheckCircle2, ClipboardList, Compass, Download, FileText, Gauge, LayoutGrid, Route, ScanSearch, Users, XCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import type { DesignPack, MeasuredCheck } from "../../api/outputs";
 import { Markdown } from "../Markdown";
 
-type Tab = "understand" | "define" | "structure" | "screens" | "review" | "handoff" | "doc";
+type Tab = "nfrs" | "understand" | "define" | "structure" | "screens" | "review" | "handoff" | "doc";
+
+const NFR_NAME: Record<string, string> = {
+  response_ms_p95: "Response time",
+  answer_seconds: "Time to an answer",
+  data_sensitivity: "Data",
+  concurrent_users: "People at once",
+  hosting_regions: "Hosting regions",
+  other: "Other",
+};
 
 const SOURCE: Record<string, string> = { prd: "PRD", mrd: "MRD", brief: "brief", product: "product", evidence: "evidence", guess: "guess" };
 
@@ -45,6 +54,7 @@ function download(title: string, doc: string) {
 /** The design process's evidence: research, personas and journeys, structure, notes per screen, review and hand-off. */
 export function DesignPackView({ pack, doc, title, onComment }: { pack: DesignPack; doc: string; title: string; onComment?: (s: string) => void }) {
   const tabs: [Tab, string, typeof Users, boolean][] = [
+    ["nfrs", "Requirements met", Gauge, !!(pack.fast_path?.length || pack.meets_nfrs?.length)],
     ["understand", "Research", Compass, !!pack.understand],
     ["define", "Personas", Users, !!pack.define],
     ["structure", "Structure", LayoutGrid, true],
@@ -77,6 +87,43 @@ export function DesignPackView({ pack, doc, title, onComment }: { pack: DesignPa
         </button>
       </div>
       {pack.quick && <p className="tiny muted" style={{ margin: 0 }}>Quick design for a change: research and personas are carried over from the last version; hand-off was skipped.</p>}
+
+      {tab === "nfrs" && (
+        <div className="stack" style={{ gap: 12 }}>
+          {!!pack.fast_path?.length && (
+            <Box title="Fast to the answer: each key journey">
+              <table className="tbl" aria-label="Fast to the answer">
+                <thead><tr><th scope="col">Journey</th><th scope="col">Steps</th><th scope="col">Check</th></tr></thead>
+                <tbody>
+                  {pack.fast_path.map((f) => {
+                    const critic = r?.fast_path?.find((x) => x.task === f.task);
+                    return (
+                      <tr key={f.task}>
+                        <td>{f.task}{f.persona && <span className="tiny muted"> · {f.persona}</span>}</td>
+                        <td>{f.steps}</td>
+                        <td className="small">
+                          {f.ok ? <><CheckCircle2 size={14} className="sage-ink" aria-label="passes" /> Gets there quickly</> : <><XCircle size={14} className="rose-ink" aria-label="fails" /> {f.notes.join(" ")}</>}
+                          {critic?.quicker && <div className="tiny muted">Quicker: {critic.quicker}</div>}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <p className="tiny muted" style={{ margin: 0 }}>At most 3 steps to the job; an answer shows on the first screen, not a list to go and find; answers stream in rather than behind a spinner.</p>
+            </Box>
+          )}
+          {!!pack.meets_nfrs?.length && (
+            <Box title="How the design meets the NFRs">
+              <ul className="small" style={{ margin: 0 }} aria-label="How the design meets the NFRs">
+                {pack.meets_nfrs.map((m) => (
+                  <li key={m.statement}><span className="chip">{NFR_NAME[m.nfr] ?? m.nfr}</span> {m.statement}{m.screens?.length ? <span className="tiny muted"> · on {m.screens.join(", ")}</span> : null}</li>
+                ))}
+              </ul>
+            </Box>
+          )}
+        </div>
+      )}
 
       {tab === "understand" && u && (
         <div className="stack" style={{ gap: 12 }}>

@@ -29,6 +29,10 @@ type RunInput struct {
 	Mode       string `json:"mode"`
 	PauseAfter []int  `json:"pause_after"`
 	Flow       string `json:"flow"` // lean or full
+	// A bug run: where the fix belongs (code, design, architecture or spec; empty: the triage agent decides) and
+	// the stages platform-api copied from the feature.
+	BugKind string `json:"bug_kind,omitempty"`
+	Seeded  []int  `json:"seeded,omitempty"`
 }
 
 // Event is the run workflow's one signal; see contracts/temporal.md.

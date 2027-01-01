@@ -59,6 +59,20 @@ func TestStore(t *testing.T) {
 	require.NoError(t, err)
 	require.JSONEq(t, `{"summary":"s"}`, string(d.Stages[1].Output))
 
+	// A story's stage: not in GetRun, in StoryStages.
+	_, err = pool.Exec(ctx, `INSERT INTO stages (run_id, story_id, number, name, status, cost_usd, current_version, approved_version) VALUES ($1,'S-1',12,'CI build and merge','done',0,1,1)`, id)
+	require.NoError(t, err)
+	d, err = s.GetRun(ctx, id)
+	require.NoError(t, err)
+	for _, sg := range d.Stages {
+		require.Empty(t, sg.StoryID, "GetRun has only the run's own stages")
+	}
+	story, err := s.StoryStages(ctx, id)
+	require.NoError(t, err)
+	require.Len(t, story, 1)
+	require.Equal(t, "S-1", story[0].StoryID)
+	require.Equal(t, 1, story[0].ApprovedVersion)
+
 	sd, err := s.GetStage(ctx, id, "", 1)
 	require.NoError(t, err)
 	require.Len(t, sd.Versions, 1)

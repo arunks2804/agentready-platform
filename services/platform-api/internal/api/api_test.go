@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -45,6 +46,8 @@ type fakeStore struct {
 	undone   bool
 	failed   string
 	seeded   map[string][]db.Seed
+	// versionOut, when set, is every saved version's output.
+	versionOut json.RawMessage
 }
 
 func (f *fakeStore) CreateRun(_ context.Context, n db.NewRun) (db.Run, error) {
@@ -61,12 +64,24 @@ func (f *fakeStore) ListRuns(context.Context, int) ([]db.Run, error) {
 	}
 	return out, nil
 }
+
+// GetRun has only the run's own stages, as the real store does; StoryStages has its stories'.
 func (f *fakeStore) GetRun(_ context.Context, id string) (db.RunDetail, error) {
 	r, ok := f.runs[id]
 	if !ok {
 		return db.RunDetail{}, db.ErrNotFound
 	}
+	r.Stages = slices.DeleteFunc(slices.Clone(r.Stages), func(s db.Stage) bool { return s.StoryID != "" })
 	return r, nil
+}
+func (f *fakeStore) StoryStages(_ context.Context, id string) ([]db.Stage, error) {
+	var out []db.Stage
+	for _, s := range f.runs[id].Stages {
+		if s.StoryID != "" {
+			out = append(out, s)
+		}
+	}
+	return out, nil
 }
 func (f *fakeStore) GetStage(_ context.Context, runID, _ string, n int) (db.StageDetail, error) {
 	if _, ok := f.runs[runID]; !ok {
@@ -77,6 +92,9 @@ func (f *fakeStore) GetStage(_ context.Context, runID, _ string, n int) (db.Stag
 	return d, nil
 }
 func (f *fakeStore) GetVersion(_ context.Context, _, _ string, _, v int) (db.Version, error) {
+	if f.versionOut != nil {
+		return db.Version{VersionMeta: db.VersionMeta{Version: v}, Output: f.versionOut}, nil
+	}
 	if v != 1 {
 		return db.Version{}, db.ErrNotFound
 	}
@@ -176,6 +194,7 @@ func setupServer() (*fakeStore, *fakeOrch, *Server) {
 		"viewer": {Name: "val", Roles: []string{"viewer"}},
 		"admin":  {Name: "ada", Roles: []string{"platform-admin"}},
 		"dl":     {Name: "dana", Roles: []string{"design-lead"}},
+		"sre":    {Name: "sara", Roles: []string{"sre"}},
 	}
 	s := &Server{Store: st, Orchestrator: or, Docs: seededDocs(), Verifier: v, Log: slog.New(slog.NewTextHandler(io.Discard, nil))}
 	s.RunJob = s.runCreate
@@ -396,6 +415,24 @@ func TestApproveSignalsWorkflow(t *testing.T) {
 	require.Equal(t, orchestrator.Event{Type: "approve", Stage: 1, ApprovalID: approvalID, User: "priya"}, or.signals[0])
 	require.Equal(t, "approve", st.events[0].Kind)
 	require.Equal(t, http.StatusConflict, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"}).Code)
+}
+
+func TestTheRequirementsWaitForTheGuessedNFRsToBeConfirmed(t *testing.T) {
+	st, or, h := setup()
+	st.versionOut = json.RawMessage(`{"kind":"requirements","nfr_sources":{"uptime_percent":"default","response_ms_p95":"product","users_at_launch":"default"}}`)
+	rec := do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"})
+	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Contains(t, rec.Body.String(), "confirm the 2 NFR number(s) the agent guessed first: uptime_percent, users_at_launch")
+	require.Empty(t, or.signals)
+
+	st.versionOut = json.RawMessage(`{"kind":"requirements","nfr_sources":{},"problems":{"blocking":["Add at least one goal."]}}`)
+	rec = do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"})
+	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Contains(t, rec.Body.String(), "Add at least one goal.")
+
+	// Rejecting is always possible; confirmed numbers let it through.
+	st.versionOut = json.RawMessage(`{"kind":"requirements","nfr_sources":{"uptime_percent":"run"}}`)
+	require.Equal(t, http.StatusOK, do(h, "POST", "/v1/approvals/"+approvalID, "pm", map[string]any{"decision": "approve"}).Code)
 }
 
 func TestRejectNeedsReason(t *testing.T) {

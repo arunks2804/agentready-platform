@@ -29,7 +29,11 @@ contradict is an issue.
    note.
 3. **Walkthroughs**: walk each journey through the screens step by step. Say whether it passes; if not, where it
    breaks ("Step 2: no way back from the detail screen").
-4. **Issues**: each names the screen id, the rule, severity, the problem and the exact fix. `high` means a top task
+4. **Fast path**: when `<key_journeys>` is given, one entry per journey with its `job` as the `task`: how many steps it
+   takes now, a quicker path if there is one ("Show today's streak on Home instead of behind the Stats tab"), and why.
+   A journey that sends the person to go and find the answer (a list of links or documents instead of the answer), or
+   shows a spinner where the `<nfr>` asks for an answer in seconds, is a `high` issue.
+5. **Issues**: each names the screen id, the rule, severity, the problem and the exact fix. `high` means a top task
    is broken, a state is missing, a journey breaks, or someone can't use it (accessibility). High issues send that
    screen back to be redone with your fix, so make the fix specific: good "Add a 'Back to workouts' text button
    top-left that calls go('home')"; bad "Improve navigation".
@@ -52,6 +56,7 @@ Return **only** a JSON object:
   ],
   "laws": [{"law": "fitts", "ok": true, "note": "Full-width Log button."}],
   "walkthroughs": [{"task": "Log a workout", "passes": true, "breaks_at": ""}],
+  "fast_path": [{"task": "Log a workout", "steps_now": 2, "quicker": "", "why": "The Log button is on Home and saving is one tap."}],
   "issues": [
     {"screen": "workout", "rule": "user control and freedom", "severity": "high", "problem": "Deleting a workout can't be undone and isn't confirmed.", "fix": "Ask with kit.confirm({title: 'Delete this workout?', danger: true}) before deleting."}
   ],

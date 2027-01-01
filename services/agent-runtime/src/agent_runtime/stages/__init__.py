@@ -214,6 +214,7 @@ from .lean_steps import (  # noqa: E402
     brief_section,
     spec_finish,
     spec_prepare,
+    spec_recheck,
     spec_section,
 )
 from .mrd import mrd_finish, mrd_prepare, mrd_section, run_mrd  # noqa: E402
@@ -281,7 +282,7 @@ STEPS = {
     "design": Steps(design_prepare, design_section, design_finish),
     # The lean flow (docs/plans/lean-flow.md).
     "brief": Steps(brief_prepare, brief_section, brief_finish),
-    "spec": Steps(spec_prepare, spec_section, spec_finish),
+    "spec": Steps(spec_prepare, spec_section, spec_finish, spec_recheck),
     "build-plan": Steps(build_plan_prepare, build_plan_section, build_plan_finish),
     "tech-stories": Steps(tech_stories_prepare, tech_stories_section, tech_stories_finish),
     "code": Steps(code_prepare, code_section, code_finish),

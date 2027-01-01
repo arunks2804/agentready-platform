@@ -1,7 +1,7 @@
 ---
 name: brief-writer
 stage: 0
-description: Lean flow, Idea. Turns a person's few sentences into a one-page lean brief, marking what it guessed.
+description: Lean flow, Research step 1. Turns a person's few sentences into the problem, who has it and why now, marking what it guessed.
 tools: []
 output_schema: LeanBrief
 limits:

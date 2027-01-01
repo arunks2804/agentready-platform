@@ -21,7 +21,8 @@ import type {
   TraceStep,
   VerifyOutput,
 } from "../api/outputs";
-import { isLeanBrief, isLeanSpec } from "../api/outputs";
+import { isLeanBrief, isLeanSpec, isRequirements, isTechPlan, type LeanRequirementsOutput } from "../api/outputs";
+import { confirmNfrs, NFR_LABEL, unconfirmed } from "../standards/requirements";
 import { foldDiff, lineDiff, mainText } from "../diff";
 import { agentFailure, ago, budgetStop, money, plural } from "../format";
 import { useSession } from "../session";
@@ -31,11 +32,12 @@ import { Dock, type DockQuestion } from "./Dock";
 import { ChatComposer, ChatThreadView, type EntryContext } from "./Chat";
 import { useChatPanel } from "./chatPanelContext";
 import { QuestionsCard } from "./QuestionsCard";
-import { STAGE_LABEL, useChat, useChatSend } from "./chatHooks";
+import { stageLabel, useChat, useChatSend } from "./chatHooks";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import type { ChatEntry, RunDetail } from "../api/client";
 import { MRDView, PRDView } from "./StageOutputs";
-import { BriefView, SpecView } from "./views/LeanViews";
+import { BriefView, SpecView, TechPlanView } from "./views/LeanViews";
+import { RequirementsEditor, RequirementsView } from "./views/RequirementsView";
 import { isTemplatedMRD, MRD_SECTION_TITLES, type StageStep } from "../api/mrd";
 import { isTemplatedPRD, PRD_SECTION_TITLES } from "../api/prd";
 import { SectionsEditor } from "./SectionsEditor";
@@ -51,7 +53,6 @@ const DocEditor = lazy(() => import("./DocEditor"));
 
 type Tab = "output" | "readiness" | "trace" | "discussion" | "chat" | "versions";
 /** Stages with the chat; later ones keep the Change and Ask box until they're connected. */
-const CHAT_STAGES = new Set([0, 1, 2]);
 
 /** What @ can point at on a stage: its sections, requirement ids, or screens. */
 function partsOf(n: number, out: Record<string, unknown> | undefined): string[] {
@@ -75,7 +76,8 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
   const [tab, setTab] = useState<Tab>("output");
   const [section, setSection] = useState<string | null>(null);
   const [pointed, setPointed] = useState<string[]>(() => new URLSearchParams(window.location.search).get("point")?.split(",").filter(Boolean) ?? []);
-  const chatHere = CHAT_STAGES.has(number) && !story;
+  // Every stage has the run's chat; on a story's stages it's about that story.
+  const chatHere = true;
   const thread = `run.${runId}`;
   const [params] = useSearchParams();
   const navigate = useNavigate();
@@ -85,8 +87,10 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
   const chatSend = useChatSend(thread, (e: ChatEntry) => {
     const go = e.reply.goto;
     if (go !== null && go !== undefined && go !== number) {
-      toast(`Moved you to the ${STAGE_LABEL[go]}: this change starts there`);
-      navigate(`/runs/${runId}?stage=${go}&reply=${e.id}`);
+      const first = e.reply.changes[0];
+      const at = go >= 6 ? (first?.story ?? "") : "";
+      toast(`Moved you to the ${stageLabel(go, flow, at)}: this change starts there`);
+      navigate(`/runs/${runId}?stage=${go}${at ? `&story=${encodeURIComponent(at)}` : ""}&reply=${e.id}`);
     }
   });
   // Arriving from a chat reply that moved you here: show the conversation.
@@ -97,6 +101,7 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
   const [draft, setDraft] = useState<string | BreakdownOutput | null>(null);
   // A templated MRD or PRD is edited section by section.
   const [secDraft, setSecDraft] = useState<Record<string, unknown> | null>(null);
+  const [reqDraft, setReqDraft] = useState<LeanRequirementsOutput | null>(null);
   const composeRef = useRef<HTMLTextAreaElement>(null);
   const q = useQuery({
     queryKey: ["stage", runId, number, story],
@@ -125,6 +130,14 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
       setDraft(null);
       setSecDraft(null);
       document.getElementById("stage-title")?.scrollIntoView({ behavior: "smooth", block: "center" });
+      refresh();
+    },
+  });
+  // The lean Tech plan changes its architecture (stage 3) from here: the stories are then redone from it.
+  const archChange = useMutation({
+    mutationFn: (text: string) => api.stageEvent(runId, 3, { kind: "change", text }),
+    onSuccess: () => {
+      toast("Change requested: the architecture is redone, then the pieces of work");
       refresh();
     },
   });
@@ -163,15 +176,20 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
 
   const role = stageRole(number);
   const canChange = !finished && (has("pm") || has(role));
+  // In the chat, a finished run's story can still be changed: the change becomes a fix run of its own.
+  const chatCanChange = (n: number, at = story) => (!finished || (n >= 6 && !!at)) && (has("pm") || has(stageRole(n)));
   const canAsk = ASKERS.some(has);
   const report = s.readiness[0];
   const missing = report?.items.filter((i) => i.blocking && i.status === "fail") ?? [];
   const out = s.output as Record<string, unknown> | undefined;
   // A lean spec is changed by asking (each step redoes with the request), not by editing its page: the page is built
   // from the steps, so a hand edit would drift from the stories later stages read.
-  const handEditable = EDITABLE.has(number) && !(number === 1 && isLeanSpec(out));
+  // Lean: only the Requirements are edited by hand, with a form. Everything else changes through the chat: the
+  // research moves on by itself, design screens change by pointing at a part and typing, and the Tech plan must
+  // redo the contracts and the work split together. An older one-page spec isn't hand-editable.
+  const handEditable = flow === "lean" ? number === 1 && isRequirements(out) : EDITABLE.has(number);
   const trace = (out?.trace as TraceStep[] | undefined) ?? undefined;
-  const editing = draft !== null || secDraft !== null;
+  const editing = draft !== null || secDraft !== null || reqDraft !== null;
 
   // What the dock asks: missing information before the agent starts, or the PRD review's questions.
   let questions: DockQuestion[] = [];
@@ -195,11 +213,16 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
     if (number === 0 && isTemplatedMRD(out)) return setSecDraft(structuredClone(out.mrd as unknown as Record<string, unknown>));
     if (number === 1 && isTemplatedPRD(out)) return setSecDraft(structuredClone(out.sections as unknown as Record<string, unknown>));
     if (number === 0 && isLeanBrief(out)) return setDraft(out.brief);
+    if (number === 1 && isRequirements(out)) return setReqDraft(structuredClone(out));
     setDraft(number === 0 ? String(out.prd_draft ?? "") : number === 1 ? String(out.prd ?? "") : number === 2 ? String(out.doc ?? "") : structuredClone(out as unknown as BreakdownOutput));
     setTab("output");
   }
   function saveEdit(note: string) {
     if (!out) return;
+    if (reqDraft) {
+      send.mutate({ kind: "edit", output: reqDraft as unknown as Record<string, unknown>, text: note || undefined }, { onSuccess: () => setReqDraft(null) });
+      return;
+    }
     if (secDraft) {
       const output = number === 0 ? { ...out, mrd: secDraft } : { ...out, sections: secDraft };
       send.mutate({ kind: "edit", output, text: note || undefined });
@@ -221,20 +244,21 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
     thread,
     run: runQ.data as RunDetail | undefined,
     here: number,
-    onGoto: (n, parts) => navigate(`/runs/${runId}?stage=${n}${parts.length ? `&point=${encodeURIComponent(parts.join(","))}` : ""}`),
-    canChange: (n) => !finished && (has("pm") || has(stageRole(n))),
+    story,
+    onGoto: (n, parts, at) => navigate(`/runs/${runId}?stage=${n}${at ? `&story=${encodeURIComponent(at)}` : ""}${parts.length ? `&point=${encodeURIComponent(parts.join(","))}` : ""}`),
+    canChange: (n) => chatCanChange(n, n >= 6 ? story || "story" : ""),
   };
   const chatBox = chatHere ? (
     <ChatComposer
-      canChange={canChange}
+      canChange={chatCanChange(number)}
       parts={partsOf(number, out)}
       pointed={pointed}
       setPointed={setPointed}
       busy={chatSend.pending}
       queued={chatSend.queued}
       inputRef={composeRef}
-      label={`Message the chat about the ${STAGE_LABEL[number]}`}
-      onSend={(message, mode, pts) => chatSend.push({ message, mode, pointed_at: pts, stage: number })}
+      label={`Message the chat about the ${stageLabel(number, flow, story)}`}
+      onSend={(message, mode, pts) => chatSend.push({ message, mode, pointed_at: pts, stage: number, ...(story ? { story } : {}) })}
     />
   ) : undefined;
   // The run's chat lives in the side panel: the agent's questions pinned first, then the conversation, then the box.
@@ -295,7 +319,17 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
         ? "Promote to production"
         : `Approve v${open?.version ?? s.current_version}`;
   const decidable = open && open.kind !== "needs_input" && open.kind !== "failed";
-  const editor = secDraft ? (
+  const toConfirm = number === 1 && isRequirements(out) ? unconfirmed(out) : [];
+  const approveBlocked = number === 1 && isRequirements(out) && out.problems?.blocking.length
+    ? "Fix the problems first"
+    : toConfirm.length ? `Confirm ${plural(toConfirm.length, "NFR number")} first` : undefined;
+  const confirm = (keys: typeof toConfirm) => {
+    if (!isRequirements(out)) return;
+    send.mutate({ kind: "edit", output: confirmNfrs(out, keys) as unknown as Record<string, unknown>, text: `Confirmed ${keys.map((k) => NFR_LABEL[k].toLowerCase()).join(", ")}` });
+  };
+  const editor = reqDraft ? (
+    <RequirementsEditor value={reqDraft} onChange={setReqDraft} />
+  ) : secDraft ? (
     <SectionsEditor value={secDraft} titles={number === 0 ? MRD_SECTION_TITLES : PRD_SECTION_TITLES} onChange={setSecDraft} />
   ) :
     editing && typeof draft === "string" ? (
@@ -368,7 +402,7 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
         </div>
         <div className="panel" role="tabpanel">
           {tab === "output" && (
-            <Output flow={flow} runId={runId} s={s} out={out} stories={stories} onComment={onComment} editor={editor} draft={draft} setDraft={setDraft} canChange={canChange} busy={send.isPending} send={send.mutate} />
+            <Output flow={flow} runId={runId} s={s} out={out} stories={stories} onComment={onComment} editor={editor} draft={draft} setDraft={setDraft} canChange={canChange} busy={send.isPending || archChange.isPending} send={send.mutate} onChangeArchitecture={number === 4 && flow === "lean" && !story && !finished && canChange && ["waiting", "done"].includes(s.status) ? (text) => archChange.mutate(text) : undefined} onConfirm={confirm} />
           )}
           {tab === "readiness" && <ReadinessTab flow={flow} s={s} canResolve={canResolve} />}
           {tab === "trace" && trace && <TraceView steps={trace} />}
@@ -394,10 +428,11 @@ export function StagePanel({ runId, number, story = "", finished, stories, flow 
         onEdit={startEdit}
         approval={decidable && has(open.role) ? open : undefined}
         approveLabel={approveLabel}
+        approveBlocked={approveBlocked}
         waitingOn={decidable && !has(open.role) ? open.role : open?.kind === "needs_input" && !canResolve ? open.role : undefined}
         onApprove={() => open && decide.mutate({ id: open.id, decision: "approve" })}
         onReject={(reason) => open && decide.mutate({ id: open.id, decision: "reject", reason })}
-        editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => (setDraft(null), setSecDraft(null)) } : undefined}
+        editing={editing ? { version: s.current_version + 1, onSave: saveEdit, onCancel: () => (setDraft(null), setSecDraft(null), setReqDraft(null)) } : undefined}
         version={s.current_version}
         busy={send.isPending || decide.isPending}
         composeRef={composeRef}
@@ -464,7 +499,11 @@ function Output({
   canChange,
   busy,
   send,
+  onChangeArchitecture,
+  onConfirm,
 }: {
+  onChangeArchitecture?: (text: string) => void;
+  onConfirm?: (keys: import("../standards/nfr").NfrKey[]) => void;
   flow?: string;
   runId: string;
   s: StageDetail;
@@ -519,6 +558,7 @@ function Output({
         </>
       );
     case 1:
+      if (isRequirements(o)) return editor ? <div className="doc-page">{editor}</div> : <RequirementsView out={o} onComment={onComment} busy={busy} onConfirm={canChange && s.status === "waiting" ? onConfirm : undefined} />;
       if (isLeanSpec(o)) return <SpecView out={o} onComment={onComment} />;
       return (
         <PRDView
@@ -533,8 +573,15 @@ function Output({
       return <DesignView out={o as DesignOutput} onComment={onComment} editor={editor} storageKey={`${runId}:2:v${s.current_version}`} />;
     case 3:
       return <ArchitectureView out={o as ArchitectureOutput} onComment={onComment} editor={editor} />;
-    case 4:
-      return <BreakdownView out={o as BreakdownOutput} draft={draft && typeof draft !== "string" ? draft : undefined} onDraft={draft ? setDraft : undefined} />;
+    case 4: {
+      const stories = <BreakdownView out={o as BreakdownOutput} draft={draft && typeof draft !== "string" ? draft : undefined} onDraft={draft ? setDraft : undefined} />;
+      if (isTechPlan(o) && !draft)
+        return (
+          <TechPlanView out={o} details={stories} busy={busy} onChangeArchitecture={onChangeArchitecture}
+            onTriage={canChange && s.status === "waiting" && o.triage && !o.triage.confirmed ? (kind) => send({ kind: "answer", answers: [{ item_id: "triage.kind", answer: kind }], text: `Fix it in the ${kind}` }) : undefined} />
+        );
+      return stories;
+    }
     case 5:
       return <DiscoveryView out={o as DiscoveryOutput} stories={stories} />;
     case 6:
@@ -600,6 +647,18 @@ function StateNotice({ flow, s, runId, open, canChange, onRetry, busy }: { flow?
     13: "Deploying to nova-staging with Helm.",
     14: "Running smoke tests and watching errors and latency.",
   };
+  if (flow === "lean") {
+    Object.assign(DOING, {
+      0: "Reading the idea, searching the web and writing the research: problem, market and competitors.",
+      1: "Writing the Requirements doc: goals and personas, feature areas, journeys, NFRs and scope.",
+      2: "Designing screen by screen from the personas, journeys and NFRs.",
+      3: "Designing the simplest architecture that meets the NFRs, and the contract files.",
+      4: "Splitting the plan into pieces of work, one pull request each, and drawing the diagrams.",
+      9: "Writing unit tests, then timing the endpoints against the response-time NFR.",
+      11: "Scanning for secrets and risky code, checking data protection, then reviewing the pull request.",
+      13: "Starting a preview in the sandbox and running a short load test at peak.",
+    });
+  }
   switch (s.status) {
     case "checking":
       return (

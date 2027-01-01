@@ -3,8 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import type { ChatEntry, ChatSend } from "../api/client";
 import { useSession } from "../session";
+import { stageNameIn } from "../stages";
 
-export const STAGE_LABEL: Record<number, string> = { 0: "MRD", 1: "PRD", 2: "Design" };
+/** A stage's name in the run's flow (lean calls the MRD Research), with the story for a story's own stages. */
+export const stageLabel = (n: number, flow?: string | null, story?: string | null) => stageNameIn(flow, n) + (story ? ` · ${story}` : "");
 
 export const chatKey = (thread: string) => ["chat", thread];
 

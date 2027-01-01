@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -47,6 +48,7 @@ type Store interface {
 	MarkRunFailed(ctx context.Context, id, msg string) error
 	ListRuns(ctx context.Context, limit int) ([]db.Run, error)
 	GetRun(ctx context.Context, id string) (db.RunDetail, error)
+	StoryStages(ctx context.Context, runID string) ([]db.Stage, error)
 	GetStage(ctx context.Context, runID, storyID string, number int) (db.StageDetail, error)
 	GetVersion(ctx context.Context, runID, storyID string, number, version int) (db.Version, error)
 	AddEvent(ctx context.Context, runID, storyID string, stage int, kind, text string, payload json.RawMessage, actor string) (db.Event, error)
@@ -489,6 +491,9 @@ func (s *Server) productSnapshot(ctx context.Context, id string) (json.RawMessag
 	if len(p.Personas) > 0 {
 		snap["personas"] = p.Personas
 	}
+	if p.NFRs != nil {
+		snap["nfrs"] = p.NFRs
+	}
 	if decs := productDecisions(p.Decisions); len(decs) > 0 {
 		snap["decisions"] = decs
 	}
@@ -594,9 +599,17 @@ func validMode(mode string, pauseAfter []int) bool {
 
 func (s *Server) getRun(w http.ResponseWriter, r *http.Request) {
 	d, ok := s.loadRun(w, r)
-	if ok {
-		writeJSON(w, http.StatusOK, d)
+	if !ok {
+		return
 	}
+	// The run page shows each story's stages too (its story board, and the chat on a story).
+	stories, err := s.Store.StoryStages(r.Context(), d.ID)
+	if err != nil {
+		s.internal(w, "get story stages", err)
+		return
+	}
+	d.Stages = append(d.Stages, stories...)
+	writeJSON(w, http.StatusOK, d)
 }
 
 func (s *Server) loadRun(w http.ResponseWriter, r *http.Request) (db.RunDetail, bool) {
@@ -681,9 +694,18 @@ func (s *Server) getVersion(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, ver)
 }
 
-// canChange is who may request changes, answer, edit or resolve on a stage: its approver role and the PM.
+// canChange is who may request changes, answer, edit or resolve on a stage: its approver role and the PM. The tech
+// lead approves the lean flow's Tech plan (stage 4), so they may change it too.
 func canChange(u auth.User, stage int) bool {
-	return u.Has("pm") || u.Has(StageRole[stage])
+	return u.Has("pm") || u.Has(StageRole[stage]) || (stage == 4 && u.Has("tech-lead"))
+}
+
+// changeRoles names the roles canChange accepts for a stage, for messages.
+func changeRoles(stage int) string {
+	if stage == 4 {
+		return "the pm or tech-lead role"
+	}
+	return "the pm or " + StageRole[stage] + " role"
 }
 
 func (s *Server) stageEvent(w http.ResponseWriter, r *http.Request) {
@@ -713,7 +735,7 @@ func (s *Server) stageEvent(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "invalid kind", "kind must be change, answer, edit, resolve or retry")
 		return
 	case !canChange(u, n):
-		problem(w, http.StatusForbidden, "forbidden", "changes to this stage need the pm or "+StageRole[n]+" role")
+		problem(w, http.StatusForbidden, "forbidden", "changes to this stage need "+changeRoles(n))
 		return
 	case finished[run.Status]:
 		problem(w, http.StatusConflict, "run finished", "this run is "+run.Status+"; start a new run to change it")
@@ -921,6 +943,19 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "cannot approve", "resolve the missing input or retry the stage instead")
 		return
 	}
+	if in.Decision == "approve" && a.Stage == 1 && a.StoryID == "" {
+		v, err := s.Store.GetVersion(r.Context(), a.RunID, "", 1, a.Version)
+		if err != nil && !errors.Is(err, db.ErrNotFound) {
+			s.internal(w, "get version", err)
+			return
+		}
+		if err == nil {
+			if why := notReadyToApprove(v.Output); why != "" {
+				problem(w, http.StatusConflict, "not ready to approve", why)
+				return
+			}
+		}
+	}
 	decided, err := s.Store.Decide(r.Context(), id, status, u.Name, in.Reason)
 	switch {
 	case errors.Is(err, db.ErrConflict):
@@ -945,6 +980,35 @@ func (s *Server) decide(w http.ResponseWriter, r *http.Request) {
 		s.Log.Error("record decision event", "error", err)
 	}
 	writeJSON(w, http.StatusOK, decided)
+}
+
+// notReadyToApprove says why a lean Requirements doc can't be approved yet: NFR numbers the agent guessed that
+// nobody confirmed, or a hand edit with must-fix problems. Empty when it's ready (or isn't a Requirements doc).
+func notReadyToApprove(out json.RawMessage) string {
+	var doc struct {
+		Kind     string            `json:"kind"`
+		Sources  map[string]string `json:"nfr_sources"`
+		Problems struct {
+			Blocking []string `json:"blocking"`
+		} `json:"problems"`
+	}
+	if json.Unmarshal(out, &doc) != nil || doc.Kind != "requirements" {
+		return ""
+	}
+	if len(doc.Problems.Blocking) > 0 {
+		return "fix this first: " + doc.Problems.Blocking[0]
+	}
+	var guessed []string
+	for k, src := range doc.Sources {
+		if src == "default" {
+			guessed = append(guessed, k)
+		}
+	}
+	if len(guessed) == 0 {
+		return ""
+	}
+	slices.Sort(guessed)
+	return fmt.Sprintf("confirm the %d NFR number(s) the agent guessed first: %s", len(guessed), strings.Join(guessed, ", "))
 }
 
 func (s *Server) internal(w http.ResponseWriter, what string, err error) {

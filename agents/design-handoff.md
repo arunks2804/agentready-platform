@@ -30,6 +30,11 @@ and chosen concept between `<define>` tags, the structure between `<plan>` tags,
 6. **Analytics events** (1–12): snake_case names, when each fires, and which UX measure (by its exact name) it
    measures.
 
+7. **How the design meets the NFRs** (`meets_nfrs`): when `<nfr>` is given, plain statements a PM can check on the
+   screens, each tied to one NFR and the screen ids: for `data_sensitivity` what is masked, hidden or never shown
+   ("Card numbers are masked except the last 4"); for `response_ms_p95` what shows at once and what loads after; for
+   `answer_seconds` how the answer streams in. No statement without a screen that shows it.
+
 Return **only** a JSON object:
 
 ```json
@@ -42,6 +47,7 @@ Return **only** a JSON object:
   "components": [{"component": "Button", "where": "Home: Log workout", "note": "size lg, full width on phones"}],
   "ds_gaps": [{"need": "A streak counter", "why": "Shown on Home; built from Card and Badge for now."}],
   "test_plan": [{"task": "Log a workout", "persona": "Maya", "success": "Logs a 30-minute run in under 20 seconds", "measure": "Task success"}],
-  "analytics": [{"event": "workout_logged", "when": "A workout is saved", "measure": "Task success"}]
+  "analytics": [{"event": "workout_logged", "when": "A workout is saved", "measure": "Task success"}],
+  "meets_nfrs": [{"nfr": "data_sensitivity", "statement": "Heart-rate readings show on the owner's screens only and never in shared links.", "screens": ["home", "workout"]}]
 }
 ```

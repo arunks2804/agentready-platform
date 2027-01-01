@@ -1,11 +1,11 @@
 ---
 name: tech-stories
 stage: 4
-description: Lean flow, Build plan step 3. Splits the user stories into technical stories small enough for one pull request each, with what each depends on.
+description: Lean flow, Tech plan. Splits the user stories into technical stories small enough for one pull request each, grouped into milestones, with what each depends on and the risks.
 tools: []
 output_schema: TechStories
 limits:
-  max_tokens: 3500
+  max_tokens: 8000
   timeout_s: 180
 settings:
   temperature: 0.1
@@ -25,7 +25,13 @@ Steps:
    and table belongs to a story.
 4. `depends_on`: the stories that must be merged first (the one that creates a table comes before those that use
    it). No loops.
-5. Ids `S-1`, `S-2`, … in a sensible build order; at most 12 stories. `size`: S, M or L.
+5. Ids `S-1`, `S-2`, … in a sensible build order; at most 40 stories. `size`: S, M or L. (In a bug run, the
+   fewest stories that fix the bug, ids `B-1`, `B-2`, …, in one milestone.)
+6. `milestones` (`M-1`, `M-2`, …, at most 8): what gets built in what order. Each has a short `title`, a `goal` (what
+   people can do once it's merged) and its `stories`. **Every** story is in exactly one milestone, and no story
+   depends on a story in a later milestone. People approve the milestones, not each story, so name them in the
+   product's words.
+7. `risks` (at most 6): what could go wrong in building it, one line each. Leave it empty if nothing stands out.
 
 Return **only** a JSON object:
 
@@ -37,6 +43,11 @@ Return **only** a JSON object:
     {"id": "S-2", "title": "Show the streak", "kind": "full", "user_stories": ["US-2"], "criteria": ["US-2.1"],
      "endpoints": ["GET /streak"], "tables": [], "depends_on": ["S-1"], "size": "S"}
   ],
+  "milestones": [
+    {"id": "M-1", "title": "Logging", "goal": "People can log a workout", "stories": ["S-1"]},
+    {"id": "M-2", "title": "Streaks", "goal": "People see their streak", "stories": ["S-2"]}
+  ],
+  "risks": ["Streaks across time zones can be off by a day"],
   "notes": ""
 }
 ```

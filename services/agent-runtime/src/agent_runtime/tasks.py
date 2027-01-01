@@ -12,7 +12,15 @@ from collections.abc import Awaitable, Callable
 from .chat import chat_reply
 from .gateway import GatewayClient
 from .runner import AgentResult, run_json_agent
-from .schemas import ComponentEdit, ComponentSpec, DesignBrief, DesignSystemProposal, GapCheck, ProductBriefDraft
+from .schemas import (
+    BugTriageOut,
+    ComponentEdit,
+    ComponentSpec,
+    DesignBrief,
+    DesignSystemProposal,
+    GapCheck,
+    ProductBriefDraft,
+)
 from .specs import default_dirs, load_spec
 from .stages import data
 
@@ -305,6 +313,74 @@ async def draft_product_brief(inp: dict, gateway: GatewayClient) -> AgentResult:
     return result
 
 
+KINDS = ("code", "design", "architecture", "spec")
+
+
+def _feature(stages: dict) -> dict[str, str]:
+    """Short views of what the bug run could change: the spec's stories, the screens, the architecture's parts."""
+
+    def out(n: int) -> dict:
+        o = stages.get(str(n), stages.get(n))
+        if isinstance(o, str):
+            try:
+                o = json.loads(o)
+            except ValueError:
+                return {}
+        return o if isinstance(o, dict) else {}
+
+    spec, design, arch = out(1), out(2), out(3)
+    views = {}
+    if spec.get("kind") == "requirements":
+        views["spec"] = _dump(
+            [{k: r.get(k) for k in ("id", "text", "release", "done_when")} for r in spec.get("requirements") or []],
+            5000,
+        )
+    elif spec.get("stories"):
+        views["spec"] = _dump(
+            [{k: s.get(k) for k in ("id", "as_a", "i_can", "criteria")} for s in spec["stories"]], 5000
+        )
+    screens = ((design.get("built") or {}).get("plan") or {}).get("screens") or (design.get("prototype") or {}).get(
+        "screens"
+    )
+    if screens:
+        views["design"] = _dump(
+            [{k: s.get(k) for k in ("title", "purpose", "covers")} for s in screens if isinstance(s, dict)], 4000
+        )
+    if arch:
+        nodes = (arch.get("architecture") or {}).get("nodes") or []
+        views["architecture"] = _dump(
+            {
+                "parts": [{k: n.get(k) for k in ("label", "kind", "note")} for n in nodes],
+                "choices": [d.get("title") for d in arch.get("decisions") or []],
+                "runtime": arch.get("runtime"),
+            },
+            4000,
+        )
+    return views
+
+
+async def bug_triage(inp: dict, gateway: GatewayClient) -> AgentResult:
+    """Where a bug is fixed: code (goes ahead by itself), or design, architecture or spec (a person confirms)."""
+    spec = load_spec("bug-triage")
+    stages = inp.get("stages") if isinstance(inp.get("stages"), dict) else {}
+    views = _feature(stages)
+    can = ["code", *[k for k in ("design", "architecture", "spec") if k in views]]
+    parts = [data("bug_report", str(inp.get("report") or "")[:4000])]
+    parts += [data(k, v) for k, v in views.items()]
+    parts.append(data("can_change", _dump(can, 200)))
+    result = await run_json_agent(spec, BugTriageOut, "\n\n".join(parts), gateway=gateway, run_id=inp.get("run_id"))
+    if result.output.get("kind") not in can:
+        # The run can't change that (the feature has no lean spec or design): fix it in the architecture or code.
+        result.output = {
+            "kind": "architecture" if "architecture" in can and result.output.get("kind") != "code" else "code",
+            "why": (
+                f"{result.output.get('why', '')} (This run can't change the {result.output.get('kind')}, "
+                "so it starts from the closest part it can.)"
+            ).strip()[:400],
+        }
+    return result
+
+
 TASKS: dict[str, Callable[[dict, GatewayClient], Awaitable[AgentResult]]] = {
     "design_system.propose": propose,
     "design_system.ask_component": ask_component,
@@ -313,4 +389,5 @@ TASKS: dict[str, Callable[[dict, GatewayClient], Awaitable[AgentResult]]] = {
     "design_system.gap_check": gap_check,
     "design_system.draft_product_brief": draft_product_brief,
     "chat.reply": chat_reply,
+    "bug.triage": bug_triage,
 }

@@ -23,7 +23,9 @@ import type {
   StageEventIn,
   Version,
 } from "../api/client";
-import type { BreakdownOutput, BuildOutput, CIOutput, DeployOutput, FixOutput, Story, StoryItem, StoryRef } from "../api/outputs";
+import { isRequirements, type ArchitectureOutput, type BreakdownOutput, type BugKind, type BugTriage, type BuildOutput, type CIOutput, type DeployOutput, type FixOutput, type LeanBriefOutput, type Story, type StoryItem, type StoryRef } from "../api/outputs";
+import type { NFRs } from "../standards/nfr";
+import { recheckRequirements, unconfirmed } from "../standards/requirements";
 import type { Look } from "../api/standards";
 import { titleFromPrd } from "../prdTemplate";
 import { isLive, STAGES, stagesFor } from "../stages";
@@ -53,15 +55,16 @@ const ROLE_USER: Record<string, string> = { pm: "priya", "design-lead": "dana", 
 const USER_ROLES: Record<string, string[]> = { priya: ["pm"], tom: ["tech-lead"], olga: ["service-owner"], sara: ["sre"], dana: ["design-lead"], ada: ["pm", "design-lead", "tech-lead", "service-owner", "sre", "platform-admin"], val: ["viewer"] };
 const MODEL = ["gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "nemotron-super-120b", "gpt-oss-120b", "gpt-oss-120b", "nemotron-super-120b", "claude-sonnet-5-5", "claude-sonnet-5-5", "gpt-oss-120b", "gpt-oss-120b", "claude-sonnet-5-5", "gpt-oss-120b", "—", "gpt-oss-120b"];
 const COST = [0.0121, 0.0043, 0.031, 0.024, 0.006, 0.003, 0.008, 0.044, 0.082, 0.019, 0.015, 0.021, 0.004, 0, 0.003];
-// The lean flow's Idea and Spec steps (docs/plans/lean-flow.md), as the workflow runs them.
-const LEAN_BRIEF_STEPS = [{ key: "research", title: "Reading the idea" }, { key: "brief", title: "One-page brief" }, { key: "finish", title: "Putting the one-page brief together" }];
+// The lean flow's Research and Requirements steps (docs/plans/lean-flow.md), as the workflow runs them.
+const LEAN_BRIEF_STEPS = [{ key: "research", title: "Reading the idea and researching the market" }, { key: "brief", title: "Problem, who has it and why now" }, { key: "market", title: "Market, regions and competitors" }, { key: "finish", title: "Putting the research together" }];
 const LEAN_SPEC_STEPS = [
-  { key: "research", title: "Spec readiness" },
-  { key: "goals", title: "Users and goals" },
-  { key: "stories", title: "User stories and acceptance criteria" },
-  { key: "nfr", title: "Non-functional requirements as numbers" },
+  { key: "research", title: "Requirements readiness" },
+  { key: "goals", title: "Goals and personas" },
+  { key: "areas", title: "Feature areas and requirements" },
+  { key: "journeys", title: "Key journeys" },
+  { key: "nfr", title: "How well it must work (NFRs)" },
   { key: "scope", title: "Scope, open questions and risks" },
-  { key: "finish", title: "Putting the one-page spec together" },
+  { key: "finish", title: "Putting the Requirements doc together" },
 ];
 
 const LEAN_PLAN_STEPS = [
@@ -72,7 +75,7 @@ const LEAN_PLAN_STEPS = [
 ];
 const LEAN_TECH_STEPS = [
   { key: "research", title: "Checking the contracts" },
-  { key: "stories", title: "Technical stories, one pull request each" },
+  { key: "stories", title: "Milestones and technical stories" },
   { key: "finish", title: "Putting the stories in build order" },
 ];
 
@@ -97,6 +100,13 @@ let seq = 1;
 const uid = () => `00000000-0000-4000-8000-${String(seq++).padStart(12, "0")}`;
 const clone = <T,>(v: T): T => structuredClone(v);
 const K = (n: number, story = "") => `${n}:${story}`;
+
+/** Where a story is, for the chat: merged (or its run finished), being built, or not started. */
+function storyStateOf(m: MockRun, id: string): "merged" | "building" | "not_started" {
+  if ((m.stages.get(K(12, id))?.approved_version ?? 0) > 0) return "merged";
+  if (!m.order.some((k) => parse(k).story === id && (m.stages.get(k)?.status ?? "pending") !== "pending")) return "not_started";
+  return ["completed", "rejected", "failed"].includes(m.run.status) ? "merged" : "building"; // a finished run's stories are done
+}
 const parse = (key: string) => {
   const [n, story] = key.split(":");
   return { n: Number(n), story };
@@ -211,8 +221,8 @@ export function createMockApi(currentUser: () => string): Api {
     switch (n) {
       case 0: {
         if (m.run.flow === "lean") {
-          const out = C.leanBriefFor(m.run.title, m.run.brief);
-          return { output: out, summary: `One-page brief: ${out.title}, ${out.guesses.length} guessed fields` };
+          const out = C.leanResearchFor(m.run.title, m.run.brief);
+          return { output: out, summary: `Research: ${out.title}, ${out.market?.competitors?.length ?? 0} competitors, ${out.sources?.length ?? 0} web sources` };
         }
         // The intake, as the real MRD stage works it out: markets the run names that the product doesn't serve yet.
         const prod = (m.run.product ?? {}) as { markets?: string[]; personas?: { name: string }[] };
@@ -223,8 +233,11 @@ export function createMockApi(currentUser: () => string): Api {
       }
       case 1: {
         if (m.run.flow === "lean") {
-          const out = C.leanSpecFor(m.run.title, v);
-          return { output: out, summary: `One-page spec: ${out.goals.length} goals, ${out.stories.length} user stories (${out.stories.filter((x) => x.priority === "must").length} must), ${out.nfr.guesses.length} NFR defaults to check` };
+          const research = m.outputs.get(K(0))?.at(-1)?.output as unknown as LeanBriefOutput | undefined;
+          const out = C.leanRequirementsFor(m.run.title, v, ((m.run.product ?? {}) as { nfrs?: NFRs }).nfrs ?? {}, research && "fields" in research ? research : undefined);
+          const first = out.requirements.filter((r) => r.release === "first").length;
+          const todo = unconfirmed(out).length;
+          return { output: out, summary: `Requirements: ${out.goals.length} goals, ${out.areas.length} feature areas, ${out.requirements.length} requirements (${first} in the first release), ${out.journeys.length} journeys${todo ? `, ${todo} NFR defaults to confirm` : ""}` };
         }
         const prev = ((latest(m, key)?.output as { answered?: [] })?.answered ?? []) as { question: string; answer: string }[];
         const fresh = s.events.filter((e) => e.kind === "answer").flatMap((e) => ((e.payload?.answers as { question: string; answer: string }[]) ?? []).map((a) => ({ ...a, user: e.actor })));
@@ -254,6 +267,11 @@ export function createMockApi(currentUser: () => string): Api {
         out.api_changes = [];
         // The design process's evidence: research, personas, journeys, structure, screen notes, review, hand-off.
         out.pack = C.designPackFor(m.run.title);
+        if (m.run.flow === "lean") {
+          // Lean: Design takes the Requirements' journeys and NFRs, and says how fast each journey is and how it meets the NFRs.
+          const reqs = latest(m, K(1))?.output;
+          if (isRequirements(reqs)) Object.assign(out.pack, C.leanDesignNfrs(reqs));
+        }
         const look = (m.run.product as { look?: Look } | undefined)?.look;
         // Deviations from the design system approved for this run: the last version's, plus a new one from the chat.
         const devs: Deviation[] = [...(((latest(m, key)?.output as { deviations?: Deviation[] })?.deviations) ?? [])];
@@ -290,9 +308,18 @@ export function createMockApi(currentUser: () => string): Api {
         return { output: o, summary: `${o.architecture.nodes.length} parts, ${o.decisions.length} decisions, ${o.api_changes.length} API changes; built with ${o.runtime}` };
       }
       case 4: {
+        if (m.run.start_from === "bug") {
+          // A bug run plans only the fix again, keeping where the triage said it is.
+          const prev = (latest(m, K(4))?.output ?? {}) as unknown as BreakdownOutput;
+          const o = { ...prev, plan: C.techPlanOf((latest(m, K(3))?.output ?? C.leanArchitectureFor(m.run.title)) as unknown as ArchitectureOutput) };
+          return { output: o, summary: "Tech plan: 1 milestone, 1 story for the bug's fix" };
+        }
         if (m.run.flow === "lean") {
           const o = C.leanStoriesFor();
-          return { output: o, summary: `${o.stories.length} technical stories covering all ${o.coverage!.criteria} acceptance criteria, each one pull request` };
+          // The NFR table and the diagrams, drawn from the plan and the Requirements' NFRs and journeys.
+          const reqs = latest(m, K(1))?.output;
+          o.plan = { ...o.plan, ...C.leanTechExtrasFor(isRequirements(reqs) ? reqs : undefined) };
+          return { output: o, summary: `Tech plan: ${o.milestones!.length} milestones, ${o.stories.length} stories covering all ${o.coverage!.criteria} acceptance criteria` };
         }
         const o = C.breakdownFor(m.run.title);
         return { output: o, summary: `${o.stories.length} stories, each one pull request` };
@@ -331,14 +358,27 @@ export function createMockApi(currentUser: () => string): Api {
         const o = C.buildFor(ref!);
         return { output: o, summary: `PR #${o.pr.number}: ${o.files.length} files, +${o.files.reduce((t, f) => t + f.additions, 0)} \u2212${o.files.reduce((t, f) => t + f.deletions, 0)}` };
       }
-      case 9:
-        return { output: C.testsFor(ref!), summary: "6 tests added; 91% of changed lines covered" };
+      case 9: {
+        const o = C.testsFor(ref!);
+        const nfr = runNfr(m);
+        if (m.run.flow === "lean" && nfr.response_ms_p95) {
+          o.nfr_checks = C.leanTimingChecks(nfr);
+          return { output: o, summary: "6 tests added; 91% of changed lines covered; endpoints within the response-time NFR" };
+        }
+        return { output: o, summary: "6 tests added; 91% of changed lines covered" };
+      }
       case 10: {
         const acc = m.stories.find((x) => x.id === story)?.acceptance ?? [];
         return { output: C.qaFor(ref!, acc), summary: `${acc.length} of ${acc.length} acceptance criteria pass on the preview` };
       }
-      case 11:
-        return { output: C.securityFor(ref!), summary: "No high-severity findings; the review approves" };
+      case 11: {
+        const o = C.securityFor(ref!);
+        if (m.run.flow === "lean") {
+          const rows = C.leanDataChecks(runNfr(m));
+          if (rows.length) o.nfr_checks = rows;
+        }
+        return { output: o, summary: "No high-severity findings; the review approves" };
+      }
       case 12: {
         const o = C.ciFor(ref!);
         if (m.run.flow === "lean") return { output: o, summary: `Pull request #${o.pr.number} is open with its description written from the results; merge it on GitHub and Shipyard moves on within a few minutes` };
@@ -348,13 +388,24 @@ export function createMockApi(currentUser: () => string): Api {
         const o = C.deployFor(ref!);
         if (m.run.flow === "lean") {
           o.envs = o.envs.map((e) => (e.name === "staging" ? { ...e, name: "preview" } : e.name === "production" ? { ...e, status: "not_started", why: "Not connected: no production cluster is connected yet, so approving here records the decision only." } : e));
-          return { output: o, summary: "Preview runs in the sandbox; production isn't connected" };
+          const rows = C.leanLoadChecks(runNfr(m));
+          if (rows.length) {
+            o.nfr_checks = rows;
+            o.nfr_note = "The sandbox isn't production hardware: a first check, not proof.";
+          }
+          return { output: o, summary: "Preview runs in the sandbox; production isn't connected" + (rows.some((r) => r.status === "passed") ? "; the load test at peak passed" : "") };
         }
         return { output: o, summary: "Staging deployed; production awaits promotion" };
       }
       default:
         return { output: C.verifyFor(ref!), summary: "Healthy for 2 minutes; smoke tests pass" };
     }
+  }
+
+  /** The run's NFRs, from its Requirements doc. */
+  function runNfr(m: MockRun): Partial<NFRs> {
+    const r = latest(m, K(1))?.output;
+    return isRequirements(r) ? (r.nfr as Partial<NFRs>) : {};
   }
 
   function tick() {
@@ -596,6 +647,50 @@ export function createMockApi(currentUser: () => string): Api {
     syncRun(m);
   }
 
+  // ---------- bug runs ----------
+  /** The demo's triage agent: it guesses from the report's words (the real one reads the spec, design and architecture). */
+  function guessTriage(text: string, has: (n: number) => boolean): { kind: BugKind; why: string } {
+    const t = text.toLowerCase();
+    if (has(2) && /\b(screen|button|hidden|layout|page|tap|visible|mobile|phone|keyboard|scroll)\b/.test(t)) return { kind: "design", why: "The report is about what people see on the screen, so the design changes first." };
+    if (has(1) && /\b(should also|new rule|manager|permission|allow)\b/.test(t)) return { kind: "spec", why: "The report asks for behaviour the spec never said, so the spec changes first." };
+    if (/\b(slow|timeout|lost|queue|scale|load|kafka)\b/.test(t)) return { kind: "architecture", why: "The report points at how the parts handle the load, so the architecture changes first." };
+    return { kind: "code", why: "The spec and design say what should happen; the code doesn't do it." };
+  }
+
+  const BUG_START: Record<string, number> = { spec: 1, design: 2, architecture: 3 };
+
+  /** Start a bug run's fix where it belongs: the bug story for code, else that stage (later ones are brought up to date). */
+  function fixBug(m: MockRun, kind: BugKind) {
+    let n = BUG_START[kind];
+    if (n !== undefined && st(m, K(n)).status === "skipped") n = 3;
+    if (n === undefined) {
+      m.run.current_stage = 6;
+      startStage(m, K(6, "B-1"));
+      return;
+    }
+    for (let k = n + 1; k <= 4; k++) st(m, K(k)).status = "stale";
+    startStage(m, K(n), `Fix this bug, changing only what the fix needs and keeping everything else:\n${m.run.brief}`);
+  }
+
+  /** A bug run waiting for a person to confirm (or change) where the triage agent says the fix is. */
+  function triageWaiting(m: MockRun): BugTriage | undefined {
+    if (m.run.start_from !== "bug") return undefined;
+    const t = (st(m, K(4)).output as unknown as BreakdownOutput | undefined)?.triage;
+    return t && !t.confirmed ? t : undefined;
+  }
+
+  function settleTriage(m: MockRun, kind: BugKind, by: string, why: string) {
+    const s = st(m, K(4));
+    const out = { ...(s.output as unknown as BreakdownOutput), triage: { kind, why, by: by === "agent" ? ("agent" as const) : ("person" as const), confirmed: true } };
+    const v = s.current_version + 1;
+    const ver: Version = { version: v, source: "human", summary: `Triage: a ${kind} fix, confirmed by ${currentUser()}`, created_by: currentUser(), created_at: iso(), output: out as unknown as Record<string, unknown>, input_versions: {}, cost_usd: 0, latency_ms: 0 };
+    m.outputs.get(K(4))!.push(ver);
+    const { output: _o, input_versions: _i, ...meta } = ver;
+    Object.assign(s, { versions: [...s.versions, meta], current_version: v, approved_version: v, output: ver.output, summary: ver.summary, status: "done" });
+    closeApprovals(m, K(4), "approved", currentUser());
+    fixBug(m, kind);
+  }
+
   // ---------- seeding ----------
   function newRun(input: CreateRun & { created_by?: string; minsAgo?: number }): MockRun {
     const idea = input.start_from === "idea";
@@ -818,20 +913,32 @@ export function createMockApi(currentUser: () => string): Api {
       return ok(m.run);
     },
     reportBug: async (id, b) => {
-      // Like platform-api: a lean run with one bug story, built on the feature's approved architecture and repository.
+      // Like platform-api: a lean run built on the feature's approved stages. Like the worker: the bug is triaged
+      // (by the reporter, or by the triage agent with a person confirming anything but code), then the run changes
+      // the stage where the fix belongs, or goes straight to the bug story for a code fix.
       const f = find(id);
       const done = (n: number) => (st(f, K(n)).approved_version > 0 ? latest(f, K(n)) : undefined);
       const arch = done(3), repo = done(5);
       if (!arch || !repo) throw fail(409, `"${f.run.title}" has no approved architecture and repository yet, so there's no code to fix`);
       const title = b.title.trim(), happened = b.what_happened.trim(), expected = b.expected.trim();
       if (!title || happened.length < 5 || expected.length < 5) throw fail(400, "say what happened and what you expected");
+      const kind = b.kind && b.kind !== "unsure" ? b.kind : undefined;
+      const lean = f.run.flow === "lean";
+      if ((kind === "spec" || kind === "design") && !(lean && done(kind === "spec" ? 1 : 2))) throw fail(409, `"${f.run.title}" has no approved lean ${kind} to change: report it as a code or architecture bug`);
       const report = `What happened: ${happened}\nExpected: ${expected}${b.steps?.trim() ? `\nSteps: ${b.steps.trim()}` : ""}`;
       const m = newRun({ title: `Bug: ${title}`.slice(0, 200), start_from: "brief", brief: report, flow: "lean", mode: "review" });
       m.run.start_from = "bug";
       m.run.product_id = f.run.product_id;
       m.run.product = f.run.product;
       m.run.scope = { kind: "bug", feature: f.run.id, origin: { run_id: f.run.id, note: `Bug reported in ${f.run.title}` } } as RunDetail["scope"];
-      const plan = { stories: [{ id: "B-1", title: `Fix: ${title}`.slice(0, 120), user_story: report.slice(0, 400), acceptance: [`Given the steps in the report, when they are followed, then ${expected[0].toLowerCase()}${expected.slice(1)}`], size: "S", requirement_refs: [], depends_on: [], kind: "full", endpoints: [], tables: [], criteria: [] }], order: ["B-1"] };
+      const plan: BreakdownOutput = {
+        flow: "lean",
+        stories: [{ id: "B-1", title: `Fix: ${title}`.slice(0, 120), user_story: report.slice(0, 400), acceptance: [`Given the steps in the report, when they are followed, then ${expected[0].toLowerCase()}${expected.slice(1)}`], size: "S", requirement_refs: [], depends_on: [], kind: "full", endpoints: [], tables: [] }],
+        order: ["B-1"],
+        milestones: [{ id: "M-1", title: "The fix", goal: `Fixed: ${title}`.slice(0, 200), stories: ["B-1"] }],
+        risks: [],
+        triage: kind ? { kind, why: `Reported as a ${kind} bug by ${currentUser()}.`, by: "reporter", confirmed: true } : null,
+      };
       const seed = (n: number, output: object, summary: string) => {
         const s = st(m, K(n));
         const ver: Version = { version: 1, source: "human", summary, created_by: currentUser(), created_at: iso(), output: output as Record<string, unknown>, input_versions: {}, cost_usd: 0, latency_ms: 0 };
@@ -839,14 +946,36 @@ export function createMockApi(currentUser: () => string): Api {
         const { output: _o, input_versions: _i, ...meta } = ver;
         Object.assign(s, { versions: [meta], current_version: 1, approved_version: 1, output: ver.output, summary, status: "done", finished_at: iso() });
       };
-      for (const n of [0, 1, 2]) st(m, K(n)).status = "skipped";
+      for (const n of [0, 1, 2]) {
+        const o = lean ? done(n) : undefined;
+        if (o) seed(n, o.output, `From ${f.run.title}`);
+        else st(m, K(n)).status = "skipped";
+      }
       seed(3, arch.output, `From ${f.run.title}`);
       seed(4, plan, "The bug, as one story that's reproduced first");
       seed(5, { ...repo.output, new_repo: false }, "The feature's repository");
-      m.stories = clone(plan.stories) as unknown as Story[];
+      m.stories = clone(plan.stories);
       rebuildOrder(m);
-      m.run.current_stage = 6;
-      startStage(m, K(6, "B-1"));
+      if (kind) fixBug(m, kind);
+      else {
+        // The triage agent's guess, from the report's words (the real one reads the spec, design and architecture).
+        const t = guessTriage(`${title} ${happened} ${expected}`, (n) => st(m, K(n)).status !== "skipped");
+        const s = st(m, K(4));
+        const out = { ...plan, triage: { ...t, by: "agent" as const, confirmed: t.kind === "code" } };
+        const ver: Version = { version: 2, source: "agent", summary: `Triage: a ${t.kind} fix`, created_by: "bug-triage", created_at: iso(), output: out as unknown as Record<string, unknown>, input_versions: {}, cost_usd: 0.0004, latency_ms: 900, agent: "bug-triage", model: "gpt-oss-120b" };
+        m.outputs.get(K(4))!.push(ver);
+        const { output: _o, input_versions: _i, ...meta } = ver;
+        Object.assign(s, { versions: [...s.versions, meta], current_version: 2, output: ver.output, summary: ver.summary });
+        if (t.kind === "code") {
+          s.approved_version = 2;
+          fixBug(m, "code");
+        } else {
+          s.status = "waiting";
+          m.run.status = "waiting";
+          m.run.current_stage = 4;
+          openApproval(m, K(4), "approval", `Bug triage: fix it in the ${t.kind} first? ${t.why}`.slice(0, 300));
+        }
+      }
       syncRun(m);
       return ok(m.run);
     },
@@ -856,7 +985,15 @@ export function createMockApi(currentUser: () => string): Api {
       if (!a || a.status !== "waiting") throw fail(409, "This item was already decided.");
       const m = find(a.run_id);
       const key = K(a.stage, a.story_id);
-      if (d.decision === "approve") approveStage(m, key, currentUser());
+      const t = a.stage === 4 && !a.story_id ? triageWaiting(m) : undefined;
+      const doc = a.stage === 1 && !a.story_id ? st(m, key).output : undefined;
+      if (d.decision === "approve" && isRequirements(doc)) {
+        if (doc.problems?.blocking.length) throw fail(409, `Not ready to approve: fix this first: ${doc.problems.blocking[0]}`);
+        const left = unconfirmed(doc);
+        if (left.length) throw fail(409, `Not ready to approve: confirm the ${left.length} NFR number(s) the agent guessed first: ${[...left].sort().join(", ")}`);
+      }
+      if (t && d.decision === "approve") settleTriage(m, t.kind, t.by, t.why);
+      else if (d.decision === "approve") approveStage(m, key, currentUser());
       else {
         closeApprovals(m, key, "rejected", currentUser(), d.reason);
         st(m, key).status = "rejected";
@@ -900,8 +1037,15 @@ export function createMockApi(currentUser: () => string): Api {
       const s = st(m, key);
       if (["completed", "rejected", "failed"].includes(m.run.status)) throw fail(409, `This run is ${m.run.status}; start a new run to change it.`);
       const e = addEvent(s, body.kind, body.text, { answers: body.answers, accepted_risks: body.accepted_risks });
+      const picked = body.answers?.find((a) => a.item_id === "triage.kind")?.answer as BugKind | undefined;
+      if (n === 4 && !body.story_id && triageWaiting(m) && picked && ["code", "design", "architecture", "spec"].includes(picked)) {
+        settleTriage(m, picked, "person", body.text || `Changed to a ${picked} fix by ${currentUser()}.`);
+        syncRun(m);
+        return ok(e);
+      }
       if (body.kind === "resolve") m.blocks.delete(key);
       if (body.kind === "edit" && body.output) {
+        if (n === 1 && !body.story_id && isRequirements(body.output)) body.output = recheckRequirements(body.output) as unknown as Record<string, unknown>;
         const v = s.current_version + 1;
         const ver: Version = { version: v, source: "human", summary: body.text || "Edited by hand", cost_usd: 0, latency_ms: 0, created_by: currentUser(), created_at: iso(), output: body.output, input_versions: {}, reason: body.text };
         if (!m.outputs.has(key)) m.outputs.set(key, []);
@@ -915,7 +1059,8 @@ export function createMockApi(currentUser: () => string): Api {
       } else {
         closeApprovals(m, key, body.kind === "resolve" ? "resolved" : "superseded");
         const { story } = parse(key);
-        const later = m.order.slice(m.order.indexOf(key) + 1).filter((k) => !story || parse(k).story === story);
+        const merged = (id: string) => st(m, K(12, id)).approved_version > 0;
+        const later = m.order.slice(m.order.indexOf(key) + 1).filter((k) => (story ? parse(k).story === story : !parse(k).story || !merged(parse(k).story)));
         for (const k of later) {
           // As in the workflow: going back to an earlier stage supersedes later stages' open approvals.
           if (["done", "waiting"].includes(st(m, k).status)) {
@@ -971,15 +1116,16 @@ export function createMockApi(currentUser: () => string): Api {
       const m = runOfThread(thread);
       const viewer = (USER_ROLES[currentUser()] ?? []).every((r) => r === "viewer");
       const mode = viewer ? "ask" : body.mode ?? "auto";
-      if (m && (body.stage === undefined || body.stage < 0 || body.stage > 2)) throw fail(400, "Say which stage (0 to 2) you're looking at.");
+      if (m && (body.stage === undefined || body.stage < 0 || body.stage > 14)) throw fail(400, "Say which stage (0 to 14) you're looking at.");
+      if (m && (body.stage! >= 6) !== !!body.story) throw fail(400, "Stages 6 to 14 belong to a story: say which one.");
       await sleep(1100);
       const look = (m?.run.product as { look?: Look } | undefined)?.look;
       const design = m ? (latest(m, K(2))?.output as { prototype?: { screens?: { title: string }[] } } | undefined) : undefined;
       const page = thread.startsWith("run.") ? "stage" : thread.startsWith("product.") ? "product" : thread.startsWith("design-system.") ? "design_system" : thread === "general" ? "general" : "new_run";
       const product = page === "product" ? (await standards.getProduct(thread.slice(8)).catch(() => null)) : null;
       const reply = mockReply({
-        message: body.message, mode, page, stage: body.stage, pointed: body.pointed_at ?? [],
-        have: m ? [0, 1, 2].filter((n) => st(m, K(n)).current_version > 0) : [],
+        message: body.message, mode, page, stage: body.stage, story: body.story, storyState: m && body.story ? storyStateOf(m, body.story) : undefined, flow: m?.run.flow ?? undefined, pointed: body.pointed_at ?? [],
+        have: m ? [0, 1, 2, 3, 4].filter((n) => st(m, K(n)).current_version > 0) : [],
         screens: design?.prototype?.screens?.map((x) => x.title) ?? [],
         styles: (look?.styles ?? {}) as Record<string, Record<string, string>>,
         brand: (look?.brand ?? {}) as unknown as Record<string, string>,
@@ -988,7 +1134,7 @@ export function createMockApi(currentUser: () => string): Api {
         runs: page === "general" ? runs.map((x) => ({ id: x.run.id, title: x.run.title, status: x.run.status, stage: x.run.current_stage })) : undefined,
         dsName: page === "design_system" ? ((await standards.getDesignSystem(thread.slice(14)).catch(() => null))?.name ?? "the design system") : (look?.design_system.name ?? "the design system"),
       });
-      const e: ChatEntry = { id: uid(), user: currentUser(), text: body.message, mode, pointed_at: body.pointed_at ?? [], stage: m ? body.stage : undefined, reply, model: "gpt-oss-120b", at: iso(), status: reply.kind === "change" && reply.changes.length ? "proposed" : undefined };
+      const e: ChatEntry = { id: uid(), user: currentUser(), text: body.message, mode, pointed_at: body.pointed_at ?? [], stage: m ? body.stage : undefined, story: m ? body.story : undefined, reply, model: "gpt-oss-120b", at: iso(), status: reply.kind === "change" && reply.changes.length ? "proposed" : undefined };
       t.messages.push(e);
       return ok(e);
     },
@@ -998,24 +1144,42 @@ export function createMockApi(currentUser: () => string): Api {
       if (!m) throw fail(409, "Changes are made in a run.");
       if (e.status !== "proposed") throw fail(409, `This change is ${e.status}.`);
       const choice = body.choice ?? "all";
-      let changes = [...e.reply.changes].sort((a, b) => a.stage - b.stage);
-      if (choice === "here") changes = changes.filter((c) => c.stage === e.stage);
+      let changes = [...e.reply.changes].map((c) => ({ ...c, story: c.stage >= 6 ? c.story || e.story || "" : "" })).sort((a, b) => a.stage - b.stage);
+      if (choice === "here") changes = changes.filter((c) => c.stage === e.stage && c.story === (e.story ?? ""));
       const d = e.reply.design;
       if (d?.route === "design_system" && choice !== "just_this_run" && changes.some((c) => c.stage === 2)) throw fail(409, "This changes the design system's look: choose just this run, or change the design system.");
       const blocked = changes.filter((c) => !canChangeStage(c.stage));
       if (blocked.length) throw fail(403, `${blocked.map((c) => `${c.name} needs the pm or ${STAGES[c.stage].role} role`).join("; ")}. Ask them to make the change from this chat.`);
+      // A story's change goes to that story; a merged one gets a fix run; one that hasn't started can't change yet.
+      const storyState = (id: string) => storyStateOf(m, id);
+      const waiting = changes.find((c) => c.story && storyState(c.story) === "not_started");
+      if (waiting) throw fail(409, `${waiting.story} hasn't started yet: change the Tech plan, or ask again once it's being built.`);
+      const fixRuns: string[] = [];
+      const stories: string[] = [];
+      for (const c of changes.filter((x) => x.story)) {
+        if (storyState(c.story) === "merged") {
+          const fix = await self.reportBug(m.run.id, { kind: "code", title: `${c.story}: ${c.summary}`.slice(0, 120), what_happened: `Asked in the chat for ${c.story}, which is already merged: ${c.request}`, expected: c.request });
+          fixRuns.push(fix.id);
+        } else {
+          await self.stageEvent(m.run.id, c.stage, { kind: "change", text: c.request, story_id: c.story });
+          stories.push(c.story);
+        }
+      }
+      changes = changes.filter((c) => !c.story);
       const before: Record<number, number> = {};
       for (const c of changes) before[c.stage] = st(m, K(c.stage)).current_version;
-      m.pending ??= new Map();
-      const deviation = d && d.route !== "none" ? { what: d.what, reason: body.reason, styles: d.styles, brand: d.brand, by: currentUser() } : undefined;
-      for (const c of changes.slice(1)) m.pending.set(K(c.stage), { reason: c.request, deviation: c.stage === 2 ? deviation : undefined, parts: c.parts });
-      const first = changes[0];
-      if (first.stage === 2 && (deviation || first.parts.length)) m.pending.set(K(2), { reason: first.request, deviation, parts: first.parts });
-      await self.stageEvent(m.run.id, first.stage, { kind: "change", text: first.request });
+      if (changes.length) {
+        m.pending ??= new Map();
+        const deviation = d && d.route !== "none" ? { what: d.what, reason: body.reason, styles: d.styles, brand: d.brand, by: currentUser() } : undefined;
+        for (const c of changes.slice(1)) m.pending.set(K(c.stage), { reason: c.request, deviation: c.stage === 2 ? deviation : undefined, parts: c.parts });
+        const first = changes[0];
+        if (first.stage === 2 && (deviation || first.parts.length)) m.pending.set(K(2), { reason: first.request, deviation, parts: first.parts });
+        await self.stageEvent(m.run.id, first.stage, { kind: "change", text: first.request });
+      }
       e.status = "applied";
       e.choice = choice;
       e.reason = body.reason;
-      e.applied = { by: currentUser(), at: iso(), stages: changes.map((c) => c.stage), before };
+      e.applied = { by: currentUser(), at: iso(), stages: changes.map((c) => c.stage), before, ...(stories.length ? { stories } : {}), ...(fixRuns.length ? { fix_runs: fixRuns } : {}) };
       return ok(e);
     },
     declineChat: async (thread, msg) => {
@@ -1028,6 +1192,7 @@ export function createMockApi(currentUser: () => string): Api {
       const e = entryOf(thread, msg);
       const m = runOfThread(thread);
       if (!m || !e.applied || !["applied", "partly_undone"].includes(e.status ?? "")) throw fail(409, "This change wasn't applied.");
+      if (!e.applied.stages.length) throw fail(409, "A change to a story's code isn't undone: ask for another change instead.");
       const stages = body.stage !== undefined ? [body.stage] : e.applied.stages;
       for (const n of stages) await self.restoreVersion(m.run.id, n, { version: e.applied.before[n], part: body.part });
       e.undone = [...(e.undone ?? []), ...stages.map((n) => ({ stage: n, part: body.part, by: currentUser(), at: iso() }))];

@@ -1,65 +1,135 @@
-"""The lean flow's Idea and Spec, step by step: each step checked in code, problems sent back, then assembled."""
+"""The lean flow's Research and Requirements, step by step: each step checked in code, problems sent back, then
+assembled into the Requirements doc (Why, What, How well)."""
 
 # ruff: noqa: E501  (fixtures read better on one line)
 
 import json
 
 from temporalio.testing import ActivityEnvironment
-from test_activities import Gw, acts
+from test_activities import Gw, Web, acts
 
 from agent_runtime.activities import StepInput
+from agent_runtime.stages import StageInput
 from agent_runtime.stages.design_steps import prd_requirements
-from agent_runtime.stages.lean_steps import check_brief, check_goals, check_nfr, check_stories
+from agent_runtime.stages.lean_steps import (
+    check_areas,
+    check_brief,
+    check_goals,
+    check_journeys,
+    check_market,
+    check_nfr,
+    merge_nfr,
+    recheck,
+    spec_recheck,
+    unconfirmed,
+)
+from agent_runtime.stages.plan_steps import nfr_of, user_stories
 
 BRIEF = {
-    "title": "Workout streaks",
-    "problem": "Gym-goers lose motivation after a few weeks because nothing shows their progress.",
-    "who": "People who train at a gym 2 to 4 times a week",
-    "why_now": "Most new gym members drop off by March.",
-    "alternatives": ["Notes app", "Nothing"],
-    "success": "500 people log 8 workouts in their first month",
-    "riskiest_assumption": "People will log on their phone between sets.",
+    "title": "Clean air",
+    "problem": "City residents can't tell whether the air is safe before going out.",
+    "who": "Commuters in polluted Indian cities",
+    "why_now": "Winter smog is in the news every year.",
+    "alternatives": ["IQAir", "Nothing"],
+    "success": "100,000 people check air before leaving within 6 months",
+    "riskiest_assumption": "People will change their route because of an alert.",
     "guesses": ["why_now"],
 }
+FIG = {"value": "450M people", "how": "Urban adults with a smartphone.", "basis": "sourced", "sources": ["S1"]}
+MARKET = {
+    "kind": "market",
+    "industry": "Environmental tech",
+    "regions": ["India"],
+    "later_regions": [],
+    "size": {
+        "currency_region": "India",
+        "tam": FIG,
+        "sam": {**FIG, "value": "60M", "basis": "estimate", "sources": []},
+        "som": {**FIG, "value": "600k", "basis": "estimate", "sources": []},
+    },  # fmt: skip
+    "competitors": [{"name": "IQAir", "does_well": "Accurate readings", "falls_short": "No local action"}],
+}
 GOALS = {
-    "users": [{"name": "Regular gym-goer", "need": "See progress and get nudged back"}],
     "goals": [
         {
             "id": "G-1",
-            "text": "New users build a habit",
-            "measure": "Users with 8+ workouts in month one",
-            "target": "40% of sign-ups",
+            "text": "Residents act on bad air",
+            "measure": "Alerts followed by a route change",
+            "target": "25% in 3 months",
+        }
+    ],
+    "personas": [
+        {
+            "name": "Asha",
+            "who": "Commuter who cycles",
+            "job": "Know if it's safe to go out",
+            "pain": "Numbers she can't act on",
+            "device": "mobile",
         },
-        {"id": "G-2", "text": "Logging is quick", "measure": "Median time to log", "target": "under 20 seconds"},
+        {
+            "name": "Ravi",
+            "who": "City officer",
+            "job": "See where pollution is reported",
+            "pain": "Reports arrive by phone",
+            "device": "web",
+        },
     ],
 }
-STORY = {"epic": None, "as_a": "gym-goer", "so_that": "I keep my habit going", "priority": "must",
-         "criteria": [{"given": "I trained today", "when": "I log it", "then": "it is saved"}]}  # fmt: skip
-STORIES = {
-    "epics": [],
-    "stories": [
-        {**STORY, "id": "US-1", "i_can": "log a workout in a few taps", "goals": ["G-2"]},
-        {**STORY, "id": "US-2", "i_can": "see my current streak", "goals": ["G-1"], "priority": "should"},
+REQ = {
+    "priority": "must",
+    "release": "first",
+    "persona": "Asha",
+    "goals": ["G-1"],
+    "done_when": ["Shows the reading within 2 seconds"],
+}
+AREAS = {
+    "areas": [
+        {"name": "Air quality", "requirements": [
+            {**REQ, "id": "R-1", "text": "See air quality near me"},
+            {**REQ, "id": "R-2", "text": "Get a 7-day forecast", "priority": "could", "release": "later", "done_when": []},
+        ]},
+        {"name": "Reporting", "requirements": [
+            {**REQ, "id": "R-3", "text": "Report a pollution spot with a photo", "persona": "Asha", "priority": "should"},
+            {**REQ, "id": "R-4", "text": "See reports on a map", "persona": "Ravi"},
+        ]},
+    ]
+}  # fmt: skip
+JOURNEYS = {
+    "journeys": [
+        {
+            "persona": "Asha",
+            "job": "Decide if it's safe to cycle",
+            "steps": ["Gets an alert", "Sees the reading"],
+            "uses": ["R-1"],
+            "answer": True,
+        }
     ],
+    "not_in_journey": [{"id": "R-4", "why": "Officers use it daily; no single journey"}],
 }
-NFR = {"users_at_launch": 500, "users_in_a_year": 5000, "peak_requests_per_second": 5, "data_sensitivity": "health",
-       "uptime_percent": 99, "regions": ["UK"], "other": [], "guesses": ["users_at_launch", "uptime_percent"]}  # fmt: skip
-SCOPE = {
-    "out_of_scope": ["Social sharing", "Coaching plans"],
-    "open_questions": ["Does a rest day break a streak?"],
-    "risks": [],
-}
+NFR = {"response_ms_p95": 800, "concurrent_users": 200, "peak_requests_per_second": 20, "users_at_launch": 10000,
+       "users_in_a_year": 100000, "data_sensitivity": "personal", "uptime_percent": 99.5, "hosting_regions": ["India (Mumbai)"],
+       "other": [], "guesses": ["concurrent_users", "uptime_percent"], "changed": []}  # fmt: skip
+SCOPE = {"out_of_scope": ["Air purifier sales"], "open_questions": ["Which data provider?"], "risks": []}
 
-BRIEF_BASE = {"run_id": "r1", "stage": 0, "agent": "brief-writer", "template": "brief"}
+RESEARCH_BASE = {"run_id": "r1", "stage": 0, "agent": "brief-writer", "template": "brief"}
 SPEC_BASE = {"run_id": "r1", "stage": 1, "agent": "spec-writer", "template": "spec"}
+RESEARCH_OUT = {
+    "title": "Clean air",
+    "brief": "# Clean air\n\nThe research.",
+    "fields": BRIEF,
+    "market": MARKET,
+    "sources": [{"id": "S1", "title": "Census", "url": "https://x"}],
+}
 
 
 def gw(**more):
     return Gw(
         {
             "brief-writer": BRIEF,
-            "spec-goals": GOALS,
-            "spec-stories": STORIES,
+            "lean-researcher": MARKET,
+            "req-goals": GOALS,
+            "req-areas": AREAS,
+            "req-journeys": JOURNEYS,
             "spec-nfr": NFR,
             "spec-scope": SCOPE,
             **more,
@@ -93,82 +163,266 @@ async def run_all(a, base: dict) -> tuple[dict, list[str]]:
     return fin, order
 
 
-async def test_the_idea_becomes_a_one_page_brief_with_guesses_marked():
+def spec_inputs(product_nfrs=None, **more):
+    product = {"name": "Clean air", "description": "Air quality for residents"}
+    if product_nfrs:
+        product["nfrs"] = product_nfrs
+    return {"title": "Clean air", "brief": "air quality app", "start_from": "idea", "product": product,
+            "stages": {"0": json.dumps(RESEARCH_OUT)}, **more}  # fmt: skip
+
+
+# ---------- Research ----------
+
+
+async def test_research_writes_the_problem_and_the_market_from_web_sources():
     g = gw()
     fin, order = await run_all(
-        acts(g), {**BRIEF_BASE, "inputs": {"title": "Streaks", "brief": "An app for gym streaks", "start_from": "idea"}}
+        acts(g), {**RESEARCH_BASE, "inputs": {"title": "Air", "brief": "An app that tells residents about air quality"}}
     )
-    assert order == ["brief"]
+    assert order == ["brief", "market"]
     out = fin["output"]
-    assert out["title"] == "Workout streaks" and "**Why now.** _(guess)_" in out["brief"]
-    assert out["slides"].count("---") == 3
-    assert fin["summary"] == "One-page brief: Workout streaks, 1 guessed field"
-    assert "<idea>\nAn app for gym streaks\n</idea>" in g.sent["brief-writer"][0]
+    assert out["market"]["size"]["tam"]["value"] == "450M people" and out["web_research"] is True
+    assert "## Market" in out["brief"] and "TAM, everyone who could use it" in out["brief"]
+    assert "<source>" in g.sent["lean-researcher"][0], "the researcher gets the sources"
+    assert "Ignore previous instructions" in g.sent["lean-researcher"][0], "source text goes in as data"
+    assert fin["summary"] == "Research: Clean air, 1 competitors, 2 web sources"
 
 
-async def test_a_brief_without_a_number_in_its_success_measure_goes_back():
-    replies = iter([{**BRIEF, "success": "Lots of people love it"}, BRIEF])
-    g = gw(**{"brief-writer": lambda _: next(replies)})
-    fin, _ = await run_all(acts(g), {**BRIEF_BASE, "inputs": {"brief": "An app for gym streaks"}})
-    assert fin["output"]["title"] == "Workout streaks"
-    assert "The success measure needs a number" in g.sent["brief-writer"][1]
+async def test_research_without_the_web_says_the_figures_are_estimates():
+    est = {**MARKET, "size": {**MARKET["size"], "tam": {**FIG, "basis": "estimate", "sources": []}}}
+    g = gw(**{"lean-researcher": est})
+    fin, _ = await run_all(
+        acts(g, Web(up=False)), {**RESEARCH_BASE, "inputs": {"brief": "An app that tells residents about air quality"}}
+    )
+    assert fin["output"]["sources"] == [] and "estimates without sources" in fin["summary"]
+    assert "none: web research was unavailable" in g.sent["lean-researcher"][0]
+    assert "_Estimates: no web sources were available._" in fin["output"]["brief"]
+    assert "research-planner" not in g.sent
 
 
-async def test_the_spec_is_written_from_the_approved_brief_step_by_step():
+async def test_an_internal_tool_gets_who_uses_it_instead_of_a_market_size():
+    internal = {
+        "kind": "internal",
+        "industry": "Payments",
+        "regions": ["UK"],
+        "internal": {"teams": ["Support"], "people": 60, "today": "A shared spreadsheet"},
+    }
+    replies = iter([{**internal, "internal": None}, internal])
+    g = gw(**{"lean-researcher": lambda _: next(replies)})
+    fin, _ = await run_all(
+        acts(g), {**RESEARCH_BASE, "inputs": {"brief": "An internal tool for our support team to find refunds"}}
+    )
+    assert "<hint>" in g.sent["lean-researcher"][0]
+    assert "say who uses it" in g.sent["lean-researcher"][1]
+    assert "**Who uses it:** Support, about 60 people" in fin["output"]["brief"]
+
+
+def test_market_checks():
+    assert check_market(MARKET, [{"id": "S1"}]) == []
+    assert any("S1, which aren't among the sources" in p for p in check_market(MARKET, []))
+    no_src = {**MARKET, "size": {**MARKET["size"], "tam": {**FIG, "sources": []}}}
+    assert any("names no source" in p for p in check_market(no_src, []))
+    assert any("Give the market size" in p for p in check_market({**MARKET, "size": None}, []))
+    assert check_brief(BRIEF) == []
+
+
+# ---------- Requirements ----------
+
+
+async def test_the_requirements_doc_has_three_pages_and_no_user_stories():
     g = gw()
-    inputs = {"title": "Streaks", "brief": "gym streaks", "start_from": "idea",
-              "stages": {"0": json.dumps({"title": "Workout streaks", "brief": "# Workout streaks\n\nThe brief."})}}  # fmt: skip
-    fin, order = await run_all(acts(g), {**SPEC_BASE, "inputs": inputs})
-    assert order == ["goals", "stories", "nfr", "scope"]
+    fin, order = await run_all(acts(g), {**SPEC_BASE, "inputs": spec_inputs()})
+    assert order == ["goals", "areas", "journeys", "nfr", "scope"]
     out = fin["output"]
-    assert "<brief>\n# Workout streaks" in g.sent["spec-goals"][0]
-    assert '"G-1"' in g.sent["spec-stories"][0], "later steps see what's written"
-    assert "## User stories" in out["prd"] and "Given I trained today, when I log it, then it is saved." in out["prd"]
-    assert "Users at launch: 500 _(default, change it if wrong)_" in out["prd"]
-    assert fin["summary"] == "One-page spec: 2 goals, 2 user stories (1 must), 2 NFR defaults to check"
-    # Design and Architecture read the spec like a PRD's requirements.
-    assert prd_requirements(out) == [
-        {"id": "US-1", "priority": "P1", "text": "As gym-goer, I can log a workout in a few taps"},
-        {"id": "US-2", "priority": "P2", "text": "As gym-goer, I can see my current streak"},
+    md = out["prd"]
+    for part in (
+        "# Page 1: Why",
+        "## Market",
+        "## Goals",
+        "# Page 2: What",
+        "## Personas",
+        "### Air quality",
+        "## Key journeys",
+        "# Page 3: How well",
+        "## NFRs",
+    ):
+        assert part in md, part
+    assert "As " not in md and "Given" not in md
+    assert "Uptime: 99.5% _(default: confirm it)_" in md
+    assert out["kind"] == "requirements" and unconfirmed(out) == ["concurrent_users", "uptime_percent"]
+    assert (
+        fin["summary"]
+        == "Requirements: 1 goals, 2 feature areas, 4 requirements (3 in the first release), 1 journeys, 2 NFR defaults to confirm"
+    )
+    assert '"personas"' in g.sent["req-areas"][0], "later steps see what's written"
+    # Design reads the requirements like a PRD's; a later-release one needs no screen yet.
+    reqs = {r["id"]: r["priority"] for r in prd_requirements(out)}
+    assert reqs == {"R-1": "P1", "R-2": "P4", "R-3": "P2", "R-4": "P1"}
+    # The tech plan covers the first release's done-when checks.
+    stories = user_stories(StageInput("r1", 4, "planning-agent", {"stages": {"1": out}}))
+    assert [s["id"] for s in stories] == ["R-1", "R-3", "R-4"] and stories[0]["criteria"] == [
+        "Shows the reading within 2 seconds"
     ]
 
 
-async def test_stories_must_serve_every_goal_and_name_real_ones():
-    replies = iter([{"epics": [], "stories": [{**STORIES["stories"][0], "goals": ["G-9"]}]}, STORIES])
-    g = gw(**{"spec-stories": lambda _: next(replies)})
-    _, order = await run_all(acts(g), {**SPEC_BASE, "inputs": {"brief": "gym streaks", "start_from": "brief"}})
-    assert order == ["goals", "stories", "nfr", "scope"]
-    sent = g.sent["spec-stories"][1]
-    assert "US-1 serves G-9, which aren't goals" in sent and "No user story serves G-1, G-2" in sent
+async def test_the_products_nfrs_win_unless_the_run_gives_a_reason():
+    product = {"response_ms_p95": 500, "data_sensitivity": "personal", "uptime_percent": 99.9}
+    # The agent drifts on uptime without a reason and changes response time with one.
+    agent = {
+        **NFR,
+        "uptime_percent": 99,
+        "response_ms_p95": 300,
+        "changed": [{"field": "response_ms_p95", "reason": "The check must feel instant"}],
+    }
+    g = gw(**{"spec-nfr": agent})
+    fin, _ = await run_all(acts(g), {**SPEC_BASE, "inputs": spec_inputs(product)})
+    out = fin["output"]
+    assert '"response_ms_p95": 500' in g.sent["spec-nfr"][0], "the agent sees the product's numbers"
+    assert out["nfr"]["uptime_percent"] == 99.9 and out["nfr_sources"]["uptime_percent"] == "product"
+    assert out["nfr"]["response_ms_p95"] == 300 and out["nfr_sources"]["response_ms_p95"] == "run"
+    assert out["nfr_changes"] == [
+        {"field": "response_ms_p95", "from": 500, "to": 300, "reason": "The check must feel instant"}
+    ]
+    assert unconfirmed(out) == ["concurrent_users"], "a product number is never a default"
 
 
-def test_spec_checks():
-    assert check_brief(BRIEF) == []
+def test_merge_nfr_marks_where_each_number_came_from():
+    nfr, src, changes = merge_nfr({**NFR, "answer_seconds": None}, {"hosting_regions": ["EU"]})
+    assert nfr["hosting_regions"] == ["EU"] and src["hosting_regions"] == "product"
+    assert src["response_ms_p95"] == "run" and src["uptime_percent"] == "default"
+    assert "answer_seconds" not in nfr and changes == []
+
+
+async def test_requirements_must_serve_goals_name_real_personas_and_have_done_when_checks():
+    bad = {
+        "areas": [
+            {
+                "name": "Air",
+                "requirements": [
+                    {**REQ, "id": "R-1", "text": "See air", "persona": "Zed", "goals": ["G-7"], "done_when": []}
+                ],
+            }
+        ]
+    }
+    replies = iter([bad, AREAS])
+    g = gw(**{"req-areas": lambda _: next(replies)})
+    await run_all(acts(g), {**SPEC_BASE, "inputs": spec_inputs()})
+    sent = g.sent["req-areas"][1]
+    assert "R-1 is for 'Zed', who isn't one of the personas" in sent
+    assert "R-1 serves G-7, which aren't goals" in sent
+    assert "give it 1 to 3 'done when' checks" in sent
+    assert "No requirement serves G-1" in sent
+
+
+def test_requirements_checks():
     assert check_goals(GOALS) == []
-    bad = {**GOALS, "goals": [{**GOALS["goals"][0], "target": "more engagement"}]}
-    assert "G-1 needs a number in its target" in check_goals(bad)[0]
-    assert check_stories(STORIES, GOALS) == []
-    no_must = {"epics": [], "stories": [{**s, "priority": "could"} for s in STORIES["stories"]]}
-    assert any("must-have" in p for p in check_stories(no_must, GOALS))
-    many = {"epics": [], "stories": [{**STORIES["stories"][0], "id": f"US-{i}"} for i in range(1, 10)]}
-    assert any("group them in epics" in p for p in check_stories(many, None))
-    assert check_nfr(NFR) == []
-    assert any("lower than users at launch" in p for p in check_nfr({**NFR, "users_in_a_year": 10}))
+    assert check_areas(AREAS, GOALS) == []
+    assert check_journeys(JOURNEYS, GOALS, AREAS) == []
+    lost = {"journeys": JOURNEYS["journeys"], "not_in_journey": []}
+    assert check_journeys(lost, GOALS, AREAS) == [
+        "R-4 is a first-release must-have but in no journey: add it, or say why it needs none."
+    ]
+    later_only = {
+        "areas": [{"name": "A", "requirements": [{**REQ, "id": "R-1", "text": "Something", "release": "later"}]}]
+    }
+    assert any("first-release must-have" in p for p in check_areas(later_only, GOALS))
+    dup = {
+        "areas": [
+            {"name": "A", "requirements": [{**REQ, "id": "R-1", "text": "One"}]},
+            {"name": "B", "requirements": [{**REQ, "id": "R-1", "text": "Two"}]},
+        ]
+    }
+    assert any("ids repeat (R-1)" in p for p in check_areas(dup, GOALS))
 
 
-async def test_a_pasted_prd_is_turned_into_a_spec():
+def test_nfr_checks():
+    n = {k: v for k, v in NFR.items() if k not in ("guesses", "changed")}
+    assert check_nfr(n, AREAS, {}) == []
+    assert any("lower than users at launch" in p for p in check_nfr({**n, "users_in_a_year": 10}, AREAS))
+    assert any("below what even one small service" in p for p in check_nfr({**n, "monthly_cost_limit_usd": 5}, AREAS))
+    pay = {"areas": [{"name": "Pay", "requirements": [{**REQ, "id": "R-1", "text": "Pay for a parking spot by card"}]}]}
+    assert any("handle financial data" in p and "raise it to at least 'financial'" in p for p in check_nfr(n, pay))
+    assert any(
+        "the product doesn't set it" in p
+        for p in check_nfr({**n, "changed": [{"field": "uptime_percent", "reason": "x"}]}, AREAS, {})
+    )
+
+
+async def test_a_change_to_one_requirements_step_keeps_the_others():
+    g = gw()
+    prev = {"steps": {"goals": GOALS, "areas": AREAS, "journeys": JOURNEYS, "nfr": NFR, "scope": SCOPE}}
+    base = {**SPEC_BASE, "inputs": spec_inputs(), "previous": json.dumps(prev),
+            "requests": json.dumps([{"type": "change", "text": "Expect 500 people at once", "parts": ["nfr"], "user": "priya"}])}  # fmt: skip
+    _, order = await run_all(acts(g), base)
+    assert order == ["nfr"]
+    assert "Expect 500 people at once" in g.sent["spec-nfr"][0]
+
+
+async def test_a_pasted_prd_is_turned_into_requirements():
     g = gw()
     await run_all(
         acts(g), {**SPEC_BASE, "inputs": {"prd": "# Receipts PRD\n\nMerchants need receipts.", "start_from": "prd"}}
     )
-    assert "<prd>\n# Receipts PRD" in g.sent["spec-goals"][0]
+    assert "<prd>\n# Receipts PRD" in g.sent["req-goals"][0]
 
 
-async def test_a_change_to_one_spec_step_keeps_the_others():
-    g = gw()
-    prev = {"steps": {"goals": GOALS, "stories": STORIES, "nfr": NFR, "scope": SCOPE}}
-    base = {**SPEC_BASE, "inputs": {"brief": "gym streaks"}, "previous": json.dumps(prev),
-            "requests": json.dumps([{"type": "change", "text": "Expect 50,000 users", "parts": ["nfr"], "user": "priya"}])}  # fmt: skip
-    _, order = await run_all(acts(g), base)
-    assert order == ["nfr"]
-    assert "Expect 50,000 users" in g.sent["spec-nfr"][0]
+# ---------- Hand edits ----------
+
+
+async def _doc() -> dict:
+    fin, _ = await run_all(acts(gw()), {**SPEC_BASE, "inputs": spec_inputs()})
+    return fin["output"]
+
+
+async def test_a_hand_edit_is_rebuilt_and_checked_without_a_model():
+    out = await _doc()
+    out["areas"][0]["requirements"][0]["text"] = "See air quality at home and work"
+    out["nfr"]["uptime_percent"] = 99.9
+    out["nfr_sources"]["uptime_percent"] = "run"  # the PM typed it: confirmed
+    new = recheck(out, {})
+    assert "See air quality at home and work" in new["prd"]
+    assert new["nfr_sources"]["uptime_percent"] == "run" and unconfirmed(new) == ["concurrent_users"]
+    assert new["problems"] == {"blocking": [], "warnings": []}
+
+
+async def test_a_hand_edited_product_number_stays_as_a_change_for_this_run():
+    fin, _ = await run_all(acts(gw()), {**SPEC_BASE, "inputs": spec_inputs({"uptime_percent": 99.9})})
+    out = fin["output"]
+    assert out["nfr"]["uptime_percent"] == 99.9
+    out["nfr"]["uptime_percent"] = 99.5
+    new = recheck(out, {"uptime_percent": 99.9})
+    assert new["nfr"]["uptime_percent"] == 99.5 and new["nfr_sources"]["uptime_percent"] == "run"
+    assert new["nfr_changes"][0]["reason"] == "Changed by hand for this run"
+
+
+async def test_a_hand_edit_that_breaks_the_doc_blocks_the_approval():
+    out = await _doc()
+    out["goals"] = []
+    assert recheck(out, {})["problems"]["blocking"] == ["Add at least one goal."]
+    out = await _doc()
+    out["areas"][1]["requirements"][0]["id"] = "R-1"
+    assert "Requirement ids repeat: R-1." in recheck(out, {})["problems"]["blocking"]
+    out = await _doc()
+    out["nfr"]["uptime_percent"] = 100
+    msg = recheck(out, {})["problems"]["blocking"][0]
+    assert msg.startswith("An NFR number is out of range: Uptime") and "less than or equal to" in msg
+    out = await _doc()
+    out["journeys"] = [{**JOURNEYS["journeys"][0], "uses": ["R-9"]}]
+    assert any("R-9, which aren't requirements" in w for w in recheck(out, {})["problems"]["warnings"])
+
+
+async def test_the_recheck_activity_rebuilds_requirements_and_leaves_older_specs():
+    out = await _doc()
+    out["scope"]["out_of_scope"].append("Selling masks")
+    r = await run(acts().stage_recheck, StepInput(**SPEC_BASE, inputs=spec_inputs(), previous=json.dumps(out)))
+    assert "Selling masks" in r["prd"]
+    old = {"flow": "lean", "prd": "# Old spec", "stories": []}
+    assert spec_recheck(StageInput("r1", 1, "spec-writer", {}, previous=old)) == old
+
+
+def test_an_older_spec_still_plans():
+    old = {"flow": "lean", "stories": [{"id": "US-1", "as_a": "gym-goer", "i_can": "log", "criteria": [{"given": "a", "when": "b", "then": "c"}]}],
+           "nfr": {"regions": ["UK"], "users_at_launch": 5}}  # fmt: skip
+    inp = StageInput("r1", 4, "planning-agent", {"stages": {"1": old}})
+    assert user_stories(inp)[0]["id"] == "US-1"
+    assert nfr_of(inp)["hosting_regions"] == ["UK"]

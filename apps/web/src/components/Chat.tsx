@@ -11,7 +11,7 @@ import { newRunLink } from "../newRunLink";
 import { useSession } from "../session";
 import { useToast } from "../toast";
 import { Avatar, ErrorBox } from "./ui";
-import { chatKey, STAGE_LABEL, useChat, useChatSend } from "./chatHooks";
+import { chatKey, stageLabel, useChat, useChatSend } from "./chatHooks";
 
 const MODES: { id: ChatMode; label: string; icon: ReactNode; hint: string }[] = [
   { id: "auto", label: "Auto", icon: <Zap size={13} aria-hidden />, hint: "Answers, or shows a change for you to make" },
@@ -143,9 +143,10 @@ export interface EntryContext {
   thread: string;
   run?: RunDetail; // for a run's chat: stage progress, and who can change what
   here?: number; // the stage on screen
+  story?: string; // and the story, on a story's stages
   productId?: string;
   fillsForm?: boolean; // on New Run: a suggested run fills in the form on the same page
-  onGoto?: (stage: number, parts: string[]) => void;
+  onGoto?: (stage: number, parts: string[], story?: string) => void;
   canChange?: (stage: number) => boolean;
 }
 
@@ -194,7 +195,7 @@ export function ChatEntryView({ e, ctx, compact }: { e: ChatEntry; ctx: EntryCon
           <div>
             <div className="msg-head">
               <b>{e.user}</b>
-              {e.stage !== undefined && e.stage !== null ? ` on the ${STAGE_LABEL[e.stage] ?? `stage ${e.stage}`}` : ""} · {ago(e.at)}
+              {e.stage !== undefined && e.stage !== null ? ` on the ${stageLabel(e.stage, ctx.run?.flow, e.story)}` : ""} · {ago(e.at)}
               {e.mode !== "auto" && <span className="chip" style={{ marginLeft: 6 }}>{e.mode === "ask" ? "Ask" : "Plan"}</span>}
             </div>
             <div className="bubble">
@@ -293,7 +294,10 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
   });
   const design = r.design && r.changes.some((c) => c.stage === 2) ? r.design : null;
   const here = e.stage ?? ctx.here;
-  const hereOnly = r.plan && r.changes.some((c) => c.stage === here) && r.changes.length > 1;
+  const hereStory = (e.stage !== undefined && e.stage !== null ? e.story : ctx.story) ?? "";
+  const flow = ctx.run?.flow;
+  const isHere = (c: { stage: number; story?: string }) => c.stage === here && (c.story ?? "") === hereStory;
+  const hereOnly = r.plan && r.changes.some(isHere) && r.changes.length > 1;
   const blocked = r.changes.filter((c) => ctx.canChange && !ctx.canChange(c.stage));
   const busy = apply.isPending || decline.isPending || undo.isPending;
   const err = apply.error ?? decline.error ?? undo.error;
@@ -307,7 +311,7 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
       </div>
       <ol className="chat-changes">
         {r.changes.map((c) => (
-          <li key={c.stage}>
+          <li key={`${c.stage}:${c.story ?? ""}`}>
             <span className="chat-stage">{c.name}</span>
             <span className="grow">
               {c.summary}
@@ -318,8 +322,8 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
                 </span>
               )}
             </span>
-            {ctx.onGoto && c.stage !== ctx.here && (
-              <button type="button" className="btn btn-sm btn-ghost" onClick={() => ctx.onGoto!(c.stage, c.parts)}>
+            {ctx.onGoto && (c.stage !== ctx.here || (c.story ?? "") !== (ctx.story ?? "")) && (
+              <button type="button" className="btn btn-sm btn-ghost" onClick={() => ctx.onGoto!(c.stage, c.parts, c.story)}>
                 Open the {c.name}
               </button>
             )}
@@ -328,7 +332,7 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
       </ol>
       {r.goto !== null && r.goto !== undefined && e.status === "proposed" && (
         <div className="small muted">
-          It starts at the {STAGE_LABEL[r.goto]}: later stages then update to match. You can make it from here.
+          It starts at the {stageLabel(r.goto, flow)}: later stages then update to match. You can make it from here.
         </div>
       )}
 
@@ -381,7 +385,7 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
             )}
             {hereOnly && (
               <button type="button" className="btn btn-sm" disabled={busy || (ctx.canChange && !ctx.canChange(here!))} onClick={() => apply.mutate("here")}>
-                Only change the {STAGE_LABEL[here!]}
+                Only change the {stageLabel(here!, flow, hereStory)}
               </button>
             )}
             <button type="button" className="btn btn-sm btn-ghost" disabled={busy} onClick={() => decline.mutate()}>
@@ -394,7 +398,7 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
       {e.applied && (
         <>
           <Progress e={e} run={ctx.run} />
-          {(e.status === "applied" || e.status === "partly_undone") && (
+          {(e.status === "applied" || e.status === "partly_undone") && e.applied.stages.length > 0 && (
             <div className="chat-undo">
               <span className="tiny muted">Undo:</span>
               {e.applied.stages.map((n) => {
@@ -402,7 +406,7 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
                 return (
                   <span key={n} className="row" style={{ gap: 4 }}>
                     <button type="button" className="btn btn-sm btn-ghost" disabled={busy || undone.has(`${n}:`)} onClick={() => undo.mutate({ stage: n })}>
-                      <Undo2 size={13} aria-hidden /> {STAGE_LABEL[n]}
+                      <Undo2 size={13} aria-hidden /> {stageLabel(n, flow)}
                     </button>
                     {n < 2 &&
                       c?.parts.map((part) => (
@@ -422,7 +426,7 @@ function ChangeCard({ e, ctx }: { e: ChatEntry; ctx: EntryContext }) {
           )}
           {(e.undone ?? []).length > 0 && (
             <div className="tiny muted" style={{ marginTop: 4 }}>
-              {e.undone!.map((u) => `${STAGE_LABEL[u.stage]}${u.part ? ` ${u.part}` : ""} undone by ${u.by}`).join(" · ")}
+              {e.undone!.map((u) => `${stageLabel(u.stage, flow)}${u.part ? ` ${u.part}` : ""} undone by ${u.by}`).join(" · ")}
             </div>
           )}
         </>
@@ -453,6 +457,8 @@ const STAGE_STATUS: Record<string, string> = {
 /** Where an applied change is: each stage's status from the run, until each has a version newer than before. */
 function Progress({ e, run }: { e: ChatEntry; run?: RunDetail }) {
   if (!run || !e.applied) return null;
+  const stories = e.applied.stories ?? [];
+  const fixes = e.applied.fix_runs ?? [];
   return (
     <ul className="chat-progress" aria-label="Progress">
       {e.applied.stages.map((n) => {
@@ -463,11 +469,23 @@ function Progress({ e, run }: { e: ChatEntry; run?: RunDetail }) {
           <li key={n}>
             {ready ? <Check size={13} aria-hidden className="mint-ink" /> : s?.status === "failed" ? <X size={13} aria-hidden className="rose-ink" /> : <Loader2 size={13} aria-hidden className="spin" />}
             <Link to={`/runs/${run.id}?stage=${n}`}>
-              {STAGE_LABEL[n]} {ready ? `v${s!.current_version} ready${s!.status === "waiting" ? ", awaiting approval" : ""}` : STAGE_STATUS[s?.status ?? "pending"] ?? s?.status}
+              {stageLabel(n, run.flow)} {ready ? `v${s!.current_version} ready${s!.status === "waiting" ? ", awaiting approval" : ""}` : STAGE_STATUS[s?.status ?? "pending"] ?? s?.status}
             </Link>
           </li>
         );
       })}
+      {stories.map((id) => (
+        <li key={id}>
+          <Loader2 size={13} aria-hidden className="spin" />
+          <Link to={`/runs/${run.id}?stage=8&story=${encodeURIComponent(id)}`}>{id}: back to its code; the same pull request is updated</Link>
+        </li>
+      ))}
+      {fixes.map((id) => (
+        <li key={id}>
+          <Check size={13} aria-hidden className="mint-ink" />
+          <Link to={`/runs/${id}`}>Already merged, so a fix run was started for it</Link>
+        </li>
+      ))}
     </ul>
   );
 }

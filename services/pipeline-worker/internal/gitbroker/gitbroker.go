@@ -84,7 +84,12 @@ type PullRequest struct {
 	URL    string `json:"url"`
 	Branch string `json:"branch"`
 	Files  int    `json:"files"`
+	Head   string `json:"head,omitempty"` // the branch's commit after Shipyard's change
 }
+
+// ErrSameFiles: a person pushed to the story's branch, changing files Shipyard changed too. Shipyard never
+// overwrites their work.
+var ErrSameFiles = errors.New("a person changed the same files")
 
 // apiError is GitHub's answer to a request it refused; its message never holds the token.
 type apiError struct {
@@ -315,6 +320,7 @@ type PRState struct {
 	State     string `json:"state"`
 	Conflicts bool   `json:"conflicts,omitempty"`
 	Branch    string `json:"branch,omitempty"` // the pull request's own branch
+	Head      string `json:"head,omitempty"`   // the branch's newest commit: a new one means someone pushed
 }
 
 // PullRequestState asks GitHub where a pull request stands. Shipyard polls it while a person merges (local clusters
@@ -332,18 +338,23 @@ func (b *Broker) PullRequestState(ctx context.Context, owner, repo string, numbe
 		MergeableState string `json:"mergeable_state"`
 		Head           struct {
 			Ref string `json:"ref"`
+			SHA string `json:"sha"`
 		} `json:"head"`
 	}
 	if err := b.do(ctx, http.MethodGet, fmt.Sprintf("/repos/%s/%s/pulls/%d", url.PathEscape(owner), url.PathEscape(repo), number), nil, &pr); err != nil {
 		return PRState{}, err
 	}
+	head := pr.Head.SHA
+	if !shaRe.MatchString(head) {
+		head = ""
+	}
 	switch {
 	case pr.Merged:
-		return PRState{State: "merged", Branch: pr.Head.Ref}, nil
+		return PRState{State: "merged", Branch: pr.Head.Ref, Head: head}, nil
 	case pr.State == "closed":
-		return PRState{State: "closed", Branch: pr.Head.Ref}, nil
+		return PRState{State: "closed", Branch: pr.Head.Ref, Head: head}, nil
 	}
-	return PRState{State: "open", Conflicts: pr.MergeableState == "dirty", Branch: pr.Head.Ref}, nil
+	return PRState{State: "open", Conflicts: pr.MergeableState == "dirty", Branch: pr.Head.Ref, Head: head}, nil
 }
 
 // OpenPullRequest commits the changes on a new branch and opens a pull request into base. The branch starts from
@@ -366,45 +377,12 @@ func (b *Broker) OpenPullRequest(ctx context.Context, owner, repo, base, from, b
 		return PullRequest{}, errors.New("the starting commit is missing")
 	}
 	r := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
-	var commit struct {
-		Tree struct {
-			SHA string `json:"sha"`
-		} `json:"tree"`
-	}
-	if err := b.do(ctx, http.MethodGet, r+"/git/commits/"+from, nil, &commit); err != nil {
-		return PullRequest{}, err
-	}
-	tree := make([]map[string]any, 0, len(changes))
-	for _, c := range changes {
-		mode := "100644"
-		if c.Executable {
-			mode = "100755"
-		}
-		if c.Deleted {
-			tree = append(tree, map[string]any{"path": c.Path, "mode": mode, "type": "blob", "sha": nil})
-			continue
-		}
-		var blob struct {
-			SHA string `json:"sha"`
-		}
-		in := map[string]string{"content": base64.StdEncoding.EncodeToString(c.Content), "encoding": "base64"}
-		if err := b.do(ctx, http.MethodPost, r+"/git/blobs", in, &blob); err != nil {
-			return PullRequest{}, err
-		}
-		tree = append(tree, map[string]any{"path": c.Path, "mode": mode, "type": "blob", "sha": blob.SHA})
-	}
-	var newTree, newCommit struct {
-		SHA string `json:"sha"`
-	}
-	if err := b.do(ctx, http.MethodPost, r+"/git/trees", map[string]any{"base_tree": commit.Tree.SHA, "tree": tree}, &newTree); err != nil {
-		return PullRequest{}, err
-	}
-	msg := truncate(title, 200) + "\n\nProposed by Shipyard. Review before merging."
-	if err := b.do(ctx, http.MethodPost, r+"/git/commits", map[string]any{"message": msg, "tree": newTree.SHA, "parents": []string{from}}, &newCommit); err != nil {
+	sha, err := b.commit(ctx, r, from, title, changes)
+	if err != nil {
 		return PullRequest{}, err
 	}
 	// Creating the ref fails if the branch exists: an existing branch is never moved.
-	if err := b.do(ctx, http.MethodPost, r+"/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": newCommit.SHA}, nil); err != nil {
+	if err := b.do(ctx, http.MethodPost, r+"/git/refs", map[string]string{"ref": "refs/heads/" + branch, "sha": sha}, nil); err != nil {
 		var ae *apiError
 		if errors.As(err, &ae) && ae.Status == http.StatusUnprocessableEntity {
 			// A try that opened its pull request but never heard back: give that pull request again.
@@ -429,7 +407,139 @@ func (b *Broker) OpenPullRequest(ctx context.Context, owner, repo, base, from, b
 		}
 		return PullRequest{}, err
 	}
-	return PullRequest{Number: pr.Number, URL: pr.HTMLURL, Branch: branch, Files: len(changes)}, nil
+	return PullRequest{Number: pr.Number, URL: pr.HTMLURL, Branch: branch, Files: len(changes), Head: sha}, nil
+}
+
+// commit makes one commit of the changes on top of parent and returns it. Nothing points at it yet.
+func (b *Broker) commit(ctx context.Context, r, parent, title string, changes []Change) (string, error) {
+	var commit struct {
+		Tree struct {
+			SHA string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := b.do(ctx, http.MethodGet, r+"/git/commits/"+parent, nil, &commit); err != nil {
+		return "", err
+	}
+	tree := make([]map[string]any, 0, len(changes))
+	for _, c := range changes {
+		mode := "100644"
+		if c.Executable {
+			mode = "100755"
+		}
+		if c.Deleted {
+			tree = append(tree, map[string]any{"path": c.Path, "mode": mode, "type": "blob", "sha": nil})
+			continue
+		}
+		var blob struct {
+			SHA string `json:"sha"`
+		}
+		in := map[string]string{"content": base64.StdEncoding.EncodeToString(c.Content), "encoding": "base64"}
+		if err := b.do(ctx, http.MethodPost, r+"/git/blobs", in, &blob); err != nil {
+			return "", err
+		}
+		tree = append(tree, map[string]any{"path": c.Path, "mode": mode, "type": "blob", "sha": blob.SHA})
+	}
+	var newTree, newCommit struct {
+		SHA string `json:"sha"`
+	}
+	if err := b.do(ctx, http.MethodPost, r+"/git/trees", map[string]any{"base_tree": commit.Tree.SHA, "tree": tree}, &newTree); err != nil {
+		return "", err
+	}
+	msg := truncate(title, 200) + "\n\nProposed by Shipyard. Review before merging."
+	if err := b.do(ctx, http.MethodPost, r+"/git/commits", map[string]any{"message": msg, "tree": newTree.SHA, "parents": []string{parent}}, &newCommit); err != nil {
+		return "", err
+	}
+	if !shaRe.MatchString(newCommit.SHA) {
+		return "", errors.New("GitHub gave no commit")
+	}
+	return newCommit.SHA, nil
+}
+
+// UpdatePullRequest adds a commit with the changes to the story's open pull request, on its own branch, and updates
+// its description. seen is the branch's commit the changes were worked out from. If a person pushed since, the
+// commit goes on top of theirs, as long as they changed other files; if they changed the same files, nothing is
+// committed and the error is ErrSameFiles. The branch only ever moves forward: a person's commits are never lost.
+func (b *Broker) UpdatePullRequest(ctx context.Context, owner, repo, branch, seen string, number int, title, body string, changes []Change) (PullRequest, error) {
+	if err := checkName(owner, repo); err != nil {
+		return PullRequest{}, err
+	}
+	if !branchRe.MatchString(branch) || strings.Contains(branch, "..") || strings.HasSuffix(branch, "/") {
+		return PullRequest{}, errors.New("only a shipyard/ branch is updated")
+	}
+	if number < 1 || !shaRe.MatchString(seen) {
+		return PullRequest{}, errors.New("the pull request or its commit is missing")
+	}
+	if len(changes) == 0 {
+		return PullRequest{}, errors.New("there is no change to propose")
+	}
+	if err := Check(changes); err != nil {
+		return PullRequest{}, err
+	}
+	r := "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(repo)
+	head, err := b.HeadSHA(ctx, owner, repo, branch)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	if head != seen {
+		theirs, err := b.changedBetween(ctx, r, seen, head)
+		if err != nil {
+			return PullRequest{}, err
+		}
+		var same []string
+		for _, c := range changes {
+			if theirs[c.Path] {
+				same = append(same, c.Path)
+			}
+		}
+		if len(same) > 0 {
+			return PullRequest{}, fmt.Errorf("%w: %s", ErrSameFiles, strings.Join(same, ", "))
+		}
+	}
+	sha, err := b.commit(ctx, r, head, title, changes)
+	if err != nil {
+		return PullRequest{}, err
+	}
+	// force false: GitHub refuses unless the new commit follows the branch's head, so a push that lands meanwhile
+	// is never overwritten (the call fails and is tried again from the new head).
+	if err := b.do(ctx, http.MethodPatch, r+"/git/refs/heads/"+escapeRef(branch), map[string]any{"sha": sha, "force": false}, nil); err != nil {
+		return PullRequest{}, err
+	}
+	var pr struct {
+		HTMLURL string `json:"html_url"`
+	}
+	if err := b.do(ctx, http.MethodPatch, fmt.Sprintf("%s/pulls/%d", r, number), map[string]any{"body": truncate(body, 60_000)}, &pr); err != nil {
+		return PullRequest{}, err
+	}
+	return PullRequest{Number: number, URL: pr.HTMLURL, Branch: branch, Files: len(changes), Head: sha}, nil
+}
+
+// changedBetween is the set of files changed from one commit to a later one.
+func (b *Broker) changedBetween(ctx context.Context, r, from, to string) (map[string]bool, error) {
+	var cmp struct {
+		Status string `json:"status"`
+		Files  []struct {
+			Filename         string `json:"filename"`
+			PreviousFilename string `json:"previous_filename"`
+		} `json:"files"`
+	}
+	if err := b.do(ctx, http.MethodGet, r+"/compare/"+from+"..."+to, nil, &cmp); err != nil {
+		return nil, err
+	}
+	if len(cmp.Files) >= 300 {
+		return nil, fmt.Errorf("%w: too many files changed to compare", ErrSameFiles) // GitHub lists at most 300
+	}
+	if cmp.Status != "ahead" {
+		// The branch was rewritten (force-pushed): Shipyard's view of it is gone, so it changes nothing.
+		return nil, fmt.Errorf("%w: the branch was rewritten", ErrSameFiles)
+	}
+	out := map[string]bool{}
+	for _, f := range cmp.Files {
+		out[f.Filename] = true
+		if f.PreviousFilename != "" {
+			out[f.PreviousFilename] = true
+		}
+	}
+	return out, nil
 }
 
 // openPullRequest finds the open pull request whose head is this branch, if there is one.

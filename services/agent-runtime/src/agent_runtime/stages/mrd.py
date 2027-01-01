@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from urllib.parse import urlparse
 
 from ..mrd_sections import applicable, check_section, clean_sources, load_template, missing_sections, write_order
 from ..runner import AgentOutputError, run_json_agent
@@ -40,7 +41,8 @@ async def _gather_sources(queries: list[str], deps: Deps, known: list[dict]) -> 
     for q in queries:
         try:
             for r in await deps.web.search(q, n=5):
-                if r.url not in seen:
+                # Only web pages: a result's URL is shown as a link, so never a javascript: or data: one.
+                if r.url not in seen and urlparse(r.url).scheme in ("http", "https"):
                     seen.add(r.url)
                     candidates.append(r)
         except WebError as e:
@@ -58,7 +60,7 @@ async def _gather_sources(queries: list[str], deps: Deps, known: list[dict]) -> 
 
     fetched = await asyncio.gather(*(fetch(r) for r in candidates[: max(budget, 0) + 3]))
     for f in fetched:
-        if f and len(sources) < MAX_SOURCES:
+        if f and urlparse(f["url"]).scheme in ("http", "https") and len(sources) < MAX_SOURCES:
             sources.append(f)
     for i, s in enumerate(sources, 1):
         s["id"] = f"S{i}"

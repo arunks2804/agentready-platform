@@ -13,7 +13,7 @@ const KIND_ICON = { client: Monitor, service: Boxes, store: Database, external: 
 const COLS: ArchNode["kind"][][] = [["client"], ["service", "queue"], ["store", "external"]];
 
 /** The architecture as three columns (clients → services and events → stores and outside services), with what changes highlighted. */
-function Architecture({ a }: { a: DesignOutput["architecture"] }) {
+export function Architecture({ a }: { a: DesignOutput["architecture"] }) {
   const cols = COLS.map((kinds) => a.nodes.filter((n) => kinds.includes(n.kind)));
   const W = 940;
   const colX = [10, 360, 710];

@@ -10,6 +10,7 @@ import { demoProviders, localGaps, localSpec } from "./componentAgent";
 import { createConnections } from "./connections";
 import { BY_ID } from "../prototype/componentCatalog";
 import { mergeAdjustments, resolveLook } from "../standards/resolve";
+import { checkNfrs } from "../standards/nfr";
 import { checkProduct } from "../standards/productRules";
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -319,6 +320,7 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
     setProductStandards: async (id, body) => {
       must("changing a product's standards", "pm", "tech-lead", "design-lead");
       if ((body.markets || body.personas) && !can("pm")) throw fail(403, "Forbidden: changing a product's markets or personas needs the pm role.");
+      if (body.nfrs !== undefined && !can("pm", "tech-lead")) throw fail(403, "Forbidden: changing a product's NFRs needs the pm or tech-lead role.");
       if ((body.design_system !== undefined || body.tech_profile !== undefined) && !can("pm", "tech-lead"))
         throw fail(403, "Forbidden: changing a product's design system or tech profile needs the pm or tech-lead role.");
       await latency();
@@ -337,6 +339,12 @@ export function createStandardsApi(roles: () => string[], user: () => string): S
         next.markets = body.markets;
       }
       if (body.personas) next.personas = clone(body.personas);
+      if (body.nfrs !== undefined) {
+        const bad = body.nfrs ? checkNfrs(body.nfrs) : [];
+        if (bad.length) throw fail(400, `Bad request: NFRs: ${bad[0]}`);
+        if (body.nfrs) next.nfrs = clone(body.nfrs);
+        else delete next.nfrs;
+      }
       if (body.adjustments) next.adjustments = mergeAdjustments(p.adjustments, clone(body.adjustments), user(), can("design-lead"), now());
       badRequest(checkProduct(next, systems));
       Object.assign(p, next);

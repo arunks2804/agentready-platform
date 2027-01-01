@@ -18,8 +18,8 @@ const MAX_PRD = 200_000;
 const MAX_BRIEF = 5000;
 // Where "Custom" pauses by default: the human checkpoints.
 const DEFAULT_PAUSE = [0, 1, 2, 3, 4, 7, 12, 13];
-/** Lean asks people 5 times: the brief, spec, design, merge and production (like the worker's LeanPauseAfter). */
-const LEAN_PAUSE = [0, 1, 2, 12, 13];
+/** Lean asks people 6 times: the brief, spec, design, tech plan, merge and production (like the worker's LeanPauseAfter). */
+const LEAN_PAUSE = [1, 2, 4, 12, 13];
 
 const KINDS: { key: RunKind; title: string; text: string; Icon: typeof Eye }[] = [
   { key: "product", title: "A new product", text: "Something new to the company. Usually starts with market research.", Icon: Box },
@@ -36,17 +36,17 @@ const STARTS: { key: StartFrom; title: string; text: string; Icon: typeof Eye }[
   { key: "prd", title: "I have a PRD", text: "Paste or load a PRD. The agent maps it into the PRD template and fills any gaps as assumptions.", Icon: FileText },
 ];
 
-/** How each start reads in the lean flow: a one-page brief and spec instead of the MRD and full PRD. */
+/** How each start reads in the lean flow: research and the Requirements doc instead of the MRD and full PRD. */
 const LEAN_STARTS: Record<StartFrom, string> = {
-  idea: "The agent turns your idea into a one-page brief (problem, who, why now, success with a number) for you to approve. Then the spec is written from it.",
-  brief: "No brief. The agent writes the one-page spec straight from your idea: goals with numbers, user stories and NFRs.",
-  prd: "Paste or load a PRD. The agent turns it into the one-page spec: goals, user stories with acceptance criteria and NFRs.",
+  idea: "The agent researches your idea (the problem, the market and competitors), then writes the Requirements doc from it for you to approve.",
+  brief: "No research. The agent writes the Requirements doc straight from your idea: goals, personas, feature areas, journeys and NFRs.",
+  prd: "Paste or load a PRD. The agent turns it into the Requirements doc: goals, personas, feature areas, journeys and NFRs.",
 };
-const LEAN_START_TITLE: Record<StartFrom, string> = { idea: "Start with a one-page brief", brief: "Straight to the spec", prd: "I have a PRD" };
+const LEAN_START_TITLE: Record<StartFrom, string> = { idea: "Research the idea first", brief: "Straight to the requirements", prd: "I have a PRD" };
 
 type FlowKey = "lean" | "full";
 const FLOWS: { key: FlowKey; title: string; text: string }[] = [
-  { key: "lean", title: "Lean", text: "5 stages: Idea, Spec, Design, Build, Ship. One-page brief and spec, a working prototype, then code. You approve 5 times: brief, spec, design, merge and production." },
+  { key: "lean", title: "Lean", text: "6 stages: Research, Requirements, Design, Tech plan, Build, Ship. A Requirements doc of up to three pages, a working prototype, a tech plan, then code. You approve 5 times: requirements, design, tech plan, merge and production." },
   { key: "full", title: "Full", text: "Every stage and document: the MRD with market research, the full PRD, the design document, architecture and backlog approval." },
 ];
 

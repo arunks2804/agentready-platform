@@ -58,6 +58,22 @@ class PRDSection(BaseModel):
     model_config = {"extra": "allow"}
 
 
+class SizeFigure(BaseModel):
+    value: str = Field(min_length=1, max_length=80, description="e.g. $2.1B, or 40M people")
+    how: str = Field(min_length=5, max_length=300, description="How it was worked out")
+    basis: Literal["sourced", "estimate"]
+    sources: list[Annotated[str, Field(pattern=r"^S\d{1,2}$")]] = Field(default_factory=list, max_length=4)
+
+
+class LeanSize(BaseModel):
+    """TAM, SAM and SOM: everyone who could use it, those this product can reach, what it can win in 1 to 3 years."""
+
+    currency_region: str = Field(min_length=2, max_length=80)
+    tam: SizeFigure
+    sam: SizeFigure
+    som: SizeFigure
+
+
 class Competitor(BaseModel):
     name: str = Field(min_length=1, max_length=200)
     offering: str = Field("", max_length=1000)
@@ -514,7 +530,8 @@ class GapCheck(BaseModel):
 class ChatChange(BaseModel):
     """One stage's part of a proposed change: which stage, which parts, and the exact instruction for its agent."""
 
-    stage: int = Field(ge=0, le=2)
+    stage: int = Field(ge=0, le=14)
+    story: str = Field(default="", pattern=r"^([SB]-\d{1,3})?$", description="For stages 6 to 14: the story")
     parts: list[str] = Field(default_factory=list, max_length=20)
     summary: str = Field(min_length=3, max_length=400)
     request: str = Field(min_length=3, max_length=2000)
@@ -770,12 +787,22 @@ class ReviewIssue(BaseModel):
     fix: str = Field(min_length=5, max_length=300)
 
 
+class FastPath(BaseModel):
+    """How quickly a journey gets the person to what they came for."""
+
+    task: str = Field(min_length=3, max_length=120)
+    steps_now: int = Field(ge=1, le=20)
+    quicker: str = Field(default="", max_length=240, description="A quicker path, or empty when there is none")
+    why: str = Field(min_length=5, max_length=240)
+
+
 class DesignReview(BaseModel):
     """Phase 11: the critic's review of the built screens."""
 
     heuristics: list[HeuristicScore] = Field(min_length=10, max_length=10)
     laws: list[LawCheck] = Field(default_factory=list, max_length=12)
     walkthroughs: list[Walkthrough] = Field(default_factory=list, max_length=3)
+    fast_path: list[FastPath] = Field(default_factory=list, max_length=3)
     issues: list[ReviewIssue] = Field(default_factory=list, max_length=20)
     summary: str = Field(min_length=10, max_length=600)
 
@@ -811,6 +838,16 @@ class AnalyticsEvent(BaseModel):
     measure: str = Field(min_length=3, max_length=80)
 
 
+class NfrStatement(BaseModel):
+    """One plain statement of how the design meets an NFR: "Card numbers are masked except the last 4"."""
+
+    nfr: str = Field(
+        pattern=r"^(response_ms_p95|answer_seconds|data_sensitivity|concurrent_users|hosting_regions|other)$"
+    )
+    statement: str = Field(min_length=10, max_length=200)
+    screens: list[str] = Field(default_factory=list, max_length=7)
+
+
 class DesignHandoff(BaseModel):
     """Phase 12: what developers and the design team need from this design."""
 
@@ -820,9 +857,10 @@ class DesignHandoff(BaseModel):
     ds_gaps: list[DsGap] = Field(default_factory=list, max_length=8)
     test_plan: list[TestTask] = Field(min_length=1, max_length=6)
     analytics: list[AnalyticsEvent] = Field(min_length=1, max_length=12)
+    meets_nfrs: list[NfrStatement] = Field(default_factory=list, max_length=10)
 
 
-# ---------- Lean flow: Idea (a one-page brief) and Spec (a one-page PRD), docs/plans/lean-flow.md ----------
+# ---------- Lean flow: Research (the problem) and Requirements NFRs, docs/plans/lean-flow.md ----------
 
 BriefField = Literal["problem", "who", "why_now", "alternatives", "success", "riskiest_assumption"]
 
@@ -840,70 +878,44 @@ class LeanBrief(BaseModel):
     guesses: list[BriefField] = Field(default_factory=list, description="Fields the idea didn't say: guessed")
 
 
-class SpecUser(BaseModel):
-    name: str = Field(min_length=2, max_length=60)
-    need: str = Field(min_length=5, max_length=200)
-
-
-class SpecGoal(BaseModel):
-    id: str = Field(pattern=r"^G-[1-9][0-9]?$")
-    text: str = Field(min_length=5, max_length=200)
-    measure: str = Field(min_length=3, max_length=120, description="What is measured")
-    target: str = Field(min_length=1, max_length=60, description="The number to reach, e.g. 60% in 3 months")
-
-
-class SpecGoals(BaseModel):
-    """Spec step: who it's for, and goals with a number each."""
-
-    users: list[SpecUser] = Field(min_length=1, max_length=4)
-    goals: list[SpecGoal] = Field(min_length=1, max_length=5)
-
-
-class Criterion(BaseModel):
-    given: str = Field(min_length=3, max_length=200)
-    when: str = Field(min_length=3, max_length=200)
-    then: str = Field(min_length=3, max_length=200)
-
-
-class Epic(BaseModel):
-    id: str = Field(pattern=r"^E-[1-9][0-9]?$")
-    title: str = Field(min_length=3, max_length=80)
-
-
-class UserStory(BaseModel):
-    id: str = Field(pattern=r"^US-[1-9][0-9]?$")
-    epic: str | None = Field(None, pattern=r"^E-[1-9][0-9]?$")
-    as_a: str = Field(min_length=2, max_length=60)
-    i_can: str = Field(min_length=5, max_length=200)
-    so_that: str = Field(min_length=5, max_length=200)
-    priority: Literal["must", "should", "could"]
-    goals: list[str] = Field(min_length=1, max_length=5, description="Goal ids this story serves")
-    criteria: list[Criterion] = Field(min_length=1, max_length=6)
-
-
-class SpecStories(BaseModel):
-    """Spec step: user stories with Given/When/Then criteria, grouped in epics when there are many."""
-
-    epics: list[Epic] = Field(default_factory=list, max_length=6)
-    stories: list[UserStory] = Field(min_length=1, max_length=20)
-
-
 NfrField = Literal[
-    "users_at_launch", "users_in_a_year", "peak_requests_per_second", "data_sensitivity", "uptime_percent", "regions"
+    "users_at_launch",
+    "users_in_a_year",
+    "peak_requests_per_second",
+    "data_sensitivity",
+    "uptime_percent",
+    "hosting_regions",
+    "response_ms_p95",
+    "answer_seconds",
+    "concurrent_users",
+    "monthly_cost_limit_usd",
 ]
 
 
-class SpecNfr(BaseModel):
-    """Spec step: the non-functional requirements as numbers. Defaults the idea didn't give are listed in `guesses`."""
+class NfrChange(BaseModel):
+    """A number this run changes from the product's, and why."""
 
+    field: NfrField
+    reason: str = Field(min_length=5, max_length=200)
+
+
+class SpecNfr(BaseModel):
+    """Requirements step: the non-functional requirements as numbers. The product's numbers come first; defaults the
+    idea and the product didn't give are listed in `guesses` for the PM to confirm."""
+
+    response_ms_p95: int = Field(ge=10, le=60_000)
+    answer_seconds: float | None = Field(default=None, ge=0.1, le=120)
+    concurrent_users: int = Field(ge=0, le=100_000_000)
+    peak_requests_per_second: float = Field(ge=0, le=10_000_000)
     users_at_launch: int = Field(ge=0, le=1_000_000_000)
     users_in_a_year: int = Field(ge=0, le=1_000_000_000)
-    peak_requests_per_second: float = Field(ge=0, le=10_000_000)
     data_sensitivity: Literal["none", "personal", "financial", "health"]
     uptime_percent: float = Field(ge=90, le=99.999)
-    regions: list[Annotated[str, Field(min_length=2, max_length=40)]] = Field(min_length=1, max_length=6)
+    hosting_regions: list[Annotated[str, Field(min_length=2, max_length=40)]] = Field(min_length=1, max_length=6)
+    monthly_cost_limit_usd: float | None = Field(default=None, ge=0, le=10_000_000)
     other: list[Annotated[str, Field(min_length=5, max_length=200)]] = Field(default_factory=list, max_length=5)
     guesses: list[NfrField] = Field(default_factory=list)
+    changed: list[NfrChange] = Field(default_factory=list, max_length=10)
 
 
 class SpecScope(BaseModel):
@@ -916,10 +928,105 @@ class SpecScope(BaseModel):
     risks: list[Annotated[str, Field(min_length=5, max_length=240)]] = Field(default_factory=list, max_length=5)
 
 
+# ---------- Lean flow, Research (stage 0) and Requirements (stage 1) ----------
+
+
+class LeanCompetitor(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    does_well: str = Field(min_length=3, max_length=200)
+    falls_short: str = Field(min_length=3, max_length=200)
+
+
+class InternalUse(BaseModel):
+    """For an internal tool: who uses it instead of a market size."""
+
+    teams: list[Annotated[str, Field(min_length=2, max_length=80)]] = Field(min_length=1, max_length=6)
+    people: int = Field(ge=1, le=10_000_000)
+    today: str = Field(min_length=5, max_length=300, description="What they use today")
+
+
+class LeanMarket(BaseModel):
+    """Research step: the market (or, for an internal tool, who uses it) and the competitors, with sources."""
+
+    kind: Literal["market", "internal"]
+    industry: str = Field(min_length=2, max_length=80)
+    regions: list[Annotated[str, Field(min_length=2, max_length=60)]] = Field(min_length=1, max_length=8)
+    later_regions: list[Annotated[str, Field(min_length=2, max_length=60)]] = Field(default_factory=list, max_length=8)
+    size: LeanSize | None = None
+    internal: InternalUse | None = None
+    competitors: list[LeanCompetitor] = Field(default_factory=list, max_length=5)
+
+
+ReqId = Annotated[str, Field(pattern=r"^R-\d{1,3}$")]
+
+
+class ReqGoal(BaseModel):
+    id: str = Field(pattern=r"^G-[1-3]$")
+    text: str = Field(min_length=5, max_length=200)
+    measure: str = Field(min_length=3, max_length=120)
+    target: str = Field(min_length=1, max_length=60)
+
+
+class ReqPersona(BaseModel):
+    name: str = Field(min_length=2, max_length=40)
+    who: str = Field(min_length=5, max_length=160)
+    job: str = Field(min_length=5, max_length=200, description="What they're trying to get done")
+    pain: str = Field(min_length=5, max_length=200)
+    device: Literal["web", "mobile", "both"]
+
+
+class ReqGoalsPersonas(BaseModel):
+    """Requirements step: up to 3 goals with a number each, and 2 to 4 personas."""
+
+    goals: list[ReqGoal] = Field(min_length=1, max_length=3)
+    personas: list[ReqPersona] = Field(min_length=1, max_length=4)
+
+
+class Requirement(BaseModel):
+    id: ReqId
+    text: str = Field(min_length=5, max_length=160)
+    priority: Literal["must", "should", "could"]
+    release: Literal["first", "later"]
+    persona: str = Field(min_length=2, max_length=40)
+    goals: list[str] = Field(default_factory=list, max_length=3)
+    done_when: list[Annotated[str, Field(min_length=5, max_length=200)]] = Field(default_factory=list, max_length=3)
+
+
+class FeatureArea(BaseModel):
+    name: str = Field(min_length=2, max_length=60)
+    requirements: list[Requirement] = Field(min_length=1, max_length=10)
+
+
+class ReqAreas(BaseModel):
+    """Requirements step: feature areas (epic level) with one-line requirements."""
+
+    areas: list[FeatureArea] = Field(min_length=1, max_length=8)
+
+
+class ReqJourney(BaseModel):
+    persona: str = Field(min_length=2, max_length=40)
+    job: str = Field(min_length=5, max_length=160)
+    steps: list[Annotated[str, Field(min_length=3, max_length=120)]] = Field(min_length=2, max_length=6)
+    uses: list[ReqId] = Field(min_length=1, max_length=10)
+    answer: bool = Field(default=False, description="The job is getting an answer (a number, a status, advice)")
+
+
+class NotInJourney(BaseModel):
+    id: ReqId
+    why: str = Field(min_length=5, max_length=200)
+
+
+class ReqJourneys(BaseModel):
+    """Requirements step: 2 or 3 key journeys, one per main job."""
+
+    journeys: list[ReqJourney] = Field(min_length=1, max_length=3)
+    not_in_journey: list[NotInJourney] = Field(default_factory=list, max_length=20)
+
+
 # ---------- Lean flow, Build (plan): light architecture, contracts and technical stories ----------
 
 PartId = Annotated[str, Field(pattern=r"^[a-z][a-z0-9-]{0,39}$")]
-UserStoryId = Annotated[str, Field(pattern=r"^US-\d{1,3}$")]
+UserStoryId = Annotated[str, Field(pattern=r"^(US|R)-\d{1,3}$")]
 Endpoint = Annotated[str, Field(pattern=r"^(GET|POST|PUT|PATCH|DELETE) /\S{0,120}$")]
 
 
@@ -957,6 +1064,15 @@ class LeanDecision(BaseModel):
     why: str = Field(min_length=10, max_length=400)
 
 
+class NfrPlanRow(BaseModel):
+    """How the architecture meets one NFR, and where that is tested."""
+
+    nfr: NfrField
+    target: str = Field(min_length=1, max_length=80)
+    how: str = Field(min_length=10, max_length=300)
+    tested_at: Literal["build", "security", "preview", "after_production"]
+
+
 class LeanArchitecture(BaseModel):
     """Build plan, step 1: the light architecture. Starts from one service and one database."""
 
@@ -968,6 +1084,7 @@ class LeanArchitecture(BaseModel):
     decisions: list[LeanDecision] = Field(min_length=1, max_length=3)
     monthly_cost_usd: float = Field(ge=0, le=1_000_000)
     cost_note: str = Field(min_length=5, max_length=300)
+    nfr_plan: list[NfrPlanRow] = Field(default_factory=list, max_length=12)
 
 
 class StoryEndpoints(BaseModel):
@@ -986,12 +1103,12 @@ class LeanContracts(BaseModel):
 
 
 class TechStory(BaseModel):
-    id: str = Field(pattern=r"^S-\d{1,3}$")
+    id: str = Field(pattern=r"^[SB]-\d{1,3}$", description="S-n, or B-n in a bug run")
     title: str = Field(min_length=5, max_length=120)
     kind: Literal["database", "api", "screens", "tests", "full"]
     user_stories: list[UserStoryId] = Field(min_length=1, max_length=6)
-    criteria: list[Annotated[str, Field(pattern=r"^US-\d{1,3}\.\d{1,2}$")]] = Field(
-        default_factory=list, max_length=20, description="Acceptance criteria it makes pass, as US-n.k"
+    criteria: list[Annotated[str, Field(pattern=r"^(US|R)-\d{1,3}\.\d{1,2}$")]] = Field(
+        default_factory=list, max_length=20, description="Done-when checks it makes pass, as R-n.k (US-n.k before)"
     )
     endpoints: list[Endpoint] = Field(default_factory=list, max_length=12)
     tables: list[Annotated[str, Field(pattern=r"^[a-z_][a-z0-9_]{0,62}$")]] = Field(default_factory=list, max_length=12)
@@ -999,10 +1116,27 @@ class TechStory(BaseModel):
     size: Literal["S", "M", "L"] = "M"
 
 
-class TechStories(BaseModel):
-    """Build plan, step 3: each user story split into pieces small enough for one pull request."""
+class BugTriageOut(BaseModel):
+    """Bug runs: where the fix belongs. Code goes ahead by itself; the others a person confirms."""
 
-    stories: list[TechStory] = Field(min_length=1, max_length=12)
+    kind: Literal["code", "design", "architecture", "spec"]
+    why: str = Field(min_length=5, max_length=400)
+
+
+class Milestone(BaseModel):
+    id: str = Field(pattern=r"^M-\d{1,2}$")
+    title: str = Field(min_length=3, max_length=80)
+    goal: str = Field(min_length=5, max_length=200, description="What people can do once it's merged")
+    stories: list[str] = Field(min_length=1, max_length=40)
+
+
+class TechStories(BaseModel):
+    """Build plan, step 3: each user story split into pieces small enough for one pull request, grouped into
+    milestones (what gets built in what order). People approve the milestones in the Tech plan, not the stories."""
+
+    stories: list[TechStory] = Field(min_length=1, max_length=40)
+    milestones: list[Milestone] = Field(min_length=1, max_length=8)
+    risks: list[Annotated[str, Field(min_length=5, max_length=200)]] = Field(default_factory=list, max_length=6)
     notes: str = Field(default="", max_length=1000)
 
 

@@ -86,7 +86,7 @@ type Run struct {
 	CreatedAt    time.Time `json:"created_at"`
 	CostUSD      float64   `json:"cost_usd"`
 	ProductID    string    `json:"product_id"`
-	// Flow is lean (the 5 stages people see, 5 approvals) or full (every stage and document).
+	// Flow is lean (the 6 stages people see, 6 approvals) or full (every stage and document).
 	Flow string `json:"flow"`
 	// Scope is what the run is (kind), the company goal it serves, its markets and where it came from; nil for older
 	// runs, which read as features.
@@ -198,7 +198,7 @@ type NewRun struct {
 
 // LeanStageNames are the same stages as the lean flow names them: people see them grouped as Idea, Spec, Design,
 // Build (3 to 11) and Ship (12 to 14).
-var LeanStageNames = []string{"Idea", "Spec", "Design", "Architecture", "Technical stories", "Repository", "Readiness",
+var LeanStageNames = []string{"Idea", "Spec", "Design", "Architecture", "Tech plan", "Repository", "Readiness",
 	"Starting point and fixes", "Code", "Unit tests", "QA", "Security and review", "Pull request and merge",
 	"Preview and production", "Verify"}
 
@@ -336,6 +336,15 @@ func scanStage(row pgx.Row) (Stage, error) {
 		st.Steps = steps
 	}
 	return st, err
+}
+
+// StoryStages are the stages of a run's stories (6 to 14, each with its story's id); GetRun has only the run's own.
+func (s *Store) StoryStages(ctx context.Context, runID string) ([]Stage, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT `+stageCols+` FROM stages WHERE run_id=$1 AND story_id<>'' ORDER BY story_id, number`, runID)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (Stage, error) { return scanStage(r) })
 }
 
 func (s *Store) GetRun(ctx context.Context, id string) (RunDetail, error) {

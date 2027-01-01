@@ -924,6 +924,8 @@ export interface components {
             mode: "auto" | "ask" | "plan";
             pointed_at: string[];
             stage?: number;
+            /** @description For stages 6 to 14: the story the person was on */
+            story?: string;
             reply: components["schemas"]["ChatReply"];
             model?: string;
             /** @enum {string} */
@@ -934,10 +936,15 @@ export interface components {
             applied?: {
                 by: string;
                 at: string;
+                /** @description The run's own stages changed (these can be undone) */
                 stages: number[];
                 before: {
                     [key: string]: number;
                 };
+                /** @description Stories whose code was sent back to change (changed again by asking, not undone) */
+                stories?: string[];
+                /** @description Fix runs started for stories already merged */
+                fix_runs?: string[];
             };
             undone?: {
                 stage: number;
@@ -957,6 +964,8 @@ export interface components {
             goto?: number | null;
             changes: {
                 stage: number;
+                /** @description For stages 6 to 14: the story the change is for */
+                story?: string;
                 name: string;
                 parts: string[];
                 summary: string;
@@ -991,6 +1000,24 @@ export interface components {
                 idea?: string;
                 markets?: string[];
             } | null;
+        };
+        /** @description A product's non-functional requirements as numbers (docs/plans/lean-flow.md). Each is optional. */
+        NFRs: {
+            /** @description 95 in 100 responses come back within this many ms */
+            response_ms_p95?: number;
+            /** @description Time to the first words of an answer */
+            answer_seconds?: number;
+            concurrent_users?: number;
+            peak_requests_per_second?: number;
+            users_at_launch?: number;
+            /** @description Not fewer than users_at_launch */
+            users_in_a_year?: number;
+            /** @enum {string} */
+            data_sensitivity?: "none" | "personal" | "financial" | "health";
+            uptime_percent?: number;
+            hosting_regions?: string[];
+            monthly_cost_limit_usd?: number;
+            other?: string[];
         };
         Connections: {
             connections: {
@@ -1210,7 +1237,7 @@ export interface components {
          */
         Mode: "review" | "autopilot" | "custom";
         /**
-         * @description lean: 5 stages people see (Idea, Spec, Design, Build, Ship) and 5 approvals (brief, spec, design, merge, production). full: every stage and document. docs/plans/lean-flow.md
+         * @description lean: 6 stages people see (Research, Requirements, Design, Tech plan, Build, Ship) and 5 approvals (requirements, design, tech plan, merge, production); runs started before keep 6. full: every stage and document. docs/plans/lean-flow.md
          * @enum {string}
          */
         Flow: "lean" | "full";
@@ -1312,6 +1339,12 @@ export interface components {
             expected: string;
             /** @description How to make it happen */
             steps?: string;
+            /**
+             * @description Where the fix belongs. code goes straight to the bug story; design, architecture and spec change that stage first (design and spec only for a lean feature). unsure: the triage agent decides and a person confirms anything but code.
+             * @default unsure
+             * @enum {string}
+             */
+            kind: "unsure" | "code" | "design" | "architecture" | "spec";
         };
         Run: {
             /** Format: uuid */
@@ -1374,6 +1407,7 @@ export interface components {
         RunDetail: components["schemas"]["Run"] & {
             prd: string;
             brief: string;
+            /** @description The run's 15 stages, then each story's own stages (with story_id) */
             stages: components["schemas"]["Stage"][];
             /** @description Snapshot when the run started: id, name, description, kind, repos, and look (the product's combined design system) */
             product?: {
@@ -1940,6 +1974,8 @@ export interface operations {
                     pointed_at?: string[];
                     /** @description In a run's chat: the stage being looked at */
                     stage?: number;
+                    /** @description For stages 6 to 14 (a story's own), the story being looked at */
+                    story?: string;
                 };
             };
         };
@@ -3154,6 +3190,8 @@ export interface operations {
                         segment: string;
                         summary?: string;
                     }[];
+                    /** @description How well it must work (pm or tech-lead only). Every run for the product starts from these; a run changes one only with a reason. null clears them. */
+                    nfrs?: components["schemas"]["NFRs"] | null;
                 };
             };
         };

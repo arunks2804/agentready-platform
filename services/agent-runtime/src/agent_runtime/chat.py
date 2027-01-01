@@ -20,8 +20,30 @@ from .stages import data
 from .stages.mrd import mrd_part_section
 from .stages.prd import part_section
 
-STAGE_NAMES = {0: "MRD", 1: "PRD", 2: "Design"}
+STAGE_NAMES = {0: "MRD", 1: "PRD", 2: "Design", 3: "Architecture", 4: "Breakdown", 5: "Service discovery"}
+LEAN_NAMES = {0: "Research", 1: "Requirements", 2: "Design", 3: "Architecture", 4: "Tech plan", 5: "Repository"}
+STORY_NAMES = {
+    6: "Readiness",
+    7: "Starting point and fixes",
+    8: "Code",
+    9: "Unit tests",
+    10: "QA",
+    11: "Security and review",
+    12: "Pull request and merge",
+    13: "Preview and production",
+    14: "Verify",
+}
+# What a chat change may touch: the run's stages up to the tech plan (the repository stays), and a story's stages.
+RUN_STAGES = range(5)
+FIRST_STORY = 6
 MODES = ("auto", "ask", "plan")
+LEAN_SPEC_PARTS = ("goals", "areas", "journeys", "nfr", "scope")
+OLD_SPEC_PARTS = ("goals", "stories", "nfr", "scope")
+_STORY = re.compile(r"^[SB]-\d{1,3}$")
+
+
+def names_for(flow: str) -> dict[int, str]:
+    return {**(LEAN_NAMES if flow == "lean" else STAGE_NAMES), **STORY_NAMES}
 
 
 def _dump(v: object, limit: int) -> str:
@@ -39,9 +61,23 @@ def _out(stages: dict, n: int) -> dict:
 
 
 def stage_parts(n: int, out: dict) -> list[str]:
-    """The parts of a stage's output a person can point at: sections, requirement ids, screens."""
+    """The parts of a stage's output a person can point at: sections, requirement ids, screens, milestones."""
     if not out:
         return []
+    if n == 1 and out.get("kind") == "requirements":
+        return [
+            *LEAN_SPEC_PARTS,
+            *[str(r["id"]) for r in out.get("requirements") or [] if isinstance(r, dict) and r.get("id")],
+        ]
+    if n == 1 and out.get("flow") == "lean":
+        return [
+            *OLD_SPEC_PARTS,
+            *[str(s["id"]) for s in out.get("stories") or [] if isinstance(s, dict) and s.get("id")],
+        ]
+    if n == 3 and out.get("flow") == "lean":
+        return ["shape", "contracts"]
+    # The Tech plan (4) is redone whole, since its milestones, contracts and work split must agree, so it offers no
+    # parts to point at: a change names the milestone in its words instead.
     if n == 0:
         return [s["key"] for s in load_template("mrd")["sections"]] if isinstance(out.get("mrd"), dict) else []
     if n == 1:
@@ -54,10 +90,19 @@ def stage_parts(n: int, out: dict) -> list[str]:
 
 
 def _stage_text(n: int, out: dict) -> str:
+    if n == 0 and "fields" in out:
+        return str(out.get("brief") or _dump(out.get("fields"), 6000))[:8000]
+    if n == 1 and out.get("flow") == "lean":
+        return str(out.get("prd") or "")[:12000]
     if n == 0:
         return _dump(out.get("mrd") or {}, 12000)
     if n == 1:
         return (prd_markdown(out) or "")[:14000]
+    if n == 3:
+        return str(out.get("doc") or _dump(out.get("architecture"), 6000))[:8000]
+    if n == 4:
+        stories = [{k: st.get(k) for k in ("id", "title", "depends_on")} for st in out.get("stories") or []]
+        return _dump({"milestones": out.get("milestones"), "risks": out.get("risks"), "stories": stories}, 8000)
     if n == 2:
         p = out.get("prototype") or {}
         screens = [{"title": s.get("title"), "job": s.get("job")} for s in p.get("screens") or []]
@@ -77,6 +122,24 @@ def place_part(n: int, part: str, out: dict) -> str | None:
     p = str(part).strip()
     if not p:
         return None
+    if n == 1 and out.get("kind") == "requirements":
+        # The Requirements doc redoes a step: a requirement's id is in the feature areas step.
+        if p.lower() in LEAN_SPEC_PARTS:
+            return p.lower()
+        return "areas" if re.fullmatch(r"R-\d{1,3}", p, re.I) else None
+    if n == 0 and out.get("market") is not None:
+        return p.lower() if p.lower() in ("brief", "market") else None
+    if n == 1 and out.get("flow") == "lean":
+        # An older lean spec redoes a step: a user story's id is in the stories step.
+        if p.lower() in OLD_SPEC_PARTS:
+            return p.lower()
+        return "stories" if re.fullmatch(r"US-\d{1,3}", p, re.I) else None
+    if n == 3 and out.get("flow") == "lean":
+        return p.lower() if p.lower() in ("shape", "contracts") else None
+    if n >= 3:
+        return None  # the tech plan and a story's stages are redone whole
+    if n == 0 and "fields" in out:
+        return None  # the brief is one page, redone whole
     if n == 0:
         return mrd_part_section(load_template("mrd"), p)
     if n == 1:
@@ -187,23 +250,45 @@ def tidy(reply: dict, inp: dict) -> dict:
     pointed = [str(p) for p in inp.get("pointed_at") or []][:20]
     here = page.get("stage") if page.get("kind") == "stage" else None
 
-    changes: dict[int, dict] = {}
+    flow = (inp.get("run") or {}).get("flow") or ""
+    names = names_for(flow)
+    here_story = page.get("story") or ""
+    known = {str(x.get("id")) for x in inp.get("stories") or [] if isinstance(x, dict)}
+    story_out = ((inp.get("story") or {}).get("stages")) or {}
+
+    changes: dict[tuple[int, str], dict] = {}
     for c in reply.get("changes") or []:
         n = c.get("stage")
-        out = _out(stages, n) if isinstance(n, int) else {}
-        if not out:
-            continue  # a stage that hasn't produced anything can't be changed; it'll be written with the change
-        parts = [p for p in (place_part(n, x, out) for x in c.get("parts") or []) if p]
-        if n == here and not parts and pointed:
-            parts = [p for p in (place_part(n, x, out) for x in pointed) if p]
-        if n in changes:  # one entry per stage
-            changes[n]["parts"] = sorted(set(changes[n]["parts"]) | set(parts)) if changes[n]["parts"] and parts else []
-            changes[n]["summary"] += "; " + c["summary"]
-            changes[n]["request"] += "\n" + c["request"]
+        if not isinstance(n, int):
+            continue
+        story = ""
+        if n >= FIRST_STORY:
+            story = str(c.get("story") or here_story)
+            if not _STORY.match(story) or (known and story not in known):
+                continue  # a story's stage needs a story this run has
+            out = _out(story_out, n) if story == here_story else {}
+        elif n in RUN_STAGES:
+            out = _out(stages, n)
+            if not out:
+                continue  # a stage that hasn't produced anything can't be changed; it'll be written with the change
         else:
-            changes[n] = {
+            continue  # the repository stays as it is
+        parts = [p for p in (place_part(n, x, out) for x in c.get("parts") or []) if p]
+        if n == here and story == here_story and not parts and pointed:
+            parts = [p for p in (place_part(n, x, out) for x in pointed) if p]
+        parts = sorted(set(parts))
+        key = (n, story)
+        if key in changes:  # one entry per stage (and story)
+            changes[key]["parts"] = (
+                sorted(set(changes[key]["parts"]) | set(parts)) if changes[key]["parts"] and parts else []
+            )
+            changes[key]["summary"] += "; " + c["summary"]
+            changes[key]["request"] += "\n" + c["request"]
+        else:
+            changes[key] = {
                 "stage": n,
-                "name": STAGE_NAMES.get(n, str(n)),
+                "story": story,
+                "name": names.get(n, str(n)) + (f" · {story}" if story else ""),
                 "parts": parts,
                 "summary": c["summary"],
                 "request": c["request"],
@@ -249,9 +334,9 @@ def tidy(reply: dict, inp: dict) -> dict:
             out["answer"] = (out["answer"] + f" This would change: {would}. Switch to Auto to make it.").strip()
     if out["changes"]:
         out["plan"] = len(out["changes"]) > 1 or mode == "plan"
-        first = out["changes"][0]["stage"]
-        if here is not None and first != here:
-            out["goto"] = first
+        first = out["changes"][0]
+        if here is not None and (first["stage"] != here or first["story"] != here_story):
+            out["goto"] = first["stage"]
     return out
 
 
@@ -265,16 +350,23 @@ async def chat_reply(inp: dict, gateway: GatewayClient) -> AgentResult:
     page = inp.get("page") or {}
     stages = inp.get("stages") or {}
     mode = inp.get("mode") if inp.get("mode") in MODES else "auto"
-    parts = {STAGE_NAMES[n]: stage_parts(n, _out(stages, n)) for n in STAGE_NAMES if _out(stages, n)}
+    names = names_for(((inp.get("run") or {}).get("flow")) or "")
+    parts = {names[n]: stage_parts(n, _out(stages, n)) for n in RUN_STAGES if _out(stages, n)}
+    parts = {k: v for k, v in parts.items() if v}
     body = [
         data("page", _dump(page, 600)),
         data("mode", mode),
+        data("stage_names", _dump(names, 800)),
     ]
     if inp.get("run"):
         body.append(data("run", _dump(inp["run"], 4000)))
-    for n, name in STAGE_NAMES.items():
+    for n in RUN_STAGES:
         if o := _out(stages, n):
-            body.append(data(f"stage_{n}_{name.lower()}", _stage_text(n, o)))
+            body.append(data(f"stage_{n}_{names[n].lower().replace(' ', '_')}", _stage_text(n, o)))
+    if inp.get("stories"):
+        body.append(data("stories", _dump(inp["stories"], 3000)))
+    if story := inp.get("story"):
+        body.append(data("story", _dump(story, 10000)))
     if parts:
         body.append(data("parts", _dump(parts, 3000)))
     if inp.get("look"):

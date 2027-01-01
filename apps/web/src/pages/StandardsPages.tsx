@@ -1,7 +1,7 @@
 // Products, technology profiles and company goals. A product optionally pins a design system and a tech profile;
 // company goals are what every agent's recommendation is reasoned against.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Boxes, Check, Compass, Cpu, Globe, Layers, Package, PencilLine, Palette, Plus, Rocket, Sparkles, Target, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Boxes, Check, Compass, Cpu, Gauge, Globe, Layers, Package, PencilLine, Palette, Plus, Rocket, Sparkles, Target, X } from "lucide-react";
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { GOAL_CATEGORIES, type CompanyContext, type DesignSystem, type Goal, type GoalCategory, type Product, type ProductPersona, type TechChoice, type TechProfile } from "../api/standards";
@@ -16,6 +16,8 @@ import { NewProduct } from "./NewProduct";
 import { usePageChat } from "../components/chatPanelContext";
 import { newRunLink } from "../newRunLink";
 import { ProductLook } from "./ProductLook";
+import { NfrTable } from "../components/NfrTable";
+import type { NFRs } from "../standards/nfr";
 
 function Head({ eyebrow, title, children, actions }: { eyebrow: ReactNode; title: string; children?: ReactNode; actions?: ReactNode }) {
   return (
@@ -153,6 +155,7 @@ export function ProductPage() {
         </section>
       </div>
       <MarketsAndPersonas p={p} canEdit={has("pm")} />
+      <ProductNfrs p={p} canEdit={has("pm") || has("tech-lead")} />
       <ProductFeatures productId={p.id} canStart={has("pm")} />
       {p.design_system && <ProductLook p={p} systems={ds.data} />}
       {p.decisions.length > 0 && (
@@ -208,6 +211,25 @@ function MarketsAndPersonas({ p, canEdit }: { p: Product; canEdit: boolean }) {
           ))}
         </ul>
       )}
+    </section>
+  );
+}
+
+/** How well the product must work. Every run starts from these; a run may change one for itself, with a reason. */
+function ProductNfrs({ p, canEdit }: { p: Product; canEdit: boolean }) {
+  const { api } = useSession();
+  const qc = useQueryClient();
+  const toast = useToast();
+  const save = useMutation({
+    mutationFn: (nfrs: NFRs) => api.setProductStandards(p.id, { nfrs: Object.keys(nfrs).length ? nfrs : null }),
+    onSuccess: (x) => (qc.setQueryData(["product", p.id], x), toast("Saved. New runs start from these NFRs.")),
+    onError: (e) => toast(plainError(e)),
+  });
+  return (
+    <section className="card card-pad stack" style={{ marginTop: 20 }} aria-label="How well it must work">
+      <SecTitle icon={Gauge}>How well it must work (NFRs)</SecTitle>
+      <p className="small muted" style={{ margin: 0 }}>Every run starts from these. A number left empty is proposed by the agent in the run, for the PM to confirm.</p>
+      <NfrTable value={p.nfrs ?? {}} onSave={canEdit ? (v) => save.mutate(v) : undefined} busy={save.isPending} empty="No NFRs yet: each run proposes them." />
     </section>
   );
 }

@@ -168,3 +168,93 @@ async def test_a_design_systems_own_page_sends_it():
     body = {"page": {"kind": "design_system", "id": "nova-merchant"}, "mode": "auto", "message": "Why teal?"}
     await chat(gw, {**body, "design_system": {"id": "nova-merchant", "name": "Nova Merchant"}})
     assert '"name":"Nova Merchant"' in gw.sent["stage-chat"][0]
+
+
+LEAN_STAGES = {
+    "1": {"flow": "lean", "prd": "# Spec", "stories": [{"id": "US-1"}, {"id": "US-2"}]},
+    "3": {"flow": "lean", "doc": "# How it's built: one service, Kafka for events"},
+    "4": {
+        "flow": "lean",
+        "milestones": [{"id": "M-1", "title": "Logging"}],
+        "stories": [{"id": "S-1", "title": "Log"}],
+    },
+}
+STORIES = [{"id": "S-1", "state": "merged"}, {"id": "S-2", "state": "building"}]
+
+
+def lean_inp(stage=8, story="S-2", **over):
+    return {
+        "page": {"kind": "stage", "stage": stage, "story": story},
+        "mode": "auto",
+        "message": "x",
+        "stages": LEAN_STAGES,
+        "run": {"flow": "lean"},
+        "stories": STORIES,
+        "story": {"id": story, "stages": {"8": {"files": ["src/a.js"]}}},
+        **over,
+    }
+
+
+def change(stage, story="", parts=(), summary="Rename the field"):
+    return {"stage": stage, "story": story, "parts": list(parts), "summary": summary, "request": summary}
+
+
+def test_a_change_to_this_code_is_for_the_story_the_person_is_on():
+    out = tidy({"kind": "change", "answer": "ok", "changes": [change(8)]}, lean_inp())
+    assert out["changes"] == [
+        {
+            "stage": 8,
+            "story": "S-2",
+            "name": "Code · S-2",
+            "parts": [],
+            "summary": "Rename the field",
+            "request": "Rename the field",
+        }
+    ]
+    assert out["goto"] is None
+
+
+def test_the_chat_only_changes_stories_the_run_has_and_never_the_repository():
+    reply = {
+        "kind": "change",
+        "answer": "ok",
+        "changes": [change(8, "S-9"), change(5, summary="Use another repository")],
+    }
+    out = tidy(reply, lean_inp())
+    assert out["changes"] == [] and out["kind"] == "answer"
+
+
+def test_a_tech_plan_change_from_a_story_starts_at_the_architecture():
+    reply = {
+        "kind": "change",
+        "answer": "ok",
+        "changes": [change(3, parts=["shape"], summary="Use NATS instead of Kafka")],
+    }
+    out = tidy(reply, lean_inp())
+    assert out["changes"][0]["name"] == "Architecture" and out["changes"][0]["parts"] == ["shape"]
+    assert out["goto"] == 3, "the change starts on another page"
+
+
+def test_a_lean_spec_redoes_the_step_a_user_story_is_in():
+    assert stage_parts(1, LEAN_STAGES["1"]) == ["goals", "stories", "nfr", "scope", "US-1", "US-2"]
+    reply = {"kind": "change", "answer": "ok", "changes": [change(1, parts=["US-2"])]}
+    out = tidy(reply, lean_inp(stage=1, story=""))
+    assert out["changes"][0]["parts"] == ["stories"] and out["changes"][0]["name"] == "Requirements"
+
+
+def test_the_requirements_doc_redoes_the_step_a_requirement_is_in():
+    doc = {"flow": "lean", "kind": "requirements", "requirements": [{"id": "R-1"}, {"id": "R-2"}]}
+    assert stage_parts(1, doc) == ["goals", "areas", "journeys", "nfr", "scope", "R-1", "R-2"]
+    inp = lean_inp(stage=1, story="")
+    inp["stages"]["1"] = doc
+    out = tidy({"kind": "change", "answer": "ok", "changes": [change(1, parts=["R-2", "nfr"])]}, inp)
+    assert out["changes"][0]["parts"] == ["areas", "nfr"]
+
+
+async def test_the_chat_on_a_story_reads_its_code_the_plan_and_every_story():
+    gw = Gw({"stage-chat": {"kind": "answer", "answer": "S-1 is merged."}})
+    await chat(gw, lean_inp())
+    sent = gw.sent["stage-chat"][0]
+    for tag in ("<stage_names>", "<stage_3_architecture>", "<stage_4_tech_plan>", "<stories>", "<story>"):
+        assert tag in sent
+    assert "src/a.js" in sent and "Kafka" in sent
