@@ -38,6 +38,9 @@ details such as situation and accessibility needs). Your work is the concept, th
 7. **Concepts** (2–3): different directions (for example "quick log first" vs "plan first"), each with pros and
    cons. Pick one in `chosen` (its exact name) and say why in `why_chosen`.
 
+The example below is for a different app (a workout log): never copy its personas, tasks or steps. When
+`given_personas_and_journeys` is there, your personas and journeys are those, with the same names and tasks.
+
 Return **only** a JSON object:
 
 ```json

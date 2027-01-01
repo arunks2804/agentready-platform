@@ -330,7 +330,8 @@ async def test_a_screen_is_measured_and_its_notes_must_match():
     r = await run(a.stage_section, StepInput(**base, key="screen.receipts", context=prep["context"], done=done))
     assert not r["ok"]
     probs = " ".join(r["problems"])
-    assert "One primary button: 2 primary button(s)" in probs
+    assert "One primary button" not in probs, "the second main button is made outline in code"
+    assert r["output"]["code"].count("btn primary") == 1
     assert "Design notes miss these rules" in probs and "fitts" in probs
 
 
@@ -526,3 +527,21 @@ async def test_without_a_brief_readiness_says_so():
     checks = {c["check"]: c for c in prep["context"]["readiness"]["checks"]}
     assert not checks["A design brief: who the screens are for and how they should feel"]["ok"]
     assert "Product decisions made" not in checks
+
+
+def test_a_shadcn_screen_using_the_other_kit_is_sent_back():
+    from agent_runtime.stages.design_steps import same_in_ui, wrong_kit
+
+    code = 'ui.screen("feed", { render() { return html`x`; } });\nui.actions({ feed_save() { kit.invalid(f, "a", "b"); } });'
+    got = wrong_kit("shadcn", code)
+    assert any("kit.invalid" in p for p in got) and any("ui.actions" in p for p in got)
+    # the parts ui has under the same name are renamed in code, so they don't cost a retry
+    assert same_in_ui("const t = kit.now(); await kit.sleep(5); kit.toast('ok')") == (
+        "const t = ui.now(); await ui.sleep(5); ui.toast('ok')"
+    )
+    assert wrong_kit("shadcn", same_in_ui("const t = kit.now(); ui.toast(t)")) == []
+    # comments and links don't count
+    assert wrong_kit("shadcn", "// kept for kit.actions registration\nconst u = 'https://x.io//kit.y';") == []
+    # and the kit's screens can't use ui
+    assert wrong_kit("kit", "kit.screen('a', {}); ui.toast('x')") != []
+    assert wrong_kit("kit", "kit.screen('a', {}); kit.actions({})") == []

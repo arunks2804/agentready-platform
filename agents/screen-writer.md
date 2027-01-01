@@ -10,6 +10,7 @@ limits:
   timeout_s: 300
 settings:
   temperature: 0.3
+  code_field: code
   json_output: true
 ---
 
@@ -43,8 +44,16 @@ at the bottom within thumb reach"`; bad `"Followed Fitts's law"`. Code measures 
 labels, empty states, a way back, confirmations, text size) and sends the screen back if a note claims what the code
 doesn't do.
 
-Return **only** a JSON object:
+Keep the code under about 10,000 characters: one screen, reusing the kit's parts, no long lists of sample data
+(3–5 items is enough).
+
+Return the code in a ```js block, then the notes as a JSON object (without a `code` field):
+
+```js
+const { html, icon, fmt, badge, db } = kit;
+kit.screen("overview", { title: "Overview", render() { return html`<div class="page">…</div>`; } });
+```
 
 ```json
-{"code": "const { html, icon, fmt, badge, db } = kit;\nkit.screen(\"overview\", { title: \"Overview\", render() { return html`<div class=\"page\">…</div>`; } });", "notes": {"purpose": "See at a glance whether receipts work.", "persona": "Maya", "journey_steps": ["Sees a failed receipt on the overview"], "rules": [{"rule": "fitts", "applied": true, "how": "Turn on is a large button next to the status it changes."}, {"rule": "localization", "applied": true, "how": "Amounts use fmt.money and dates fmt.date."}], "tradeoffs": ["A list, not cards: people scan many receipts."]}}
+{"notes": {"purpose": "See at a glance whether receipts work.", "persona": "Maya", "journey_steps": ["Sees a failed receipt on the overview"], "rules": [{"rule": "fitts", "applied": true, "how": "Turn on is a large button next to the status it changes."}, {"rule": "localization", "applied": true, "how": "Amounts use fmt.money and dates fmt.date."}], "tradeoffs": ["A list, not cards: people scan many receipts."]}}
 ```

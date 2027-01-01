@@ -61,6 +61,35 @@ def extract_json(text: str) -> dict:
     return obj
 
 
+_BLOCK = re.compile(r"^[ \t]*```[ \t]*([A-Za-z]*)[^\n]*\n(.*?)(?:^[ \t]*```|\Z)", re.DOTALL | re.M)
+_CODE_LANGS = {"js", "javascript", "jsx", "ts", "tsx", "html", "mjs"}
+
+
+def extract_with_code(text: str, code_field: str) -> dict:
+    """The JSON object, with `code_field` taken from the code block (```js, or any other block that isn't the JSON);
+    the JSON may leave the code out. With no code block, the JSON's own field is used, so the old shape still works.
+    The code block ends at its last closing fence before the JSON, so code that shows a fenced sample stays whole."""
+    for m in _BLOCK.finditer(text):
+        lang, body = m.group(1).lower(), m.group(2)
+        if lang == "json" or (not lang and body.lstrip().startswith("{")):
+            continue
+        if lang and lang not in _CODE_LANGS:
+            continue
+        start = m.start(2)
+        json_at = re.compile(r"^[ \t]*```[ \t]*json\b|^\{", re.M).search(text, start)
+        region_end = json_at.start() if json_at else len(text)
+        closes = list(re.compile(r"^[ \t]*```[ \t]*$", re.M).finditer(text, start, region_end))
+        end, after = (closes[-1].start(), closes[-1].end()) if closes else (region_end, region_end)
+        code, rest = text[start:end].strip(), text[: m.start()] + text[after:]
+        try:
+            obj = extract_json(rest)
+        except ValueError:
+            obj = {}
+        obj[code_field] = code
+        return obj
+    return extract_json(text)
+
+
 async def run_json_agent(
     spec: Spec, schema: type[BaseModel], user_content: str, *, gateway: GatewayClient, run_id: str | None = None
 ) -> AgentResult:
@@ -89,9 +118,20 @@ async def run_json_agent(
         latency += res.latency_ms
         call_ids.append(res.call_id)
         try:
-            parsed = schema.model_validate(extract_json(res.content))
+            raw = extract_with_code(res.content, spec.code_field) if spec.code_field else extract_json(res.content)
+            parsed = schema.model_validate(raw)
         except (ValueError, ValidationError) as e:
             last_error = str(e)[:500]
+            if spec.code_field:
+                # Its shape only (which blocks, whether a JSON object), never its words: they come from the product.
+                blocks = [m.group(1) or "-" for m in _BLOCK.finditer(res.content)]
+                logging.getLogger(__name__).warning(
+                    "%s: unreadable answer (%d chars, blocks %s, has {: %s)",
+                    spec.name,
+                    len(res.content),
+                    ",".join(blocks[:6]) or "none",
+                    "{" in res.content,
+                )
             await gateway.feedback(res.call_id, success=False)
             if getattr(res, "cut_off", False):
                 # It ran out of room: ask another model afresh rather than show this one its unfinished answer.
@@ -106,7 +146,13 @@ async def run_json_agent(
                 {"role": "assistant", "content": res.content[:8000]},
                 {
                     "role": "user",
-                    "content": f"That output was invalid: {last_error}\nReturn only the corrected JSON object.",
+                    "content": f"That output was invalid: {last_error}\n"
+                    + (
+                        f"Return the whole answer again: the {spec.code_field} in a ```js block, then the rest as "
+                        "a JSON object."
+                        if spec.code_field
+                        else "Return only the corrected JSON object."
+                    ),
                 },
             ]
             continue
@@ -161,7 +207,30 @@ def plain_error(e: Exception | str) -> str:
     text = str(e)
     logging.getLogger(__name__).warning("an agent's answer was unusable: %s", text[:500])
     if "cut off" in text:
-        return "The answer was too long and got cut off before the end; trying again with more room."
+        return "The answer was too long and got cut off before the end; keep it shorter."
     if "timed out" in text.lower() or "timeout" in text.lower():
         return "The model took too long to answer; trying again."
+    # Say what to fix: the field and the rule, in words (at most 3), so the next try can do it differently.
+    fixes = []
+    for where, rule in re.findall(r"\n([A-Za-z_][\w.]*)\n\s+([^\n\[]+)", text)[:3]:
+        name = re.sub(r"\.(\d+)", lambda m: f" #{int(m.group(1)) + 1}", where).replace("_", " ")
+        if m := re.match(r"String should have at most (\d+) characters", rule):
+            fixes.append(f"{name} was longer than {int(m.group(1)):,} characters: make it shorter")
+        elif m := re.match(r"String should have at least (\d+) characters", rule):
+            fixes.append(f"{name} was shorter than {m.group(1)} characters")
+        elif m := re.match(r"List should have at most (\d+) items", rule):
+            fixes.append(f"{name} had more than {m.group(1)} items")
+        elif m := re.match(r"List should have at least (\d+) items?", rule):
+            fixes.append(f"{name} needs at least {m.group(1)}")
+        elif rule.startswith("Field required"):
+            fixes.append(f"{name} was missing")
+        elif rule.startswith("Input should be"):
+            fixes.append(f"{name}: {rule.strip()[:80].lower()}")
+    if fixes:
+        return "The answer didn't fit the expected shape: " + "; ".join(fixes) + "."
+    if re.search(r"Expecting|Unterminated|Invalid control character|JSON", text):
+        return (
+            "The answer wasn't valid JSON: inside strings, every quote and line break must be escaped (\\\" and "
+            "\\n). Return only the JSON object."
+        )
     return "The answer didn't come back in the expected shape; asking again."

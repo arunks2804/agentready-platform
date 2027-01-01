@@ -146,7 +146,8 @@ def test_the_approved_personas_and_journeys_are_put_back_in_code_where_the_model
     }
     out = align_given(d, given)
     assert check_define_given(out, given) == []
-    assert [j["task"] for j in out["journeys"]] == [given["journeys"][1]["job"], given["journeys"][0]["job"]]
+    assert [j["task"] for j in out["journeys"]] == [g["job"] for g in given["journeys"]], "in the approved order"
+    assert out["journeys"][0]["persona"] == "Arjun"
     assert d["journeys"][0]["task"] == "Register a race so runners can find it", (
         "the model's answer isn't changed in place"
     )
@@ -156,9 +157,10 @@ def test_the_approved_personas_and_journeys_are_put_back_in_code_where_the_model
         "name": "Sandeep", "who": "Running coach in Bengaluru", "job": "Find students", "pain": "Word of mouth only",
         "device": "mobile"}]})  # fmt: skip
     assert "Sandeep" in [p["name"] for p in dropped["personas"]]
-    # a journey the model left out still goes back to it
-    short = {**d, "journeys": d["journeys"][:1]}
-    assert any("Find a partner" in p for p in check_define_given(align_given(short, given), given))
+    # a journey the model left out is filled in from the Requirements
+    short = align_given({**d, "journeys": d["journeys"][:1]}, given)
+    assert check_define_given(short, given) == []
+    assert short["journeys"][0]["entry"] == "Opens the app", "Arjun's, built from the Requirements"
 
 
 def test_define_fills_in_code_what_it_would_otherwise_ask_again():
@@ -182,5 +184,93 @@ def test_reworded_journeys_are_matched_as_a_whole_not_first_come_first_served():
     d = {"personas": [], "journeys": [{"persona": "X", "task": "Book a slot for a vaccination"},
                                       {"persona": "Y", "task": "Book a slot for a checkup"}]}  # fmt: skip
     out = align_given(d, given)
-    assert [j["task"] for j in out["journeys"]] == ["Get a vaccination slot booked", "Book a slot for a health check"]
+    assert [j["task"] for j in out["journeys"]] == [g["job"] for g in given["journeys"]]
+    # the health check took the checkup journey's detail, the vaccination one the vaccination journey's
+    assert [j["persona"] for j in out["journeys"]] == ["Asha", "Priya"]
     assert check_define_given(out, given) == []
+
+
+def test_in_lean_the_journeys_are_the_approved_ones_even_when_the_model_copies_its_example():
+    from agent_runtime.design_checks import align_given, check_define, check_define_given
+
+    given = {"personas": [{"name": "Arjun"}, {"name": "Neha"}],
+             "journeys": [{"persona": "Arjun", "job": "Find a partner, invite, run together and post the run",
+                           "steps": ["Finds a runner nearby", "Invites them", "Runs and posts"]},
+                          {"persona": "Neha", "job": "Register her race and reach Indian runners directly",
+                           "steps": ["Registers the race", "Sees sign-ups"]}]}  # fmt: skip
+    maya = {"name": "Maya", "role": "Gym regular", "goals": ["Log fast"], "pains": ["Typing"], "device": "phone",
+            "situation": "At the gym", "accessibility": [], "source": "brief"}  # fmt: skip
+    copied = {"personas": [maya, {**maya, "name": "Arjun"}, {**maya, "name": "Neha"}],
+              "top_tasks": ["Log a workout", "See this week's progress"], "chosen": "A", "concepts": [{"name": "A"}],
+              "journeys": [{"task": "Log a workout", "persona": "Maya", "entry": "x", "steps": [], "success": "x",
+                            "failures": []},
+                           {"task": "See this week's progress", "persona": "Maya", "entry": "x", "steps": [],
+                            "success": "x", "failures": []}]}  # fmt: skip
+    out = align_given(copied, given)
+    assert [j["task"] for j in out["journeys"]] == [g["job"] for g in given["journeys"]]
+    assert [p["name"] for p in out["personas"]] == ["Arjun", "Neha"]
+    assert out["journeys"][1]["steps"][0]["step"] == "Registers the race"
+    assert check_define_given(out, given) == [] and check_define(out, []) == []
+
+
+def test_only_the_first_main_button_stays_main():
+    from agent_runtime.design_checks import one_primary, primary_buttons
+
+    ui = 'html`<${Button} onClick=${a}>Invite<//> <${Button}>Post<//> <${Button} variant="default" x>Join<//> ' \
+         '<${Button} variant="ghost">Skip<//> <${Button} size="icon">+<//>`'  # fmt: skip
+    out = one_primary(ui)
+    assert primary_buttons(out) == 1
+    assert "<${Button} onClick=${a}>Invite" in out and '<${Button} variant="outline">Post' in out
+    assert '<${Button} variant="outline" x>Join' in out and 'variant="ghost">Skip' in out
+    kit = '<button class="btn primary">A</button><button class="btn primary big">B</button>'
+    assert primary_buttons(one_primary(kit)) == 1 and 'class="btn big"' in one_primary(kit)
+
+
+def test_small_text_becomes_normal_when_large_text_is_needed():
+    from agent_runtime.design_checks import _SMALL, no_small_text
+
+    code = (
+        '<p class="text-xs text-muted">Mon</p><span class="text-[12px]">x</span>'
+        '<i style="font-size: 11px">y</i><b style=${{ fontSize: 12 }}>z</b><em class="note tiny">w</em>'
+        '<p class="text-sm">kept</p>'
+    )
+    fixed = no_small_text(code)
+    assert not _SMALL.search(fixed)
+    assert "text-sm" in fixed and "Mon" in fixed and "text-muted" in fixed
+
+
+def test_a_button_with_a_comparison_inside_is_read_as_one_tag():
+    from agent_runtime.design_checks import one_primary, primary_buttons
+
+    code = 'html`<${Button}>A<//> <${Button} disabled=${count > 10} onClick=${() => go("x")} variant="default">B<//>`'
+    fixed = one_primary(code)
+    assert primary_buttons(code) == 2 and primary_buttons(fixed) == 1
+    assert fixed.count("variant=") == 1 and 'variant="outline"' in fixed and "count > 10" in fixed
+
+
+def test_one_main_button_counts_both_kinds_together():
+    from agent_runtime.design_checks import one_primary, primary_buttons
+
+    assert primary_buttons(one_primary('<${Button}>A<//><button class="btn primary">B</button>')) == 1
+
+
+def test_tiny_is_removed_cleanly_wherever_it_is():
+    from agent_runtime.design_checks import no_small_text
+
+    assert no_small_text('<i class="tiny note">a</i><b class="note tiny x">b</b>') == (
+        '<i class="note">a</i><b class="note x">b</b>'
+    )
+
+
+def test_a_long_approved_job_keeps_the_models_journey():
+    from agent_runtime.design_checks import align_given
+
+    job = "Book a slot for a vaccination and show confirmation with the clinic address and a reminder the day " * 2
+    given = {"personas": [{"name": "Asha"}], "journeys": [{"persona": "Asha", "job": job, "steps": ["a", "b"]}]}
+    d = {
+        "personas": [{"name": "Asha"}],
+        "journeys": [
+            {"persona": "Asha", "task": job, "entry": "Taps Book", "steps": [], "success": "ok", "failures": []}
+        ],
+    }
+    assert align_given(d, given)["journeys"][0]["entry"] == "Taps Book"

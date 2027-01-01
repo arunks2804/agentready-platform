@@ -169,8 +169,57 @@ def review_score(r: dict) -> int:
 
 # ---------- what a screen's code does ----------
 
-_KIT_PRIMARY = re.compile(r"class=[\"'][^\"']*\bbtn\b[^\"']*\bprimary\b")
-_UI_BUTTON = re.compile(r"<\$\{Button\}([^>]*)>")
+# One class attribute, then a word check on it: a single pattern with two open spans backtracks badly on long classes.
+_CLASS_ATTR = re.compile(r"class=[\"']([^\"']*)")
+
+
+def _kit_primary(m: re.Match) -> bool:
+    return bool(re.search(r"\bbtn\b", m.group(1)) and re.search(r"\bprimary\b", m.group(1)))
+
+
+_UI_BUTTON_OPEN = "<${Button}"
+
+
+def _ui_buttons(code: str) -> list[tuple[int, int, str]]:
+    """Each <${Button} …> tag as (start, end, attributes). The tag ends at the first > outside ${…} and quotes, so
+    `disabled=${n > 3}` or `onClick=${() => …}` stay inside it."""
+    out: list[tuple[int, int, str]] = []
+    i = code.find(_UI_BUTTON_OPEN)
+    while i != -1:
+        j, depth, quote = i + len(_UI_BUTTON_OPEN), 0, ""
+        while j < len(code):
+            ch = code[j]
+            if quote:
+                if ch == "\\":
+                    j += 1
+                elif ch == quote:
+                    quote = ""
+            elif ch in "\"'`":
+                quote = ch
+            elif code.startswith("${", j):
+                depth += 1
+                j += 1
+            elif ch == "{" and depth:
+                depth += 1
+            elif ch == "}" and depth:
+                depth -= 1
+            elif ch == ">" and depth == 0:
+                break
+            j += 1
+        if j >= len(code):
+            break
+        out.append((i, j + 1, code[i + len(_UI_BUTTON_OPEN) : j]))
+        i = code.find(_UI_BUTTON_OPEN, j + 1)
+    return out
+
+
+def _main_button(attrs: str) -> bool:
+    """A Button with no variant (or variant default) that isn't an icon button: the screen's main action."""
+    top = re.sub(r"\$\{[^}]*\}", "", attrs)  # a variant inside an expression isn't this button's own
+    v = re.search(r"\bvariant=[\"']?([a-z]+)", top)
+    return (v is None or v.group(1) == "default") and not re.search(r"size=[\"']icon", top)
+
+
 _FIELD = re.compile(
     r"<(input|select|textarea)\b(?![^>]*type=[\"'](hidden|submit|button|checkbox|radio)[\"'])"
     r"|<\$\{(Input|Textarea|Select|Combobox|RadioGroup|QuantityStepper|RangeSlider|OtpInput|TagInput)\}",
@@ -212,12 +261,52 @@ def unlabeled_inputs(code: str) -> int:
 
 
 def primary_buttons(code: str) -> int:
-    n = len(_KIT_PRIMARY.findall(code))
-    for attrs in _UI_BUTTON.findall(code):
-        m = re.search(r"variant=[\"']?([a-z]+)", attrs)
-        if (m is None or m.group(1) == "default") and 'size="icon"' not in attrs and "size='icon'" not in attrs:
-            n += 1
-    return n
+    n = sum(1 for m in _CLASS_ATTR.finditer(code) if _kit_primary(m))
+    return n + sum(1 for _, _, attrs in _ui_buttons(code) if _main_button(attrs))
+
+
+def one_primary(code: str) -> str:
+    """Only the first main button stays main; later ones become outline (ui) or plain btn (kit), in code. Models
+    often make every button main and can't be argued out of it; which button leads is kept as they wrote it. One
+    count for both kinds, so a screen mixing them still ends with one."""
+    seen = 0
+    parts, last = [], 0
+    for start, end, attrs in _ui_buttons(code):
+        if _main_button(attrs):
+            seen += 1
+            if seen > 1:
+                attrs = re.sub(r"\s*\bvariant=[\"']?default[\"']?", "", attrs)
+                parts += [code[last:start], f'<${{Button}} variant="outline"{attrs}>']
+                last = end
+    code = "".join(parts) + code[last:]
+
+    def fix_kit(m: re.Match) -> str:
+        nonlocal seen
+        if not _kit_primary(m):
+            return m.group(0)
+        seen += 1
+        return m.group(0) if seen == 1 else re.sub(r"\s*\bprimary\b", "", m.group(0))
+
+    return _CLASS_ATTR.sub(fix_kit, code)
+
+
+def no_small_text(code: str) -> str:
+    """When large text is needed, the small sizes become the normal size, in code. Models reach for the
+    smallest size for captions and dates and keep doing it when told not to; the words stay as they wrote them."""
+    code = re.sub(r"\btext-xs\b|\btext-\[(?:[0-9]|1[0-3])px\]", "text-base", code)
+    code = re.sub(r"font-size:\s*(?:[0-9]|1[0-3])px", "font-size: 16px", code)
+    code = re.sub(
+        r"(fontSize\s*:\s*[\"']?)(?:[0-9]|1[0-3])(px)?\b", lambda m: m.group(1) + "16" + (m.group(2) or ""), code
+    )
+    return re.sub(
+        r"(class=[\"'])([^\"']*)",
+        lambda m: (
+            m.group(1) + " ".join(w for w in m.group(2).split(" ") if w and w != "tiny")
+            if re.search(r"\btiny\b", m.group(2))
+            else m.group(0)
+        ),
+        code,
+    )
 
 
 def measure_screen(code: str, screen: dict, targets: dict) -> list[dict]:
@@ -385,11 +474,18 @@ def align_given(d: dict, given: dict) -> dict:
                 })  # fmt: skip
                 names.add(norm(gp["name"]))
     taken: set[int] = {
-        i for i, j in enumerate(d["journeys"]) for g in given.get("journeys") or [] if norm(j["task"]) == norm(g["job"])
+        i
+        for i, j in enumerate(d["journeys"])
+        for g in given.get("journeys") or []
+        if norm(j["task"][:160]) == norm(g["job"][:160])
     }
     # Match the reworded ones as a whole, the assignment with the most words in common (at most 4 each way, so
     # trying every order is cheap), so one journey can't take another's closest match.
-    todo = [g for g in given.get("journeys") or [] if not any(norm(j["task"]) == norm(g["job"]) for j in d["journeys"])]
+    todo = [
+        g
+        for g in given.get("journeys") or []
+        if not any(norm(j["task"][:160]) == norm(g["job"][:160]) for j in d["journeys"])
+    ]
     free = [i for i in range(len(d["journeys"])) if i not in taken]
 
     def score(g: dict, i: int) -> float:
@@ -410,7 +506,29 @@ def align_given(d: dict, given: dict) -> dict:
     # The top tasks are the approved journeys' jobs, word for word.
     if jobs_in_order := [g["job"][:160] for g in given.get("journeys") or [] if g.get("job")]:
         d["top_tasks"] = jobs_in_order[:4]
+        # The journeys are the approved ones: the model's detail where it wrote one, the Requirements' steps where
+        # it didn't; a journey of its own (an example copied from its instructions, say) is dropped.
+        mine = {norm(j["task"][:160]): j for j in d["journeys"]}
+        d["journeys"] = [mine.get(norm(g["job"][:160])) or _from_requirements(g) for g in given["journeys"][:4]]
+    if given.get("personas"):
+        keep = {norm(g["name"]) for g in given["personas"]}
+        d["personas"] = [p for p in d["personas"] if norm(p["name"]) in keep] or d["personas"]
     return d
+
+
+def _from_requirements(g: dict) -> dict:
+    """A journey the model left out, as the PM approved it in the Requirements."""
+    steps = [str(s)[:160] for s in g.get("steps") or [] if len(str(s)) >= 3][:8]
+    while len(steps) < 2:
+        steps.append(g["job"][:160])
+    return {
+        "task": g["job"][:160],
+        "persona": g.get("persona") or "",
+        "entry": "Opens the app",
+        "steps": [{"step": s, "feeling": "", "pain": ""} for s in steps],
+        "success": g["job"][:200],
+        "failures": [{"what": "The connection drops part way", "recovery": "What they entered is kept; try again"}],
+    }
 
 
 _MOSCOW = {"P1": "must", "P2": "should", "P3": "could", "P4": "wont"}

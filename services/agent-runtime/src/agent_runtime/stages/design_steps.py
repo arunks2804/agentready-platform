@@ -29,6 +29,8 @@ from ..design_checks import (
     fill_define,
     journey_steps_ok,
     measure_screen,
+    no_small_text,
+    one_primary,
     sent_back,
     targets_of,
 )
@@ -366,6 +368,54 @@ def action_names(code: str) -> list[str]:
     return names
 
 
+def _kit_rules(plan: dict, sid: str) -> str:
+    """This screen's kit, said up front (the spec's example uses the other kit, and models copy examples)."""
+    if plan.get("foundation") == "shadcn":
+        return (
+            f'Kit: shadcn. Register with ui.screen("{sid}", {{ title, render(params) {{ … }} }}) and take parts from '
+            "ui (const { html, Button, Card, Empty, db, fmt } = ui). Give every list an <${Empty} …/> for no rows. "
+            'One Button without a variant is the main action; every other Button has variant="outline", '
+            '"secondary" or "ghost". There is no kit and no ui.actions, ui.invalid, ui.refresh or ui.confirm here: '
+            "buttons use onClick and forms onSubmit (e.preventDefault()), keep fields and errors in React.useState "
+            "and show an error in Field's error; write with db.run and read with ui.useDb(() => db.all(…)) so the "
+            "screen updates; ui.toast for messages, ui.go(id) to move, ui.now() for the time, a Dialog to ask first."
+        )
+    return (
+        f'Kit: kit. Register with kit.screen("{sid}", {{ title, render(params) {{ … }} }}). Give every list a '
+        'kit.empty(…) for no rows. One class="btn primary" is the main action; other buttons are "btn". There is no '
+        "ui and no React here: actions go in kit.actions({…})."
+    )
+
+
+# Parts only the kit has: a shadcn screen that calls them stops the whole prototype ("ui.actions is not a function").
+_KIT_ONLY = ("actions", "invalid", "refresh", "raw", "esc", "icon", "badge", "empty", "skeleton", "confirm", "current")
+_COMMENTS = re.compile(r"/\*.*?\*/|(?<![:\\])//[^\n]*", re.DOTALL)
+
+
+def same_in_ui(code: str) -> str:
+    """The kit's parts that ui has under the same name, renamed in code (kit.now is ui.now)."""
+    return re.sub(r"\bkit\.(now|sleep|toast|go|db|fmt|html)\b", r"ui.\1", code)
+
+
+def wrong_kit(foundation: str, code: str) -> list[str]:
+    """Parts of the other kit, which don't exist in this one (models mix the two). Comments don't count."""
+    code = _COMMENTS.sub("", code)
+    if foundation == "shadcn":
+        found = sorted(set(re.findall(r"\bkit\.(\w+)", code)))
+        problems = (
+            [f"This app uses shadcn: there is no kit here (found kit.{', kit.'.join(found)}). Use ui."] if found else []
+        )
+        bad = sorted({m for m in re.findall(r"\bui\.(\w+)\b", code) if m in _KIT_ONLY})
+        if bad:
+            problems.append(
+                f"ui has no {', '.join('ui.' + b for b in bad)}: those are the other kit's. Buttons use onClick, forms "
+                "onSubmit with React.useState, errors go in Field's error, and asking first uses a Dialog."
+            )
+        return problems
+    found = sorted(set(re.findall(r"\bui\.(\w+)", code)))
+    return [f"This app uses the kit: there is no ui here (found ui.{', ui.'.join(found)}). Use kit."] if found else []
+
+
 def check_screen(plan: dict, sid: str, code: str, db: dict) -> list[str]:
     """One screen: it registers itself, its actions are its own, and it passes the prototype lint on its own."""
     ns = "ui" if plan.get("foundation") == "shadcn" else "kit"
@@ -375,6 +425,7 @@ def check_screen(plan: dict, sid: str, code: str, db: dict) -> list[str]:
     for other in plan["screens"]:
         if other["id"] != sid and re.search(rf"{ns}\.screen\(\s*[\"']{re.escape(other['id'])}[\"']", code):
             problems.append(f"Write only the {sid} screen here; {other['id']} is its own step.")
+    problems += wrong_kit(plan.get("foundation", "kit"), code)
     if re.search(rf"{ns}\.app\(", code):
         problems.append(f"Don't call {ns}.app(...): the platform writes the app shell.")
     for key in action_names(code):
@@ -502,8 +553,15 @@ async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done:
             body += "\n\n" + data("screen", _js(screen))
             written = [k.removeprefix("screen.") for k in done if k.startswith("screen.")]
             body += "\n\n" + data("screens_written", _js(written))
+            body += "\n\n" + _kit_rules(plan, sid)
+            if targets.get("large_text"):
+                body += " Large text is needed: no text-xs or text sizes under 14px anywhere."
             r = await _agent(inp, deps, "screen-writer", DesignScreen, body, problems)
-            code, notes = r.output["code"], r.output.get("notes")
+            code, notes = one_primary(r.output["code"]), r.output.get("notes")
+            if targets.get("large_text"):
+                code = no_small_text(code)
+            if plan.get("foundation") == "shadcn":
+                code = same_in_ui(code)
             checks = measure_screen(code, screen, targets)
             probs = check_screen(plan, sid, code, done.get("database") or {})
             probs += [f"{c['check']}: {c['detail']}." for c in checks if not c["ok"] and c["severity"] == "high"]

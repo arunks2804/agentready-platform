@@ -757,7 +757,7 @@ class ScreenNotes(BaseModel):
 
 
 class DesignScreen(BaseModel):
-    code: str = Field(min_length=80, max_length=8000, description="This screen's code: its screen() and its actions")
+    code: str = Field(min_length=80, max_length=12000, description="This screen's code: its screen() and its actions")
     notes: ScreenNotes | None = None
 
 

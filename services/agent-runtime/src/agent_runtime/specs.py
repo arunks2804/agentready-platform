@@ -30,6 +30,9 @@ class Spec:
     temperature: float = 0.1
     max_tokens: int = 2048
     json_output: bool = False
+    # The field written as a fenced code block beside the JSON, not inside it: code in a JSON string needs every
+    # quote escaped, which models get wrong somewhere in a long screen.
+    code_field: str = ""
     timeout_s: int = 120
     output_schema: str = ""
     requires: list[dict] = field(default_factory=list)
@@ -95,6 +98,7 @@ def load_spec(name: str, agents_dir: Path | None = None, skills_dir: Path | None
         temperature=float(settings.get("temperature", 0.1)),
         max_tokens=int(limits.get("max_tokens", 2048)),
         json_output=bool(settings.get("json_output", False)),
+        code_field=str(settings.get("code_field", "")),
         timeout_s=int(limits.get("timeout_s", 120)),
         output_schema=str(front.get("output_schema", "")),
         requires=_requires(front.get("requires") or [], path.name),
