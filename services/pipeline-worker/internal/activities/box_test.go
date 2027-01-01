@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/gitbroker"
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/sandbox"
 )
@@ -192,4 +194,95 @@ func TestABoxTooBigToKeepSaysSoClearly(t *testing.T) {
 	if _, ok := w.saved["1234abcd-0000/S-1"]; ok {
 		t.Fatal("nothing is saved")
 	}
+}
+
+const (
+	headSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	newSHA  = "cccccccccccccccccccccccccccccccccccccccc"
+)
+
+// withGitHub gives the world a fake GitHub holding the story's open pull request #7 on its branch at headSHA.
+func withGitHub(t *testing.T, c *Code, files map[string]string) *[]string {
+	t.Helper()
+	calls := &[]string{}
+	var mu sync.Mutex
+	gh := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		key := r.Method + " " + r.URL.Path
+		*calls = append(*calls, key)
+		reply := func(v string) { _, _ = io.WriteString(rw, v) }
+		switch {
+		case key == "GET /repos/arun/fitness/pulls/7":
+			reply(`{"state":"open","head":{"ref":"shipyard/s-1-r1-v1","sha":"` + headSHA + `"}}`)
+		case strings.Contains(key, "/tarball/"):
+			top := map[string]string{} // GitHub's tarballs hold one top folder
+			for n, b := range files {
+				top["arun-fitness-aaaaaaa/"+n] = b
+			}
+			_, _ = rw.Write(tgzOf(t, top))
+		case strings.HasSuffix(key, "/git/ref/heads/shipyard/s-1-r1-v1"):
+			reply(`{"object":{"sha":"` + headSHA + `"}}`)
+		case strings.Contains(key, "GET /repos/arun/fitness/git/commits/"):
+			reply(`{"tree":{"sha":"t0"}}`)
+		case strings.HasSuffix(key, "/git/blobs"):
+			reply(`{"sha":"b1"}`)
+		case strings.HasSuffix(key, "/git/trees"):
+			reply(`{"sha":"t1"}`)
+		case key == "POST /repos/arun/fitness/git/commits":
+			reply(`{"sha":"` + newSHA + `"}`)
+		case r.Method == "PATCH":
+			reply(`{"html_url":"https://github.com/arun/fitness/pull/7"}`)
+		default:
+			rw.WriteHeader(404)
+			reply(`{"message":"Not Found"}`)
+		}
+	})
+	c.Sandboxes.HTTP.Transport.(route)["gh"] = gh
+	c.Git = &gitbroker.Broker{Token: "test", API: "http://gh", HTTP: c.Sandboxes.HTTP}
+	return calls
+}
+
+func openPR() BoxInfo {
+	return BoxInfo{ID: "sbx-0123456789ab", Address: boxAddr, GitHub: true, Owner: "arun", Name: "fitness", Base: "main", SHA: headSHA,
+		Branch: "shipyard/s-1-r1-v1", Attempt: 1, Head: headSHA, PR: &gitbroker.PullRequest{Number: 7, URL: "https://github.com/arun/fitness/pull/7", Branch: "shipyard/s-1-r1-v1"}}
+}
+
+func TestAChangeToAStoryWithAnOpenPullRequestUpdatesIt(t *testing.T) {
+	c, w := world(t)
+	calls := withGitHub(t, c, map[string]string{"a.js": "old"})
+	w.inBox = tgzOf(t, map[string]string{"a.js": "new"})
+	info, err := c.FinishCode(t.Context(), FinishCodeInput{RunID: "r1", StoryID: "S-1", Info: openPR(), Attempt: 2, Title: "S-1: List", Body: "b"})
+	require.NoError(t, err)
+	require.Equal(t, "shipyard/s-1-r1-v1", info.Branch, "the same branch, not a -v2 one")
+	require.Equal(t, 7, info.PR.Number)
+	require.Equal(t, newSHA, info.Head)
+	for _, k := range *calls {
+		require.NotEqual(t, "POST /repos/arun/fitness/pulls", k, "no new pull request")
+		require.NotEqual(t, "POST /repos/arun/fitness/git/refs", k, "no new branch")
+	}
+}
+
+func TestRerunningTheChecksAfterAPushChangesNothingOnGitHub(t *testing.T) {
+	c, w := world(t)
+	calls := withGitHub(t, c, map[string]string{"a.js": "theirs"})
+	w.inBox = tgzOf(t, map[string]string{"a.js": "theirs"})
+	info, err := c.FinishCode(t.Context(), FinishCodeInput{RunID: "r1", StoryID: "S-1", Info: openPR(), Attempt: 3, Title: "S-1", Body: "b"})
+	require.NoError(t, err)
+	require.Equal(t, headSHA, info.Head)
+	for _, k := range *calls {
+		require.False(t, strings.HasPrefix(k, "PATCH") || strings.HasPrefix(k, "POST"), "nothing is written: %s", k)
+	}
+}
+
+func TestSyncingLoadsThePersonsPush(t *testing.T) {
+	c, w := world(t)
+	withGitHub(t, c, map[string]string{"a.js": "theirs"})
+	cur := openPR()
+	cur.Head = newSHA // Shipyard's last commit; the branch is now at headSHA (a person's push)
+	info, err := c.PrepareBox(t.Context(), PrepareBoxInput{RunID: "r1", StoryID: "S-1", Current: &cur, Sync: true})
+	require.NoError(t, err)
+	require.Equal(t, headSHA, info.Head)
+	require.Len(t, w.loaded, 1, "the box gets the branch's files")
+	require.True(t, w.strip[0])
 }

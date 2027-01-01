@@ -21,6 +21,7 @@ from ..runner import AgentResult, run_json_agent
 from ..sandbox import Box, BoxError, RunOut
 from ..specs import load_spec
 from . import Deps, StageInput, StageResult, data, requests_block
+from . import nfr_checks as nfrc
 from .plan import stage_out
 
 ROUNDS = 4
@@ -579,6 +580,26 @@ def test_totals(out: RunOut | None) -> dict:
     return {"passed": passed, "failed": failed, "skipped": skipped, "seconds": round(out.seconds, 1) if out else 0}
 
 
+async def time_endpoints(inp: StageInput, box: Box, rt: str, trace: Trace) -> list[dict]:
+    """Stage 9: time the story's endpoints against the p95 NFR before the merge (docs/plans/lean-flow.md)."""
+    nfr = nfrc.run_nfr(inp)
+    if not nfr.get("response_ms_p95"):
+        return []
+    calls, skipped = nfrc.timing_plan(inp, nfrc.story_endpoints(inp, story_of(inp)))
+    if not calls:
+        return nfrc.timing_checks(nfr, [], skipped, "")
+    try:
+        for c in calls:
+            if c["body"]:
+                await box.write(c["body"], c["json"])
+        r = await run_cmd(box, ["sh", "-c", nfrc.timing_script(rt, calls)], trace, "time the endpoints", 300)
+    finally:
+        for c in calls:
+            if c["body"]:
+                await box.delete(c["body"])
+    return nfrc.timing_checks(nfr, calls, skipped, r.stdout)
+
+
 async def run_tests(inp: StageInput, deps: Deps) -> StageResult:
     box = open_box(inp, deps)
     rt = runtime_of(inp)
@@ -623,13 +644,21 @@ async def run_tests(inp: StageInput, deps: Deps) -> StageResult:
         "trace": trace.steps,
         "files": edits.files(),
     }
+    summary = f"{len(added)} test files added; {totals['passed']} passed, {totals['failed']} failed"
     if not (last and last.ok):
         out["stop"] = "Tests fail in the sandbox. Look at the trace, then request changes or retry."
-    return StageResult(
-        output=out,
-        summary=f"{len(added)} test files added; {totals['passed']} passed, {totals['failed']} failed",
-        calls=calls,
-    )
+    elif rows := await time_endpoints(inp, box, rt, trace):
+        out["nfr_checks"] = rows
+        out["trace"] = trace.steps
+        if miss := nfrc.missed(rows):
+            worst = ", ".join(f"{r['endpoint']} {r['result']}" for r in miss[:3])
+            out["stop"] = (
+                f"Slower than the NFR ({miss[0]['target']} p95): {worst}. Fix it (request changes) or accept it."
+            )
+            summary += f"; {len(miss)} endpoint{'s' * (len(miss) != 1)} slower than {miss[0]['target']}"
+        else:
+            summary += "; endpoints within the response-time NFR"
+    return StageResult(output=out, summary=summary, calls=calls)
 
 
 # ---------- 10 QA ----------
@@ -891,7 +920,11 @@ async def run_security(inp: StageInput, deps: Deps) -> StageResult:
     ]
     highs = sum(1 for s in scanners for f in s["findings"] if f["severity"] == "high")
     blockers = sum(1 for c in review["comments"] if c["severity"] == "blocker")
-    blocking = bool(highs or blockers or review["verdict"] == "request_changes")
+    # Personal data or more: sign-in on every endpoint and no personal fields in logs (docs/plans/lean-flow.md).
+    doc, _ = nfrc._contract(inp)
+    nfr_rows = nfrc.data_checks(nfrc.run_nfr(inp), doc, nfrc.story_endpoints(inp, story_of(inp)), texts)
+    nfr_miss = nfrc.missed(nfr_rows)
+    blocking = bool(highs or blockers or review["verdict"] == "request_changes" or nfr_miss)
     out = {
         "story": story_ref(inp),
         "pr": pr_stub(inp, merged_files(inp), f"{inp.story_id}: change"),
@@ -899,15 +932,20 @@ async def run_security(inp: StageInput, deps: Deps) -> StageResult:
         "review": review,
         "blocking": blocking,
     }
+    if nfr_rows:
+        out["nfr_checks"] = nfr_rows
     if blocking:
         out["stop"] = (
             f"{highs} high-severity findings and {blockers} blocking review comments. "
             "Fix them (request changes) or accept the risk."
         )
+        if nfr_miss:
+            out["stop"] += " Data protection: " + " ".join(r["detail"] for r in nfr_miss)
     summary = (
         "No high-severity findings; the review approves"
         if not blocking
         else f"Blocked: {highs} high findings, {blockers} blocking comments"
+        + (f", {len(nfr_miss)} data-protection checks missed" if nfr_miss else "")
     )
     return StageResult(output=out, summary=summary, calls=[res])
 
@@ -1011,13 +1049,34 @@ async def run_deploy(inp: StageInput, deps: Deps) -> StageResult:
         "trace": trace.steps,
         "log": (started or built).tail(3000),
     }
+    summary = "Builds and starts in the sandbox preview" if ok else "Doesn't start in the sandbox"
     if not ok:
         out["stop"] = "It doesn't build or start in the sandbox. See the log, then request changes."
-    return StageResult(
-        output=out,
-        summary="Builds and starts in the sandbox preview" if ok else "Doesn't start in the sandbox",
-        calls=[],
-    )
+    elif rows := await load_test(inp, box, rt, trace):
+        out["nfr_checks"] = rows
+        out["nfr_note"] = "The sandbox isn't production hardware: a first check, not proof."
+        out["trace"] = trace.steps
+        if miss := nfrc.missed(rows):
+            out["stop"] = f"The load test missed the NFR: {miss[0]['result']}. Fix it (request changes) or accept it."
+            summary += "; the load test missed the NFR"
+        elif any(r["status"] == "passed" for r in rows):
+            summary += "; the load test at peak passed"
+    return StageResult(output=out, summary=summary, calls=[])
+
+
+async def load_test(inp: StageInput, box: Box, rt: str, trace: Trace) -> list[dict]:
+    """Stage 13: a short load test at the peak rate (capped for the sandbox), plus what only production shows."""
+    nfr = nfrc.run_nfr(inp)
+    rows: list[dict] = []
+    if nfr.get("peak_requests_per_second"):
+        calls, _ = nfrc.timing_plan(inp, nfrc.story_endpoints(inp, story_of(inp)))
+        path = next((c["path"] for c in calls if c["method"] == "GET"), None)
+        stdout = ""
+        if path:
+            argv = ["sh", "-c", nfrc.load_script(rt, path, nfrc.load_rate(nfr))]
+            stdout = (await run_cmd(box, argv, trace, "load test at peak", 180)).stdout
+        rows += nfrc.load_checks(nfr, path, stdout)
+    return rows + nfrc.live_only(nfr)
 
 
 async def run_verify(inp: StageInput, deps: Deps) -> StageResult:

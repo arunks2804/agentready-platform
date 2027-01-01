@@ -26,8 +26,12 @@ import (
 
 const (
 	maxChatMessages = 200
-	chatStages      = 3 // the MRD, the PRD and Design have a chat
+	// Every stage has a chat: the run's own stages (0 to 5) and each story's (6 to 14, with the story's id).
+	lastChatStage = 14
+	firstStory    = 6
 )
+
+var storyID = regexp.MustCompile(`^[SB]-\d{1,3}$`)
 
 type chatEntry struct {
 	ID        string          `json:"id"`
@@ -36,6 +40,7 @@ type chatEntry struct {
 	Mode      string          `json:"mode"`
 	PointedAt []string        `json:"pointed_at"`
 	Stage     *int            `json:"stage,omitempty"` // in a run's chat, the stage the person was looking at
+	Story     string          `json:"story,omitempty"` // and the story, for stages 6 to 14
 	Reply     json.RawMessage `json:"reply"`
 	Model     string          `json:"model,omitempty"`
 	// Status of a proposed change: proposed, applied, declined, undone or partly_undone. Empty for an answer.
@@ -51,7 +56,11 @@ type chatApply struct {
 	By     string      `json:"by"`
 	At     string      `json:"at"`
 	Stages []int       `json:"stages"`
-	Before map[int]int `json:"before"` // each stage's version before the change, for undo
+	Before map[int]int `json:"before"` // each run stage's version before the change, for undo
+	// Stories changed (their code is changed again by asking, not undone), and the fix runs started for stories
+	// that were already merged.
+	Stories []string `json:"stories,omitempty"`
+	FixRuns []string `json:"fix_runs,omitempty"`
 }
 
 type chatUndo struct {
@@ -81,6 +90,7 @@ type chatReply struct {
 
 type chatChange struct {
 	Stage   int      `json:"stage"`
+	Story   string   `json:"story"` // stages 6 to 14
 	Parts   []string `json:"parts"`
 	Summary string   `json:"summary"`
 	Request string   `json:"request"`
@@ -93,6 +103,7 @@ type page struct {
 	Kind  string `json:"kind"`
 	RunID string `json:"run_id,omitempty"`
 	Stage int    `json:"stage"`
+	Story string `json:"story,omitempty"`
 	ID    string `json:"id,omitempty"`
 }
 
@@ -187,6 +198,7 @@ func (s *Server) sendChat(w http.ResponseWriter, r *http.Request) {
 		Message   string   `json:"message"`
 		PointedAt []string `json:"pointed_at"`
 		Stage     *int     `json:"stage"`
+		Story     string   `json:"story"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -205,8 +217,11 @@ func (s *Server) sendChat(w http.ResponseWriter, r *http.Request) {
 	case !slices.Contains([]string{"auto", "ask", "plan"}, in.Mode):
 		problem(w, http.StatusBadRequest, "invalid mode", "mode must be auto, ask or plan")
 		return
-	case p.Kind == "stage" && (in.Stage == nil || *in.Stage < 0 || *in.Stage >= chatStages):
-		problem(w, http.StatusBadRequest, "invalid stage", "say which stage (0 to 2) you're looking at")
+	case p.Kind == "stage" && (in.Stage == nil || *in.Stage < 0 || *in.Stage > lastChatStage):
+		problem(w, http.StatusBadRequest, "invalid stage", "say which stage (0 to 14) you're looking at")
+		return
+	case p.Kind == "stage" && (*in.Stage >= firstStory) != (in.Story != ""), in.Story != "" && !storyID.MatchString(in.Story):
+		problem(w, http.StatusBadRequest, "invalid story", "stages 6 to 14 belong to a story: say which one (S-1, B-1, …)")
 		return
 	case len(in.PointedAt) > 20:
 		problem(w, http.StatusBadRequest, "too many parts", "point at 20 parts or fewer")
@@ -216,9 +231,9 @@ func (s *Server) sendChat(w http.ResponseWriter, r *http.Request) {
 		in.PointedAt[i] = truncate(strings.TrimSpace(x), 100)
 	}
 	if p.Kind == "stage" {
-		p.Stage = *in.Stage
+		p.Stage, p.Story = *in.Stage, in.Story
 	} else {
-		in.Stage = nil
+		in.Stage, in.Story = nil, ""
 	}
 	t, err := s.thread(r.Context(), key)
 	if err != nil {
@@ -237,7 +252,7 @@ func (s *Server) sendChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	e := chatEntry{ID: uuid.NewString(), User: u.Name, Text: in.Message, Mode: in.Mode, PointedAt: nonNil(in.PointedAt),
-		Stage: in.Stage, Reply: res.Output, Model: res.Model, At: now()}
+		Stage: in.Stage, Story: in.Story, Reply: res.Output, Model: res.Model, At: now()}
 	var rep chatReply
 	_ = json.Unmarshal(res.Output, &rep)
 	if rep.Kind == "change" && len(rep.Changes) > 0 {
@@ -290,19 +305,28 @@ func (s *Server) chatContext(ctx context.Context, p page, t chatThread, mode, ms
 	in["company_goals"] = goals
 	switch p.Kind {
 	case "stage":
-		run, err := s.Store.GetRun(ctx, p.RunID)
+		run, err := s.runWithStories(ctx, p.RunID)
 		if err != nil {
 			return nil, err
 		}
 		in["run"] = map[string]any{"title": run.Title, "brief": truncate(run.Brief, 3000), "status": run.Status,
-			"start_from": run.StartFrom, "scope": run.Scope}
+			"start_from": run.StartFrom, "scope": run.Scope, "flow": run.Flow}
 		stages := map[string]json.RawMessage{}
+		story := map[string]json.RawMessage{}
 		for _, sg := range run.Stages {
-			if sg.Number < chatStages && len(sg.Output) > 0 {
+			switch {
+			case len(sg.Output) == 0:
+			case sg.StoryID == "" && sg.Number < firstStory:
 				stages[strconv.Itoa(sg.Number)] = sg.Output
+			case p.Story != "" && sg.StoryID == p.Story:
+				story[strconv.Itoa(sg.Number)] = sg.Output
 			}
 		}
 		in["stages"] = stages
+		in["stories"] = storyStates(run)
+		if p.Story != "" {
+			in["story"] = map[string]any{"id": p.Story, "stages": story}
+		}
 		if len(run.Product) > 0 {
 			var snap map[string]json.RawMessage
 			_ = json.Unmarshal(run.Product, &snap)
@@ -399,7 +423,7 @@ func (s *Server) findEntry(w http.ResponseWriter, r *http.Request) (page, string
 			var rep chatReply
 			_ = json.Unmarshal(m.Reply, &rep)
 			if m.Stage != nil {
-				p.Stage = *m.Stage
+				p.Stage, p.Story = *m.Stage, m.Story
 			}
 			return p, key, u, m, rep, true
 		}
@@ -448,9 +472,14 @@ func (s *Server) applyChat(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusBadRequest, "invalid choice", "choice must be all, here or just_this_run")
 		return
 	}
-	changes := rep.Changes
+	changes := slices.Clone(rep.Changes)
+	for i := range changes {
+		if changes[i].Stage >= firstStory && changes[i].Story == "" {
+			changes[i].Story = p.Story // a change to "this code" is for the story the person is on
+		}
+	}
 	if in.Choice == "here" {
-		changes = slices.DeleteFunc(slices.Clone(changes), func(c chatChange) bool { return c.Stage != p.Stage })
+		changes = slices.DeleteFunc(changes, func(c chatChange) bool { return c.Stage != p.Stage || c.Story != p.Story })
 	}
 	if len(changes) == 0 {
 		problem(w, http.StatusConflict, "nothing to change", "this reply has no change for this stage")
@@ -470,53 +499,114 @@ func (s *Server) applyChat(w http.ResponseWriter, r *http.Request) {
 	var missing []string
 	for _, c := range changes {
 		if !canChange(u, c.Stage) {
-			missing = append(missing, db.StageNames[c.Stage]+" needs the pm or "+StageRole[c.Stage]+" role")
+			missing = append(missing, db.StageNames[c.Stage]+" needs "+changeRoles(c.Stage))
 		}
 	}
 	if len(missing) > 0 {
 		problem(w, http.StatusForbidden, "forbidden", strings.Join(missing, "; ")+". Ask them to make the change from this chat.")
 		return
 	}
-	run, err := s.Store.GetRun(r.Context(), p.RunID)
+	run, err := s.runWithStories(r.Context(), p.RunID)
 	if err != nil {
 		s.docError(w, "that run", err)
 		return
 	}
-	if finished[run.Status] {
+	// A story's change goes to that story while it's being built. A story already merged keeps its pull request:
+	// the change becomes a fix run of its own, like a reported bug. A story that hasn't started can't be changed
+	// yet: its code is written from the tech plan when its turn comes.
+	states := map[string]string{}
+	for _, st := range storyStates(run) {
+		states[st["id"]] = st["state"]
+	}
+	fixes := 0
+	for _, c := range changes {
+		switch {
+		case c.Stage < firstStory:
+		case !storyID.MatchString(c.Story) || states[c.Story] == "":
+			problem(w, http.StatusConflict, "no such story", "that change is for a story this run doesn't have")
+			return
+		case states[c.Story] == "not_started":
+			problem(w, http.StatusConflict, "not started", c.Story+" hasn't started yet: change the Tech plan, or ask again once it's being built")
+			return
+		case states[c.Story] == "merged" || states[c.Story] == "done":
+			fixes++
+		}
+	}
+	if finished[run.Status] && fixes < len(changes) {
 		problem(w, http.StatusConflict, "run finished", "this run is "+run.Status+"; start a new run to change it")
 		return
 	}
 	before := map[int]int{}
 	for _, sg := range run.Stages {
-		before[sg.Number] = sg.CurrentVersion
+		if sg.StoryID == "" {
+			before[sg.Number] = sg.CurrentVersion
+		}
 	}
 	applied := chatApply{By: u.Name, At: now(), Before: map[int]int{}}
 	slices.SortFunc(changes, func(a, b chatChange) int { return a.Stage - b.Stage })
+	save := func() (chatEntry, error) {
+		var out chatEntry
+		err := s.setEntry(context.WithoutCancel(r.Context()), key, e.ID, func(m *chatEntry) {
+			m.Status, m.Applied, m.Choice, m.Reason = "applied", &applied, in.Choice, in.Reason
+			out = *m
+		})
+		return out, err
+	}
+	// Each part is sent as it's made. If one fails after others went out, the entry keeps what was made, so a retry
+	// can't send those again; the person asks again for the rest.
+	stopped := func(status int, title, detail string) {
+		if len(applied.Stages)+len(applied.Stories)+len(applied.FixRuns) == 0 {
+			problem(w, status, title, detail)
+			return
+		}
+		if _, err := save(); err != nil {
+			s.Log.Error("save partly applied chat change", "error", err)
+		}
+		problem(w, status, title, "Part of the change was made; the rest wasn't ("+detail+"). Ask again for the rest.")
+	}
 	for _, c := range changes {
-		ev := orchestrator.Event{Type: "change", Stage: c.Stage, Text: c.Request, Parts: c.Parts, User: u.Name}
+		if c.Stage >= firstStory && (states[c.Story] == "merged" || states[c.Story] == "done") {
+			fix, err := s.startBug(r.Context(), u, run, bugInput{Kind: "code", Title: truncate(c.Story+": "+c.Summary, 120),
+				Happened: "Asked in the chat for " + c.Story + ", which is already merged: " + truncate(c.Request, 1500),
+				Expected: truncate(c.Request, 2000)})
+			if err != nil {
+				var ae apiErr
+				if errors.As(err, &ae) {
+					stopped(ae.status, ae.title, ae.detail)
+				} else {
+					s.Log.Error("start fix run", "error", err)
+					stopped(http.StatusInternalServerError, "internal error", "the fix run couldn't start")
+				}
+				return
+			}
+			applied.FixRuns = append(applied.FixRuns, fix.ID)
+			continue
+		}
+		ev := orchestrator.Event{Type: "change", Stage: c.Stage, StoryID: c.Story, Text: c.Request, Parts: c.Parts, User: u.Name}
 		if c.Stage == 2 {
 			ev.Deviation = deviation
 		}
 		payload, _ := json.Marshal(map[string]any{"parts": c.Parts, "deviation": ev.Deviation, "chat": e.ID, "summary": c.Summary})
-		saved, err := s.Store.AddEvent(r.Context(), run.ID, "", c.Stage, "change", c.Request, payload, u.Name)
+		saved, err := s.Store.AddEvent(r.Context(), run.ID, c.Story, c.Stage, "change", c.Request, payload, u.Name)
 		if err != nil {
-			s.internal(w, "add event", err)
+			s.Log.Error("add event", "error", err)
+			stopped(http.StatusInternalServerError, "internal error", "the change couldn't be saved")
 			return
 		}
 		if err := s.Orchestrator.Signal(r.Context(), run.ID, ev); err != nil {
 			s.Log.Error("signal workflow", "run_id", run.ID, "error", err)
 			_ = s.Store.DeleteEvent(context.WithoutCancel(r.Context()), saved.ID)
-			problem(w, http.StatusServiceUnavailable, "pipeline unavailable", "not applied; try again")
+			stopped(http.StatusServiceUnavailable, "pipeline unavailable", "not applied; try again")
 			return
+		}
+		if c.Story != "" {
+			applied.Stories = append(applied.Stories, c.Story)
+			continue
 		}
 		applied.Stages = append(applied.Stages, c.Stage)
 		applied.Before[c.Stage] = before[c.Stage]
 	}
-	var out chatEntry
-	err = s.setEntry(context.WithoutCancel(r.Context()), key, e.ID, func(m *chatEntry) {
-		m.Status, m.Applied, m.Choice, m.Reason = "applied", &applied, in.Choice, in.Reason
-		out = *m
-	})
+	out, err := save()
 	if err != nil {
 		s.internal(w, "save chat", err)
 		return
@@ -557,6 +647,10 @@ func (s *Server) undoChat(w http.ResponseWriter, r *http.Request) {
 	}
 	if e.Applied == nil || (e.Status != "applied" && e.Status != "partly_undone") {
 		problem(w, http.StatusConflict, "nothing to undo", "this change wasn't applied")
+		return
+	}
+	if len(e.Applied.Stages) == 0 {
+		problem(w, http.StatusConflict, "nothing to undo", "a change to a story's code isn't undone: ask for another change instead")
 		return
 	}
 	stages := e.Applied.Stages
@@ -643,7 +737,7 @@ func (s *Server) restoreError(w http.ResponseWriter, err error) {
 
 func (s *Server) restore(ctx context.Context, u auth.User, runID string, n, version int, part, note string) error {
 	if !canChange(u, n) {
-		return restoreErr{http.StatusForbidden, "forbidden", "changes to " + db.StageNames[n] + " need the pm or " + StageRole[n] + " role"}
+		return restoreErr{http.StatusForbidden, "forbidden", "changes to " + db.StageNames[n] + " need " + changeRoles(n)}
 	}
 	run, err := s.Store.GetRun(ctx, runID)
 	if errors.Is(err, db.ErrNotFound) {
@@ -737,4 +831,61 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return string(r[:n])
+}
+
+// storyStates says where each of a run's stories is: not_started (in the plan, no stage yet), building, merged
+// (its pull request merged at stage 12) or done (finished another way, such as without GitHub).
+func storyStates(run db.RunDetail) []map[string]string {
+	var plan struct {
+		Stories []struct {
+			ID    string `json:"id"`
+			Title string `json:"title"`
+		} `json:"stories"`
+	}
+	state := map[string]string{}
+	for _, sg := range run.Stages {
+		switch {
+		case sg.StoryID == "" && sg.Number == 4:
+			_ = json.Unmarshal(sg.Output, &plan)
+		case sg.StoryID == "":
+		case sg.Number == 12 && sg.ApprovedVersion > 0:
+			state[sg.StoryID] = "merged"
+		case state[sg.StoryID] == "":
+			state[sg.StoryID] = "building"
+		}
+	}
+	out := []map[string]string{}
+	seen := map[string]bool{}
+	for _, st := range plan.Stories {
+		s := state[st.ID]
+		if s == "" {
+			s = "not_started"
+		}
+		if s == "building" && finished[run.Status] {
+			s = "done"
+		}
+		out = append(out, map[string]string{"id": st.ID, "title": st.Title, "state": s})
+		seen[st.ID] = true
+	}
+	for id, s := range state {
+		if !seen[id] {
+			out = append(out, map[string]string{"id": id, "title": "", "state": s})
+		}
+	}
+	slices.SortStableFunc(out[len(plan.Stories):], func(a, b map[string]string) int { return strings.Compare(a["id"], b["id"]) })
+	return out
+}
+
+// runWithStories is the run with its stories' stages too, which GetRun leaves out.
+func (s *Server) runWithStories(ctx context.Context, id string) (db.RunDetail, error) {
+	run, err := s.Store.GetRun(ctx, id)
+	if err != nil {
+		return run, err
+	}
+	stories, err := s.Store.StoryStages(ctx, id)
+	if err != nil {
+		return run, err
+	}
+	run.Stages = append(run.Stages, stories...)
+	return run, nil
 }

@@ -22,7 +22,9 @@ type Change struct {
 
 // Not part of a change (sandbox-controller's tools leave them out when collecting code): installed packages, caches.
 var skipDirs = map[string]bool{"node_modules": true, ".venv": true, "__pycache__": true, ".pytest_cache": true,
-	".mypy_cache": true, ".ruff_cache": true, ".git": true, ".cache": true, ".npm": true}
+	".mypy_cache": true, ".ruff_cache": true, ".git": true, ".cache": true, ".npm": true,
+	// Scratch files Shipyard's own checks write in the box (the NFR timings' request bodies): never in a PR.
+	".nfr": true}
 
 // protected are paths an agent may never change. CI workflows run with the repository's secrets, so a changed
 // workflow could hand them out; code owners and submodules change who reviews and what is fetched.

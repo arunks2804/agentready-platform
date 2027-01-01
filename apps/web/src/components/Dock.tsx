@@ -31,6 +31,7 @@ export interface DockProps {
   onEdit: () => void;
   approval?: Approval; // open and yours
   approveLabel?: string;
+  approveBlocked?: string; // why it can't be approved yet (e.g. NFR numbers to confirm); the button says so
   waitingOn?: string; // a role, when it's someone else's call
   onApprove: () => void;
   onReject: (reason: string) => void;
@@ -66,17 +67,17 @@ export function Dock(p: DockProps) {
   useAutosize(ref, text);
 
   // ⌘↩ approves when you're not typing.
-  const { approval, busy, onApprove } = p;
+  const { approval, busy, onApprove, approveBlocked } = p;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !typing(e) && approval && !busy && !rejecting) {
+      if ((e.metaKey || e.ctrlKey) && e.key === "Enter" && !typing(e) && approval && !busy && !rejecting && !approveBlocked) {
         e.preventDefault();
         onApprove();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [approval, busy, rejecting, onApprove]);
+  }, [approval, busy, rejecting, onApprove, approveBlocked]);
 
   const qs = p.questions;
   const blockingLeft = qs.filter((x) => x.blocking).length;
@@ -217,8 +218,8 @@ export function Dock(p: DockProps) {
                 <button type="button" className="btn btn-sm btn-ghost" onClick={() => setRejecting(true)} disabled={p.busy}>
                   Reject…
                 </button>
-                <button type="button" className="btn btn-brand" onClick={onApprove} disabled={p.busy}>
-                  <ApproveIcon size={15} aria-hidden /> {p.busy ? "Saving…" : p.approveLabel} <kbd>⌘↩</kbd>
+                <button type="button" className="btn btn-brand" onClick={onApprove} disabled={p.busy || !!approveBlocked} title={approveBlocked}>
+                  <ApproveIcon size={15} aria-hidden /> {p.busy ? "Saving…" : approveBlocked ?? p.approveLabel} {!approveBlocked && <kbd>⌘↩</kbd>}
                 </button>
               </>
             ) : (

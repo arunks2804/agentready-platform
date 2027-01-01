@@ -1085,6 +1085,7 @@ func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
 		Adjustments  *[]st.Adjustment `json:"adjustments"`
 		Markets      *[]string        `json:"markets"`
 		Personas     *[]st.Persona    `json:"personas"`
+		NFRs         json.RawMessage  `json:"nfrs"`
 	}
 	if !decode(w, r, &in) {
 		return
@@ -1092,6 +1093,18 @@ func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
 	if (in.Markets != nil || in.Personas != nil) && !u.Has("pm") {
 		problem(w, http.StatusForbidden, "forbidden", "changing a product's markets or personas needs the pm role")
 		return
+	}
+	if in.NFRs != nil && !u.Has("pm") && !u.Has("tech-lead") {
+		problem(w, http.StatusForbidden, "forbidden", "changing a product's NFRs needs the pm or tech-lead role")
+		return
+	}
+	var nfrs *st.NFRs // nil with in.NFRs "null" clears them
+	if in.NFRs != nil && string(in.NFRs) != "null" {
+		nfrs = &st.NFRs{}
+		if err := json.Unmarshal(in.NFRs, nfrs); err != nil {
+			problem(w, http.StatusBadRequest, "bad request", "nfrs must be an object of numbers and lists")
+			return
+		}
 	}
 	if (in.DesignSystem != nil || in.TechProfile != nil) && !u.Has("pm") && !u.Has("tech-lead") {
 		problem(w, http.StatusForbidden, "forbidden", "changing a product's design system or tech profile needs the pm or tech-lead role")
@@ -1157,6 +1170,9 @@ func (s *Server) setProductStandards(w http.ResponseWriter, r *http.Request) {
 		}
 		if in.Personas != nil {
 			p.Personas = *in.Personas
+		}
+		if in.NFRs != nil {
+			p.NFRs = nfrs
 		}
 		return st.CheckProduct(*p, get)
 	})

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"go.temporal.io/sdk/workflow"
 )
 
 func ideaRun() RunInput {
@@ -246,4 +247,35 @@ func TestALeanRunWritesTheBriefAndSpecAsSteps(t *testing.T) {
 		got = append(got, s.Template+"."+s.Key)
 	}
 	require.Equal(t, []string{"brief.brief", "spec.goals", "spec.stories"}, got)
+}
+
+// Research moves on by itself in a new lean run; a run started before still asks at the brief, as its history says.
+func TestResearchMovesOnByItselfButOlderLeanRunsStillAskAtTheBrief(t *testing.T) {
+	orig := LeanRunStages
+	LeanRunStages = LeanRunStages[:2]
+	t.Cleanup(func() { LeanRunStages = orig })
+	for _, old := range []bool{false, true} {
+		h := newHarness(t)
+		h.steps[0] = &stepHarness{sections: []StepSection{{"brief", "Problem"}}}
+		h.steps[1] = &stepHarness{sections: []StepSection{{"goals", "Goals and personas"}}}
+		if old {
+			h.env.OnGetVersion("lean-gates-research-and-tech-plan", workflow.DefaultVersion, 1).Return(workflow.DefaultVersion)
+		}
+		want := []int{1}
+		if old {
+			want = []int{0, 1}
+		}
+		for i, n := range want {
+			h.at(time.Duration(i+1)*time.Hour, func() { h.approve(n) })
+		}
+		in := ideaRun()
+		in.Flow, in.Mode = Lean, "review"
+		h.env.ExecuteWorkflow(RunWorkflow, in)
+		require.Equal(t, "completed", h.result())
+		var asked []int
+		for _, ap := range h.approvals {
+			asked = append(asked, ap.Stage)
+		}
+		require.Equal(t, want, asked, "old run: %v", old)
+	}
 }

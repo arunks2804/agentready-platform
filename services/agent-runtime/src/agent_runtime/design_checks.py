@@ -332,3 +332,115 @@ def targets_of(look: dict, define: dict | None) -> dict:
         "tap_px": 48 if brand.get("tap") == "large" else 44,
         "contrast": brand.get("contrast") or "AA",
     }
+
+
+# ---------- Lean: the Requirements' personas, journeys and NFRs (docs/plans/lean-flow.md) ----------
+
+MAX_FAST_STEPS = 3
+SENSITIVE = {"personal", "financial", "health"}
+_GO_FIND = re.compile(r"search results|list of (documents|articles|links|results)|\bresults\b|\bdocuments\b", re.I)
+_ANSWER = re.compile(r"\banswer\b|\bsummary\b|\bresult:|\btotal\b", re.I)
+_SPINNER = re.compile(r"spinner|loading\s*(\.\.\.|…)|kit\.loading\(", re.I)
+_STREAM = re.compile(r"stream|getReader|EventSource|partial|typing", re.I)
+
+
+def check_define_given(d: dict, given: dict) -> list[str]:
+    """Lean: Define keeps the Requirements' personas and journeys as they are, and adds the concept and principles."""
+    problems = []
+    names = {norm(p["name"]) for p in d["personas"]}
+    for p in given.get("personas") or []:
+        if norm(p["name"]) not in names:
+            problems.append(f"Keep the persona '{p['name']}' from the Requirements, with the same name.")
+    tasks = {norm(j["task"]) for j in d["journeys"]}
+    for j in given.get("journeys") or []:
+        if norm(j["job"]) not in tasks:
+            problems.append(
+                f"Keep the journey '{j['job']}' from the Requirements: use its job as the task, word for word."
+            )
+    return problems
+
+
+def _flow_for(plan: dict, job: str) -> dict | None:
+    return next((f for f in plan.get("flows") or [] if norm(f["task"]) == norm(job)), None)
+
+
+def journey_steps_ok(plan: dict, journeys: list[dict]) -> list[str]:
+    """Each key journey gets to the job in at most 3 steps, or in no more steps than the Requirements gave it."""
+    problems = []
+    for j in journeys:
+        f = _flow_for(plan, j["job"])
+        if f is None:
+            continue
+        most = max(MAX_FAST_STEPS, len(j.get("steps") or []))
+        if len(f["steps"]) > most:
+            problems.append(
+                f"The journey '{j['job']}' takes {len(f['steps'])} steps: get it to the job in {most} or fewer "
+                "(put the answer or the main action on the first screen)."
+            )
+    return problems
+
+
+def fast_path(plan: dict, journeys: list[dict], codes: dict[str, str], nfr: dict) -> list[dict]:
+    """Per key journey, worked out in code from the flows and the screens: steps to the job, and what slows it."""
+    rows = []
+    for j in journeys:
+        f = _flow_for(plan, j["job"])
+        steps = len(f["steps"]) if f else 0
+        notes = []
+        if not f:
+            notes.append("No flow maps this journey to screens.")
+        elif steps > max(MAX_FAST_STEPS, len(j.get("steps") or [])):
+            notes.append(f"{steps} steps to the job: too many.")
+        first = f["steps"][0]["screen"] if f else ""
+        code = codes.get(first, "")
+        if j.get("answer") and code and _GO_FIND.search(code) and not _ANSWER.search(code):
+            notes.append("The first screen lists things to go and find instead of giving the answer.")
+        if nfr.get("answer_seconds") and f:
+            for st in f["steps"]:
+                c = codes.get(st["screen"], "")
+                if _SPINNER.search(c) and not _STREAM.search(c):
+                    notes.append(
+                        f"'{st['screen']}' shows a spinner while waiting: stream the answer in as it comes "
+                        f"(the NFR is {nfr['answer_seconds']} s)."
+                    )
+                    break
+        rows.append(
+            {"task": j["job"], "persona": j.get("persona", ""), "steps": steps, "ok": not notes, "notes": notes}
+        )
+    return rows
+
+
+def check_fast_path_review(r: dict, journeys: list[dict]) -> list[str]:
+    """The critic says, for each key journey, how many steps it takes and whether there's a quicker path."""
+    have = {norm(x["task"]) for x in r.get("fast_path") or []}
+    return [
+        f"Give a fast_path entry for the journey '{j['job']}' (steps now, a quicker path if any, and why)."
+        for j in journeys
+        if norm(j["job"]) not in have
+    ]
+
+
+def nfrs_to_meet(nfr: dict) -> list[str]:
+    """The NFRs a design has to say how it meets: the ones that show on screen."""
+    need = []
+    if nfr.get("response_ms_p95"):
+        need.append("response_ms_p95")
+    if nfr.get("answer_seconds"):
+        need.append("answer_seconds")
+    if nfr.get("data_sensitivity") in SENSITIVE:
+        need.append("data_sensitivity")
+    return need
+
+
+def check_meets_nfrs(h: dict, nfr: dict) -> list[str]:
+    said = {s["nfr"] for s in h.get("meets_nfrs") or []}
+    labels = {
+        "response_ms_p95": "the response time (what shows at once, what loads after)",
+        "answer_seconds": "the time to an answer (how it streams in)",
+        "data_sensitivity": f"the {nfr.get('data_sensitivity')} data (what is masked, hidden or never shown)",
+    }
+    return [
+        f"Add a meets_nfrs statement for {labels[k]}, tied to the screens it shows on."
+        for k in nfrs_to_meet(nfr)
+        if k not in said
+    ]

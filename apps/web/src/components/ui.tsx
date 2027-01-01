@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Stage } from "../api/client";
-import { COMING_SOON, groupsFor, progressIn, STAGES, stagesFor } from "../stages";
+import { COMING_SOON, groupsFor, progressIn, STAGES, stagesFor, workWord } from "../stages";
 
 type Tone = "sage" | "honey" | "rose" | "lav" | "stone" | "grad";
 const STATUS: Record<string, { label: string; tone: Tone; Icon: LucideIcon }> = {
@@ -109,7 +109,7 @@ export function Rail({ stages, selected, onSelect, flow }: { stages: Stage[]; se
             const Icon = RING_ICON[s.status];
             const live = ["running", "checking"].includes(s.status);
             const soon = !STAGES[s.number].live;
-            const label = soon ? "coming soon" : s.status === "partial" ? `${s.done} of ${s.total} stories done` : meta(s.status).label;
+            const label = soon ? "coming soon" : s.status === "partial" ? `${s.done} of ${s.total} ${workWord(flow)} done` : meta(s.status).label;
             return (
               <li key={s.number} style={{ display: "contents" }}>
                 <button

@@ -35,7 +35,9 @@ func TestABugReportStartsALeanRunAtItsBugStory(t *testing.T) {
 
 	seeds := st.seeded[in.RunID]
 	require.Len(t, seeds, 6, "stages 0 to 5 are done before the run starts")
-	require.Nil(t, seeds[0].Output, "no idea, spec or design for a bug")
+	require.Nil(t, seeds[0].Output, "a full-flow feature has no lean idea, spec or design to copy")
+	require.Equal(t, []int{3, 4, 5}, in.Seeded)
+	require.Empty(t, in.BugKind, "nobody said where the fix is: the worker triages it")
 	var plan struct {
 		Stories []struct {
 			ID         string   `json:"id"`
@@ -51,6 +53,38 @@ func TestABugReportStartsALeanRunAtItsBugStory(t *testing.T) {
 	var scope map[string]any
 	require.NoError(t, json.Unmarshal(st.created[0].Scope, &scope))
 	require.Equal(t, "bug", scope["kind"])
+}
+
+func TestALeanFeaturesBugCarriesItsSpecAndDesignAndWhereTheFixIs(t *testing.T) {
+	st, or, h := setup()
+	builtRun(st)
+	r := st.runs[runID]
+	r.Flow = "lean"
+	r.Stages = append(r.Stages, db.Stage{Number: 0, ApprovedVersion: 1}, db.Stage{Number: 1, ApprovedVersion: 1}, db.Stage{Number: 2, ApprovedVersion: 1})
+	st.runs[runID] = r
+	rec := do(h, "POST", "/v1/runs/"+runID+"/bugs", "pm", map[string]any{"kind": "design", "title": "Save hidden", "what_happened": "Save is under the keyboard", "expected": "Save is always visible"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	in := or.started[0]
+	require.Equal(t, "design", in.BugKind)
+	require.Equal(t, []int{0, 1, 2, 3, 4, 5}, in.Seeded)
+	seeds := st.seeded[in.RunID]
+	require.NotNil(t, seeds[2].Output, "the design comes along so the fix can change it")
+	var plan struct {
+		Triage map[string]any `json:"triage"`
+	}
+	require.NoError(t, json.Unmarshal(seeds[4].Output, &plan))
+	require.Equal(t, "design", plan.Triage["kind"])
+	require.Equal(t, "reporter", plan.Triage["by"])
+}
+
+func TestADesignBugNeedsALeanFeature(t *testing.T) {
+	st, or, h := setup()
+	builtRun(st)
+	rec := do(h, "POST", "/v1/runs/"+runID+"/bugs", "pm", map[string]any{"kind": "spec", "title": "x", "what_happened": "a new rule", "expected": "managers approve"})
+	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Contains(t, rec.Body.String(), "report it as a code or architecture bug")
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", "/v1/runs/"+runID+"/bugs", "pm", map[string]any{"kind": "vibes", "title": "x", "what_happened": "hello", "expected": "world"}).Code)
+	require.Empty(t, or.started)
 }
 
 func TestABugNeedsAFeatureThatsBuilt(t *testing.T) {

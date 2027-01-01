@@ -84,6 +84,8 @@ func harnessFor(t *testing.T) *harness {
 	h.env.RegisterActivityWithOptions(func(_ context.Context, in StepInput) (json.RawMessage, error) {
 		return in.Previous, nil
 	}, activity.RegisterOptions{Name: ActStageRecheck})
+	h.env.RegisterActivityWithOptions(func(context.Context, TaskInput) (TaskResult, error) { return TaskResult{}, nil },
+		activity.RegisterOptions{Name: ActAgentTask})
 
 	h.env.OnActivity(a.SetStageStatus, mock.Anything, mock.Anything).Return(func(_ context.Context, in activities.SetStageStatusInput) error {
 		h.mu.Lock()

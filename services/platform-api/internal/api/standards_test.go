@@ -597,3 +597,31 @@ func TestAProductKeepsItsMarketsAndPersonasForTheNextMRD(t *testing.T) {
 	require.Equal(t, http.StatusForbidden, do(h, "PATCH", "/v1/products/ops-console", "dl", map[string]any{"markets": []string{"UK"}}).Code)
 	require.Equal(t, http.StatusBadRequest, do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"markets": []string{" "}}).Code)
 }
+
+func TestAProductsNFRsGoIntoEveryRunItStarts(t *testing.T) {
+	st, _, h := setup()
+	nfrs := map[string]any{"response_ms_p95": 500, "data_sensitivity": "personal", "uptime_percent": 99.9, "hosting_regions": []string{"India"}}
+	rec := do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"nfrs": nfrs})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Contains(t, rec.Body.String(), `"response_ms_p95":500`)
+	rec = do(h, "POST", "/v1/runs", "pm", map[string]any{"title": "t", "prd": "x", "product_id": "ops-console"})
+	require.Equal(t, http.StatusCreated, rec.Code, rec.Body.String())
+	snap := string(st.created[len(st.created)-1].Product)
+	require.Contains(t, snap, `"nfrs":{"response_ms_p95":500,"data_sensitivity":"personal","uptime_percent":99.9,"hosting_regions":["India"]}`)
+
+	// Only the pm or tech lead changes them, and numbers out of range are refused.
+	require.Equal(t, http.StatusForbidden, do(h, "PATCH", "/v1/products/ops-console", "dl", map[string]any{"nfrs": nfrs}).Code)
+	require.Equal(t, http.StatusOK, do(h, "PATCH", "/v1/products/ops-console", "tl", map[string]any{"nfrs": nfrs}).Code)
+	for _, bad := range []map[string]any{
+		{"uptime_percent": 100},
+		{"data_sensitivity": "secret"},
+		{"users_at_launch": 500, "users_in_a_year": 10},
+		{"response_ms_p95": "fast"},
+	} {
+		require.Equal(t, http.StatusBadRequest, do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"nfrs": bad}).Code, bad)
+	}
+	// null clears them.
+	rec = do(h, "PATCH", "/v1/products/ops-console", "pm", map[string]any{"nfrs": nil})
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.NotContains(t, rec.Body.String(), `"nfrs"`)
+}

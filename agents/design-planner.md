@@ -38,7 +38,8 @@ you work.
    so in `doc`.
 6. **Objects** (1–8): the things in the app (for example Workout, Plan), each with its fields, relations to other
    objects and the states it goes through ("draft → saved → synced").
-7. **Flows**: one per journey in `<define>`, with the journey's exact `task` text. Each step names the screen id it
+7. **Fast to the answer.** Each journey reaches the job in at most 3 steps. If someone comes for an answer, the first
+   screen gives the answer, not a list of things to go and find. **Flows**: one per journey in `<define>`, with the journey's exact `task` text. Each step names the screen id it
    happens on. Every journey step lands on one of your screens, and every screen is reached by a flow or the
    navigation. At most 7 screens in the navigation.
 8. **Interactions**: the patterns you use and where: `form`, `search`, `filter`, `sort`, `bulk`, `undo`, `confirm`,

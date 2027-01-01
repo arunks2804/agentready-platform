@@ -16,11 +16,16 @@ import sqlite3
 
 from ..design_checks import (
     check_define,
+    check_define_given,
+    check_fast_path_review,
     check_handoff,
+    check_meets_nfrs,
     check_notes,
     check_review,
     check_structure,
     check_understand,
+    fast_path,
+    journey_steps_ok,
     measure_screen,
     sent_back,
     targets_of,
@@ -73,6 +78,17 @@ def _prd_output(inp: StageInput) -> dict:
         except ValueError:
             prd = {}
     return prd if isinstance(prd, dict) else {}
+
+
+def lean_given(prd: dict) -> dict:
+    """Lean: the Requirements doc's personas, journeys and NFRs, which Design takes as given. Empty otherwise."""
+    if prd.get("kind") != "requirements":
+        return {}
+    return {
+        "personas": [p for p in prd.get("personas") or [] if isinstance(p, dict) and p.get("name")],
+        "journeys": [j for j in prd.get("journeys") or [] if isinstance(j, dict) and j.get("job")],
+        "nfr": {k: v for k, v in (prd.get("nfr") or {}).items() if k not in ("guesses", "changed")},
+    }
 
 
 def prd_requirements(prd: dict) -> list[dict]:
@@ -240,6 +256,7 @@ async def design_prepare(inp: StageInput, deps: Deps) -> dict:
         "readiness": readiness(inp, look, reqs),
         "requirements": reqs,
         "quick": quick,
+        "given": lean_given(_prd_output(inp)),
     }
     built = prev.get("built") if isinstance(prev.get("built"), dict) else {}
     if quick:
@@ -404,6 +421,8 @@ async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done:
     """One step. Checked in code; ok=False sends the problems back for another try."""
     look = ctx.get("look") or {}
     reqs = ctx.get("requirements") or []
+    given = ctx.get("given") or {}
+    journeys = given.get("journeys") or []
     define = _earlier("define", ctx, done)
     understand = _earlier("understand", ctx, done)
     targets = targets_of(look, define)
@@ -418,8 +437,13 @@ async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done:
             out, probs = r.output, check_understand(r.output)
         elif key == "define":
             body += "\n\n" + data("requirements", _js(reqs)) + "\n\n" + data("understand", _js(understand or {}))
+            if given:
+                # Lean: the PM approved these; keep them and add the concept and principles.
+                body += "\n\n" + data(
+                    "given_personas_and_journeys", _js({k: given[k] for k in ("personas", "journeys")})
+                )
             r = await _agent(inp, deps, "design-strategist", DesignDefine, body, problems)
-            out, probs = r.output, check_define(r.output, reqs)
+            out, probs = r.output, check_define(r.output, reqs) + check_define_given(r.output, given)
         elif key == "structure":
             if reqs:
                 body += "\n\n" + data("requirements", _js(reqs))
@@ -434,15 +458,17 @@ async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done:
             out = r.output
             if look:
                 out["foundation"] = "shadcn"  # a product with a design system is designed on shadcn with its brand
-            probs = check_plan(out, reqs) + check_structure(out, define)
+            probs = check_plan(out, reqs) + check_structure(out, define) + journey_steps_ok(out, journeys)
             more = [] if probs else _sections(out)
         elif key == "review":
             plan = _plan(ctx, done)
             body = data("define", _js(define or {})[:8000]) + "\n\n" + data("plan", _js(plan)[:8000])
             body += "\n\n" + data("screens", _js(_screens_for_review(plan, done, targets))[:40000])
+            if journeys:
+                body += "\n\n" + data("key_journeys", _js(journeys)) + "\n\n" + data("nfr", _js(given.get("nfr") or {}))
             r = await _agent(inp, deps, "design-critic", DesignReview, body, problems)
             out = r.output
-            probs = check_review(out, {s["id"] for s in plan["screens"]})
+            probs = check_review(out, {s["id"] for s in plan["screens"]}) + check_fast_path_review(out, journeys)
             redo = {} if probs else sent_back(out, [s["id"] for s in plan["screens"]])
         elif key == "handoff":
             plan = _plan(ctx, done)
@@ -450,8 +476,11 @@ async def design_section(inp: StageInput, deps: Deps, key: str, ctx: dict, done:
             body = data("understand", _js(understand or {})) + "\n\n" + data("define", _js(define or {})[:8000])
             body += "\n\n" + data("plan", _js(plan)[:8000]) + "\n\n" + data("notes", _js(notes)[:16000])
             body += "\n\n" + data("review", _js(done.get("review") or {})[:6000])
+            if given.get("nfr"):
+                body += "\n\n" + data("nfr", _js(given["nfr"]))
             r = await _agent(inp, deps, "design-handoff", DesignHandoff, body, problems)
-            out, probs = r.output, check_handoff(r.output, define, understand)
+            out = r.output
+            probs = check_handoff(out, define, understand) + check_meets_nfrs(out, given.get("nfr") or {})
         elif key == "database":
             plan = _plan(ctx, done)
             body += "\n\n" + data("plan", _js(plan)[:12000])
@@ -529,6 +558,12 @@ async def design_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> S
         targets=targets_of(look, define),
         quick=bool(ctx.get("quick")),
     )
+    if given := ctx.get("given") or {}:
+        pack["fast_path"] = fast_path(plan, given.get("journeys") or [], screens, given.get("nfr") or {})
+        pack["meets_nfrs"] = ((done.get("handoff") or {}) if isinstance(done.get("handoff"), dict) else {}).get(
+            "meets_nfrs"
+        ) or []
+        pack["nfr"] = given.get("nfr") or {}
     output = {
         "prototype": proto,
         "doc": document(plan["title"], plan, pack),
@@ -563,6 +598,8 @@ async def design_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> S
         summary += f", {len(devs)} approved deviation{'s' if len(devs) != 1 else ''}"
     if pack["review"]:
         summary += f", review {pack['review']['score']}/100"
+    if slow := [f["task"] for f in pack.get("fast_path") or [] if not f["ok"]]:
+        summary += f", {len(slow)} journey{'s' if len(slow) != 1 else ''} slower than it should be"
     if ctx.get("unmatched"):
         names = ", ".join(f'"{u}"' for u in ctx["unmatched"])
         summary += f". The change named {names}, which matches no screen, so every screen was redesigned"

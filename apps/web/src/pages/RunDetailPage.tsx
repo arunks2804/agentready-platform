@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { Bug, Eye, FileText, Flag, Globe, Lightbulb, Link2, Package, Pause, Play, Search, SlidersHorizontal, Zap } from "lucide-react";
 import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import type { Control, Mode, RunDetail, RunScope } from "../api/client";
+import type { BugReport, Control, Mode, RunDetail, RunScope } from "../api/client";
 import type { BreakdownOutput, Story } from "../api/outputs";
 import { Markdown } from "../components/Markdown";
 import { StagePanel } from "../components/StagePanel";
@@ -107,7 +107,7 @@ export function RunDetailPage() {
       </div>
 
       {perStory && stories.length > 0 && (
-        <div className="story-tabs" role="tablist" aria-label="Stories">
+        <div className="story-tabs" role="tablist" aria-label={run.flow === "lean" ? "Pieces of work" : "Stories"}>
           {stories.map((st) => {
             const x = run.stages.find((y) => y.number === stageNo && y.story_id === st.id);
             return (
@@ -144,9 +144,9 @@ export function RunDetailPage() {
 function StoryBoard({ run, stories, stage, story, onSelect }: { run: RunDetail; stories: Story[]; stage: number; story: string; onSelect: (n: number, story: string) => void }) {
   const cols = stagesFor(run.flow).filter((d) => d.perStory);
   return (
-    <div className="board" role="grid" aria-label="Stories by stage">
+    <div className="board" role="grid" aria-label={`${run.flow === "lean" ? "Pieces of work" : "Stories"} by stage`}>
       <div className="board-row board-head" role="row">
-        <span role="columnheader">Story</span>
+        <span role="columnheader">{run.flow === "lean" ? "Piece of work" : "Story"}</span>
         {cols.map((c) => (
           <span key={c.number} role="columnheader" className="board-col">
             {c.short}
@@ -227,14 +227,23 @@ const START_ICON: Record<RunDetail["start_from"], ReactNode> = { idea: <Search a
 const isBuilt = (run: RunDetail) => [3, 5].every((n) => run.stages.some((x) => x.number === n && !x.story_id && x.approved_version > 0));
 
 /** Report a bug in the feature: starts a lean run with one bug story that's reproduced by a failing test first. */
+const BUG_KINDS: { value: NonNullable<BugReport["kind"]>; label: string }[] = [
+  { value: "unsure", label: "Not sure: let Shipyard work it out (you confirm anything but code)" },
+  { value: "code", label: "Code: it doesn't do what the spec and design say" },
+  { value: "design", label: "Design: the screens themselves are wrong or hard to use" },
+  { value: "architecture", label: "Architecture: the parts or key choices can't do what's needed" },
+  { value: "spec", label: "Spec: it needs behaviour the spec never said" },
+];
+
 function ReportBug({ run }: { run: RunDetail }) {
   const { api, has } = useSession();
   const nav = useNavigate();
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ title: "", what_happened: "", expected: "", steps: "" });
+  const [kind, setKind] = useState<NonNullable<BugReport["kind"]>>("unsure");
   const send = useMutation({
-    mutationFn: () => api.reportBug(run.id, f),
+    mutationFn: () => api.reportBug(run.id, { ...f, kind }),
     onSuccess: (r) => {
       void qc.invalidateQueries({ queryKey: ["runs"] });
       nav(`/runs/${r.id}`);
@@ -263,12 +272,18 @@ function ReportBug({ run }: { run: RunDetail }) {
       onSubmit={(e) => { e.preventDefault(); if (ready) send.mutate(); }}>
       <div className="eyebrow">Report a bug in {run.title}</div>
       <p className="small muted" style={{ margin: 0 }}>
-        Shipyard writes a test that shows the bug first, then fixes it in this feature's repository and opens a pull request for you to merge.
+        A code bug goes straight to the fix: a test that shows the bug first, then the fix in this feature's repository and a pull request for you to merge. A design, architecture or spec bug changes that first, with your approvals from there on.
       </p>
       {field("title", "What's wrong, in a few words", "Streak resets at midnight", false)}
       {field("what_happened", "What happened", "My 5-day streak went to 0 at midnight")}
       {field("expected", "What you expected", "The streak counts the day I worked out")}
       {field("steps", "How to make it happen (optional)", "Work out at 23:50, look again at 00:05")}
+      <label className="stack" style={{ gap: 4 }}>
+        <span className="small" style={{ fontWeight: 500 }}>Where is the fix?</span>
+        <select className="input" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+          {BUG_KINDS.filter((k) => run.flow === "lean" || (k.value !== "design" && k.value !== "spec")).map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+        </select>
+      </label>
       {send.isError && <ErrorBox error={send.error} />}
       <div className="row" style={{ gap: 8 }}>
         <button type="submit" className="btn btn-primary btn-sm" disabled={!ready || send.isPending}>Start the fix</button>

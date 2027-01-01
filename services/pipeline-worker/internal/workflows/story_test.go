@@ -3,6 +3,7 @@ package workflows
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -11,6 +12,11 @@ import (
 
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/activities"
 	"github.com/arunks2804/agentready-platform/services/pipeline-worker/internal/gitbroker"
+)
+
+const (
+	shipyardSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	pushedSHA   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 )
 
 const plan = `{"stories":[{"id":"S-1","title":"List"},{"id":"S-2","title":"Search","depends_on":["S-1"]}],"order":["S-1","S-2"]}`
@@ -37,7 +43,11 @@ func storyHarness(t *testing.T) (*harness, *boxLog) {
 		defer h.mu.Unlock()
 		log.prepared = append(log.prepared, in)
 		if in.Current != nil {
-			return *in.Current, nil
+			out := *in.Current
+			if in.Sync {
+				out.Head = pushedSHA // the box syncs to a person's push
+			}
+			return out, nil
 		}
 		return activities.BoxInfo{ID: "sbx-" + in.StoryID, Address: "http://10.42.0.9:7070", Runtime: in.Runtime, Repo: in.Repo}, nil
 	})
@@ -57,6 +67,9 @@ func storyHarness(t *testing.T) (*harness, *boxLog) {
 			out.GitHub, out.Owner, out.Name = true, "arun", "fitness"
 			out.Branch, out.Attempt = "shipyard/s-1-r1-v1", in.Attempt
 			out.PR = &gitbroker.PullRequest{Number: 7, URL: "https://github.com/arun/fitness/pull/7", Branch: out.Branch}
+			if out.Head == "" {
+				out.Head = shipyardSHA
+			}
 		}
 		return out, nil
 	})
@@ -289,4 +302,86 @@ func TestEvenInAutopilotALeanStoryWaitsForItsMergeOnGitHub(t *testing.T) {
 			require.Equal(t, "github", a.User)
 		}
 	}
+}
+
+func TestAChangeToTheTechPlanWhileAStoryIsBuiltHoldsItThenUpdatesItsCode(t *testing.T) {
+	h, _ := storyHarness(t)
+	approveStory := func(id string) func() {
+		return func() {
+			h.send(Event{Type: "approve", Stage: 12, StoryID: id, ApprovalID: h.lastApproval("approval").ApprovalID, User: "tom"})
+		}
+	}
+	h.at(1*time.Hour, func() { h.approve(4) })
+	// S-1 waits at its merge: now the architecture changes.
+	h.at(2*time.Hour, func() {
+		require.Equal(t, 12, h.lastApproval("approval").Stage)
+		h.send(Event{Type: "change", Stage: 3, Text: "Use NATS instead of Kafka", User: "tom"})
+	})
+	h.at(3*time.Hour, func() {
+		a := h.lastApproval("approval")
+		require.Equal(t, 4, a.Stage, "the new tech plan waits for a person")
+		require.Empty(t, a.StoryID)
+		h.approve(4)
+	})
+	h.at(4*time.Hour, approveStory("S-1"))
+	h.at(5*time.Hour, approveStory("S-2"))
+	run := RunInput{RunID: "r1", Title: "t", StartFrom: "prd", PRD: "# p", Mode: "custom", PauseAfter: []int{4, 12}, Flow: Lean}
+	h.env.ExecuteWorkflow(RunWorkflow, run)
+	require.Equal(t, "completed", h.result())
+	count := func(stage int, story string) int {
+		n := 0
+		for _, v := range h.versions {
+			if v.Stage == stage && v.StoryID == story {
+				n++
+			}
+		}
+		return n
+	}
+	require.Equal(t, 2, count(3, ""), "the architecture was redone")
+	require.Equal(t, 2, count(4, ""), "and the tech plan from it")
+	require.Equal(t, 2, count(8, "S-1"), "S-1's code was brought up to date with the new plan")
+	require.Equal(t, 1, count(8, "S-2"), "S-2 started after the new plan, so it was written once")
+	var stages []string
+	for _, a := range h.approvals {
+		stages = append(stages, fmt.Sprintf("%d%s", a.Stage, a.StoryID))
+	}
+	require.Equal(t, []string{"4", "12S-1", "4", "12S-1", "12S-2"}, stages)
+}
+
+func TestAPersonsPushToTheStorysBranchRerunsItsTestsAndChecksOnTheSamePullRequest(t *testing.T) {
+	h, log := storyHarness(t)
+	h.withPR = true
+	h.inputs = activities.Inputs{Title: "t", Stages: map[int]json.RawMessage{
+		4: json.RawMessage(`{"stories":[{"id":"S-1","title":"List"}]}`), 5: json.RawMessage(`{"repo":"arun/fitness","runtime":"node"}`),
+	}}
+	var c *activities.Code
+	asked := 0
+	h.env.OnActivity(c.PRState, mock.Anything, mock.Anything).Return(func(context.Context, activities.PRStateInput) (gitbroker.PRState, error) {
+		asked++
+		switch asked {
+		case 1:
+			return gitbroker.PRState{State: "open", Branch: "shipyard/s-1-r1-v1", Head: shipyardSHA}, nil
+		case 2:
+			return gitbroker.PRState{State: "open", Branch: "shipyard/s-1-r1-v1", Head: pushedSHA}, nil // a person pushed
+		}
+		return gitbroker.PRState{State: "merged", Branch: "shipyard/s-1-r1-v1", Head: pushedSHA}, nil
+	})
+	in := RunInput{RunID: "r1", Title: "t", StartFrom: "prd", PRD: "# p", Mode: "custom", PauseAfter: []int{12}, Flow: Lean}
+	h.env.ExecuteWorkflow(RunWorkflow, in)
+	require.Equal(t, "completed", h.result())
+	var synced []int
+	for i, p := range log.prepared {
+		if p.Sync {
+			synced = append(synced, i)
+		}
+	}
+	require.Len(t, synced, 1, "the box syncs once, to the person's commit")
+	require.Len(t, log.finished, 2, "the pull request is finished again after the tests and checks")
+	again := log.finished[1].Info
+	require.Equal(t, 7, again.PR.Number, "the same pull request")
+	require.Equal(t, "shipyard/s-1-r1-v1", again.Branch, "on the same branch")
+	require.Equal(t, pushedSHA, again.Head, "from the person's commit, so theirs is kept")
+	require.Len(t, h.agentRuns[9], 2, "the tests ran again")
+	require.Contains(t, string(h.agentRuns[9][1].Requests), "New commits were pushed")
+	require.Equal(t, 3, asked)
 }

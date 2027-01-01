@@ -2,15 +2,18 @@
 // stages, a design-system choice, a new run), worked out from the words, the way the real agent and its code checks
 // decide. Nothing here ships in the production bundle.
 import type { ChatReply } from "../api/client";
-import { STAGES } from "../stages";
+import { STAGES, stageNameIn } from "../stages";
 
 export interface MockChatInput {
   message: string;
   mode: "auto" | "ask" | "plan";
   page: "stage" | "product" | "design_system" | "new_run" | "general";
   stage?: number;
+  story?: string; // on a story's stages (6 to 14)
+  storyState?: "not_started" | "building" | "merged";
+  flow?: string;
   pointed: string[];
-  have: number[]; // stages with output
+  have: number[]; // run stages with output
   screens: string[];
   styles: Record<string, Record<string, string>>; // the look's component styles
   brand: Record<string, string>;
@@ -20,15 +23,40 @@ export interface MockChatInput {
   runs?: { id: string; title: string; status: string; stage: number }[]; // on the general chat
 }
 
-const NAME: Record<number, string> = { 0: "MRD", 1: "PRD", 2: "Design" };
+let flowNow: string | undefined;
 const MARKETS = ["India", "UK", "US", "North America", "Europe", "Germany", "Brazil", "Japan", "Australia", "Canada", "France", "Spain"];
 const COLOURS: Record<string, string> = { purple: "#7c3aed", red: "#dc2626", green: "#16a34a", blue: "#2563eb", orange: "#ea580c", black: "#111827", pink: "#db2777", teal: "#0f766e" };
 
 const has = (t: string, ...words: string[]) => words.some((w) => new RegExp(`\\b${w}`, "i").test(t));
 const isQuestion = (t: string) => /\?\s*$/.test(t) || /^(why|what|how|which|who|when|where|is|are|can|does|do|should|could|would|explain)\b/i.test(t.trim());
 
-function change(stage: number, summary: string, request: string, parts: string[] = []): ChatReply["changes"][number] {
-  return { stage, name: NAME[stage], parts, summary, request };
+function change(stage: number, summary: string, request: string, parts: string[] = [], story = ""): ChatReply["changes"][number] {
+  return { stage, story, name: stageNameIn(flowNow, stage) + (story ? ` · ${story}` : ""), parts, summary, request };
+}
+
+const TECH = ["nats", "kafka", "postgres", "mysql", "redis", "queue", "streaming", "pub/sub", "pubsub", "database", "architecture", "microservice", "graphql", "grpc", "serverless"];
+
+/** On the Tech plan and a story's stages: the architecture, milestones and code. */
+function buildReply(i: MockChatInput, base: ChatReply, here: number): ChatReply {
+  const t = i.message;
+  const story = i.story ?? "";
+  if (has(t, ...TECH)) {
+    return { ...base, kind: "change", answer: "This changes how it's built, so it starts at the architecture; the tech plan's stories are then redone to match. A story being built waits, then gets the new plan; merged stories keep their code.", changes: [change(3, t.slice(0, 120), t, ["shape", "contracts"])] };
+  }
+  if (here === 4 || here === 3) {
+    if (isQuestion(t)) return { ...base, answer: here === 4 ? "The tech plan splits the spec into milestones, each a few stories built in order, one pull request per story. Say what to change: the stack, a part, or the milestones." : "The architecture is the simplest shape that meets the spec's numbers. Say what to change and the tech plan follows." };
+    return { ...base, kind: "change", answer: "Here's the change to the tech plan. The stories are redone to match.", changes: [change(here, t.slice(0, 120), t)] };
+  }
+  if (!story) return { ...base, answer: "Pick a story on the board to talk about its code." };
+  if (isQuestion(t)) {
+    if (here >= 12) return { ...base, answer: `${story}'s pull request is on GitHub with what was done and how it was tested. Say what to fix and I'll send it back to its code; a merged story gets a fix run of its own.` };
+    return { ...base, answer: `${story}'s code is written in its own box from the tech plan, then tested and checked. You can open the pull request to read it, or say what to change here.` };
+  }
+  const answer =
+    i.storyState === "merged"
+      ? `${story} is already merged, so its pull request stays as it is: this becomes a fix run of its own, starting at the code.`
+      : `This goes back to ${story}'s code; its tests and checks run again and the same pull request is updated.`;
+  return { ...base, kind: "change", answer, changes: [change(8, t.slice(0, 120), t, [], story)] };
 }
 
 export function mockReply(i: MockChatInput): ChatReply {
@@ -73,6 +101,16 @@ export function mockReply(i: MockChatInput): ChatReply {
 
   // A run stage.
   const here = i.stage ?? 1;
+  flowNow = i.flow;
+  if (here >= 3 || (i.flow === "lean" && has(t, ...TECH))) {
+    const r = buildReply(i, base, here);
+    if (i.mode === "ask" && r.changes.length) return { ...base, answer: `${r.answer} This would change: ${r.changes.map((c) => c.summary).join("; ")}. Switch to Auto to make it.` };
+    if (r.changes.length) {
+      r.plan = i.mode === "plan";
+      r.goto = r.changes[0].stage !== here ? r.changes[0].stage : null;
+    }
+    return r;
+  }
   if (isQuestion(t)) return { ...base, answer: answerFor(here, t) };
 
   let reply: ChatReply;

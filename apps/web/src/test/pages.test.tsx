@@ -217,18 +217,19 @@ describe("New run", () => {
     expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ mode: "custom", pause_after: [1, 3, 4, 7, 8, 12, 13] }));
   });
 
-  it("is lean by default: a one-page brief and spec, and 5 approvals", async () => {
+  it("is lean by default: research, the Requirements doc, and 5 approvals", async () => {
     const api = open();
     expect(screen.getByRole("button", { name: /^Lean/ })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: /Start with a one-page brief/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Research the idea first/ })).toBeInTheDocument();
     await userEvent.type(screen.getByLabelText("Title"), "Receipts");
     await userEvent.type(screen.getByLabelText("The idea"), "Merchants can't send receipts for payments.");
     await userEvent.click(screen.getByRole("button", { name: /Custom/ }));
     const grid = screen.getByRole("group", { name: "Pause after these stages" });
-    expect(within(grid).getByLabelText("1 · Spec")).toBeChecked();
+    expect(within(grid).getByLabelText("1 · Requirements")).toBeChecked();
+    expect(within(grid).queryByRole("checkbox", { name: "0 · Research", checked: true })).toBeNull(); // research moves on by itself
     expect(within(grid).getByLabelText("3 · Architecture")).not.toBeChecked(); // lean builds without asking
     await userEvent.click(screen.getByRole("button", { name: "Start run" }));
-    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ flow: "lean", mode: "custom", pause_after: [0, 1, 2, 12, 13] }));
+    expect(api.createRun).toHaveBeenCalledWith(expect.objectContaining({ flow: "lean", mode: "custom", pause_after: [1, 2, 4, 12, 13] }));
   });
 
   it("says what's missing at the field when Start run is clicked", async () => {

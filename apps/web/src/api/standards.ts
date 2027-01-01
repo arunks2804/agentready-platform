@@ -1,5 +1,6 @@
 // Company-wide standards: company goals, products, design systems and technology profiles.
 // Contract to follow in contracts/openapi/platform-api.yaml; the demo platform (src/mock) implements it today.
+import type { NFRs } from "../standards/nfr";
 
 /** How far an item has got: an agent suggested it, a person approved it as guidance, or code exists in a repo. */
 export type ItemStatus = "proposed" | "guidance" | "implemented";
@@ -471,6 +472,7 @@ export interface Product {
   requests?: ComponentRequest[]; // components asked of the design team
   markets?: string[]; // where it's sold today; the next MRD plans entry only for markets beyond these
   personas?: ProductPersona[]; // its personas so far; the next MRD reuses those that fit
+  nfrs?: NFRs; // how well it must work; every run starts from these
 }
 export interface ProductPersona { name: string; segment: string; summary?: string }
 

@@ -191,7 +191,8 @@ paths:
                 mode: { type: string, enum: [auto, ask, plan] }
                 message: { type: string, minLength: 1, maxLength: 5000 }
                 pointed_at: { type: array, maxItems: 20, items: { type: string, maxLength: 100 } }
-                stage: { type: integer, minimum: 0, maximum: 2, description: "In a run's chat: the stage being looked at" }
+                stage: { type: integer, minimum: 0, maximum: 14, description: "In a run's chat: the stage being looked at" }
+                story: { type: string, pattern: "^[SB]-[0-9]{1,3}$", description: "For stages 6 to 14 (a story's own), the story being looked at" }
       responses:
         "200": { description: The message and the reply, content: { application/json: { schema: { $ref: "#/components/schemas/ChatEntry" } } } }
         "400": { $ref: "#/components/responses/Problem" }
@@ -780,6 +781,11 @@ paths:
                       name: { type: string, maxLength: 60 }
                       segment: { type: string, maxLength: 120 }
                       summary: { type: string, maxLength: 300 }
+                nfrs:
+                  description: How well it must work (pm or tech-lead only). Every run for the product starts from these; a run changes one only with a reason. null clears them.
+                  oneOf:
+                    - { $ref: "#/components/schemas/NFRs" }
+                    - { type: "null" }
       responses:
         "200": { description: OK, content: { application/json: { schema: { $ref: "#/components/schemas/Doc" } } } }
         "400": { $ref: "#/components/responses/Problem" }
@@ -889,6 +895,7 @@ components:
         mode: { type: string, enum: [auto, ask, plan] }
         pointed_at: { type: array, items: { type: string } }
         stage: { type: integer }
+        story: { type: string, description: "For stages 6 to 14: the story the person was on" }
         reply: { $ref: "#/components/schemas/ChatReply" }
         model: { type: string }
         status: { type: string, enum: [proposed, applied, declined, undone, partly_undone] }
@@ -901,8 +908,10 @@ components:
           properties:
             by: { type: string }
             at: { type: string }
-            stages: { type: array, items: { type: integer } }
+            stages: { type: array, items: { type: integer }, description: "The run's own stages changed (these can be undone)" }
             before: { type: object, additionalProperties: { type: integer } }
+            stories: { type: array, items: { type: string }, description: "Stories whose code was sent back to change (changed again by asking, not undone)" }
+            fix_runs: { type: array, items: { type: string, format: uuid }, description: "Fix runs started for stories already merged" }
         undone:
           type: array
           items:
@@ -929,6 +938,7 @@ components:
             required: [stage, name, parts, summary, request]
             properties:
               stage: { type: integer }
+              story: { type: string, description: "For stages 6 to 14: the story the change is for" }
               name: { type: string }
               parts: { type: array, items: { type: string } }
               summary: { type: string }
@@ -954,6 +964,22 @@ components:
             title: { type: string }
             idea: { type: string }
             markets: { type: array, items: { type: string } }
+    NFRs:
+      type: object
+      description: A product's non-functional requirements as numbers (docs/plans/lean-flow.md). Each is optional.
+      additionalProperties: false
+      properties:
+        response_ms_p95: { type: integer, minimum: 10, maximum: 60000, description: "95 in 100 responses come back within this many ms" }
+        answer_seconds: { type: number, minimum: 0.1, maximum: 120, description: "Time to the first words of an answer" }
+        concurrent_users: { type: integer, minimum: 0, maximum: 100000000 }
+        peak_requests_per_second: { type: number, minimum: 0, maximum: 10000000 }
+        users_at_launch: { type: integer, minimum: 0, maximum: 1000000000 }
+        users_in_a_year: { type: integer, minimum: 0, maximum: 1000000000, description: "Not fewer than users_at_launch" }
+        data_sensitivity: { type: string, enum: [none, personal, financial, health] }
+        uptime_percent: { type: number, minimum: 90, maximum: 99.999 }
+        hosting_regions: { type: array, maxItems: 6, items: { type: string, minLength: 2, maxLength: 40 } }
+        monthly_cost_limit_usd: { type: number, minimum: 0, maximum: 10000000 }
+        other: { type: array, maxItems: 5, items: { type: string, minLength: 5, maxLength: 200 } }
     Connections:
       type: object
       required: [connections, log, can_change, managed]
@@ -1120,7 +1146,7 @@ components:
     Flow:
       type: string
       enum: [lean, full]
-      description: "lean: 5 stages people see (Idea, Spec, Design, Build, Ship) and 5 approvals (brief, spec, design, merge, production). full: every stage and document. docs/plans/lean-flow.md"
+      description: "lean: 6 stages people see (Research, Requirements, Design, Tech plan, Build, Ship) and 5 approvals (requirements, design, tech plan, merge, production); runs started before keep 6. full: every stage and document. docs/plans/lean-flow.md"
     CreateRun:
       type: object
       properties:
@@ -1222,6 +1248,11 @@ components:
         what_happened: { type: string, minLength: 5, maxLength: 2000 }
         expected: { type: string, minLength: 5, maxLength: 2000 }
         steps: { type: string, maxLength: 2000, description: "How to make it happen" }
+        kind:
+          type: string
+          enum: [unsure, code, design, architecture, spec]
+          default: unsure
+          description: "Where the fix belongs. code goes straight to the bug story; design, architecture and spec change that stage first (design and spec only for a lean feature). unsure: the triage agent decides and a person confirms anything but code."
     Run:
       type: object
       required: [id, title, status, current_stage, start_from, mode, pause_after, paused, created_by, created_at, cost_usd]
@@ -1282,7 +1313,7 @@ components:
           properties:
             prd: { type: string }
             brief: { type: string }
-            stages: { type: array, items: { $ref: "#/components/schemas/Stage" } }
+            stages: { type: array, items: { $ref: "#/components/schemas/Stage" }, description: "The run's 15 stages, then each story's own stages (with story_id)" }
             product:
               type: object
               additionalProperties: true

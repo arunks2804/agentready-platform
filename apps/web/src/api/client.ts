@@ -1,5 +1,6 @@
 // Typed client for platform-api. Types are generated from contracts/openapi/platform-api.yaml (npm run gen:api).
 import type { components } from "./schema";
+import type { NFRs } from "../standards/nfr";
 import type { AgentInfo, Insights, ServiceInfo, Settings, StoryItem } from "./outputs";
 import type { BriefTurn, CompanyContext, ComponentAnswer, ComponentTurn, ComponentSpec, DesignBrief, DesignSystem, DSComponent, DesignSystemDraft, DomainPack, GapCheck, LibraryEntry, Connections, MapProvider, NewDesignSystem, NewProduct, Pin, ProductBrief, ProductBriefDraft, SavedTalk, Product, ProductPersona, Addon, Adjustment, Look, SpecRequest, TechChoice, TechProfile } from "./standards";
 
@@ -8,7 +9,8 @@ export type RunDetail = components["schemas"]["RunDetail"];
 export type Stage = components["schemas"]["Stage"];
 export type Approval = components["schemas"]["Approval"];
 export type CreateRun = components["schemas"]["CreateRun"];
-export type BugReport = components["schemas"]["BugReport"];
+/** kind has a default (unsure), so it may be left out. */
+export type BugReport = Omit<components["schemas"]["BugReport"], "kind"> & Partial<Pick<components["schemas"]["BugReport"], "kind">>;
 export type Decision = components["schemas"]["Decision"];
 export type Mode = components["schemas"]["Mode"];
 export type RunKind = components["schemas"]["RunKind"];
@@ -35,6 +37,7 @@ export interface ChatSend {
   mode?: ChatMode;
   pointed_at?: string[];
   stage?: number;
+  story?: string; // stages 6 to 14 belong to a story
 }
 
 export class ApiError extends Error {
@@ -170,7 +173,7 @@ export function createApi(getToken: TokenSource, base = "/api") {
     listProducts: () => call<Product[]>("GET", "/v1/products"),
     createProduct: (body: NewProduct) => call<Product>("POST", "/v1/products", body),
     getProduct: (id: string) => call<Product>("GET", `/v1/products/${encodeURIComponent(id)}`),
-    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[]; markets?: string[]; personas?: ProductPersona[] }) =>
+    setProductStandards: (id: string, body: { design_system?: Pin | null; tech_profile?: Pin | null; addons?: Addon[]; adjustments?: Adjustment[]; markets?: string[]; personas?: ProductPersona[]; nfrs?: NFRs | null }) =>
       call<Product>("PATCH", `/v1/products/${encodeURIComponent(id)}`, body),
     productLook: (id: string) => call<Look>("GET", `/v1/products/${encodeURIComponent(id)}/look`),
     approveAdjustment: (id: string, component: string) =>

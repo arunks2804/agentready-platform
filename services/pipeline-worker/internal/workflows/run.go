@@ -24,13 +24,15 @@ const (
 	ActRunStage     = "run_stage"
 	ActAskStage     = "ask_stage"
 	ApprovalTimeout = 7 * 24 * time.Hour
-	// StartBug starts a lean run at its one bug story (B-1): the run's stages 0 to 5 are already done.
+	// StartBug starts a lean bug run: platform-api copied the feature's approved stages (RunInput.Seeded). The bug
+	// is triaged first (RunInput.BugKind, or the triage agent with a person confirming anything but code), then the
+	// run changes the stage where the fix belongs and goes on from there (see triage in bug.go).
 	StartBug = "bug"
 	// PRPollInterval is how often a lean story waiting at its merge asks GitHub whether the pull request merged.
 	// A webhook would be quicker, but local clusters can't receive one.
 	PRPollInterval = 3 * time.Minute
 	Autopilot      = "autopilot"
-	// Lean is the flow people see as 5 stages (Idea, Spec, Design, Build, Ship) with 5 approvals; Full is every
+	// Lean is the flow people see as 6 stages (Research, Requirements, Design, Tech plan, Build, Ship) with 5 approvals; Full is every
 	// stage and document. Runs from before flows existed have no flow and follow Full.
 	Lean = "lean"
 )
@@ -74,17 +76,21 @@ var RunStages = []StageDef{
 // spec written as checked steps, and stages 3 to 5 (the plan part of Build) moving on by themselves unless a check
 // says stop. See docs/plans/lean-flow.md.
 var LeanRunStages = []StageDef{
-	{Number: 0, Key: "idea", Name: "Idea", Agent: "brief-writer", Role: "pm", Template: "brief",
-		PrepareTitle: "Reading the idea", FinishTitle: "Putting the one-page brief together"},
-	{Number: 1, Key: "spec", Name: "Spec", Agent: "spec-writer", Role: "pm", Deps: []int{0}, Template: "spec",
-		PrepareTitle: "Spec readiness", FinishTitle: "Putting the one-page spec together"},
+	// Research moves on by itself: the problem, the market and competitors become page 1 of the Requirements doc,
+	// which the PM approves at stage 1 (goals, personas, feature areas, journeys and the NFRs).
+	{Number: 0, Key: "research", Name: "Research", Agent: "brief-writer", Role: "pm", Template: "brief", Gate: "auto",
+		PrepareTitle: "Reading the idea and researching the market", FinishTitle: "Putting the research together"},
+	{Number: 1, Key: "requirements", Name: "Requirements", Agent: "spec-writer", Role: "pm", Deps: []int{0}, Template: "spec",
+		PrepareTitle: "Requirements readiness", FinishTitle: "Putting the Requirements doc together"},
 	{Number: 2, Key: "design", Name: "Design", Agent: "ux-designer", Role: "design-lead", Deps: []int{1}, Template: "design",
 		PrepareTitle: "Design readiness", FinishTitle: "Putting it together and writing the design document"},
-	// Build (plan): a light architecture and the contracts as files, then the technical stories, all as checked steps.
+	// Tech plan: a light architecture and the contracts as files, then the technical stories in milestones, all as
+	// checked steps. A person approves the plan once, at stage 4 (the parts, key choices, stack, APIs, milestones and
+	// risks); the stories themselves are the agents' to split.
 	{Number: 3, Key: "architecture", Name: "Architecture", Agent: "architect", Role: "tech-lead", Deps: []int{1, 2}, Gate: "auto",
 		Template: "build-plan", PrepareTitle: "Build readiness", FinishTitle: "Putting the architecture and contract files together"},
-	{Number: 4, Key: "breakdown", Name: "Technical stories", Agent: "planning-agent", Role: "pm", Deps: []int{1, 2, 3}, Gate: "auto",
-		Template: "tech-stories", PrepareTitle: "Checking the contracts", FinishTitle: "Putting the stories in build order"},
+	{Number: 4, Key: "breakdown", Name: "Tech plan", Agent: "planning-agent", Role: "tech-lead", Deps: []int{1, 2, 3},
+		Template: "tech-stories", PrepareTitle: "Checking the contracts", FinishTitle: "Putting the milestones in build order"},
 	{Number: 5, Key: "discovery", Name: "Repository", Agent: "catalog-agent", Role: "tech-lead", Deps: []int{3, 4}, Gate: "auto"},
 }
 
@@ -136,8 +142,9 @@ var StoryStages = []StageDef{
 // DefaultPauseAfter is what "custom" starts from: the checkpoints the design calls for.
 var DefaultPauseAfter = []int{0, 1, 2, 3, 4, 7, 12, 13}
 
-// LeanPauseAfter is the lean flow's five approvals: the brief, the spec, the design, the merge and production.
-var LeanPauseAfter = []int{0, 1, 2, 12, 13}
+// LeanPauseAfter is the lean flow's five approvals: the Requirements, the design, the tech plan, the merge and
+// production. Runs started before keep the list they started with (it's in their RunInput).
+var LeanPauseAfter = []int{1, 2, 4, 12, 13}
 
 func defaultPauses(flow string) []int {
 	if flow == Lean {
@@ -156,6 +163,10 @@ type RunInput struct {
 	PauseAfter []int        `json:"pause_after"`
 	Flow       string       `json:"flow,omitempty"`  // lean | full ("" is full: runs from before flows existed)
 	State      *EngineState `json:"state,omitempty"` // set when the workflow continues as new
+	// A bug run: where the fix belongs (code, design, architecture or spec; "" means triage it) and the stages
+	// platform-api copied from the feature, already approved.
+	BugKind string `json:"bug_kind,omitempty"`
+	Seeded  []int  `json:"seeded,omitempty"`
 }
 
 // Event is the one signal the run workflow accepts. platform-api checks roles before sending it.
@@ -216,6 +227,14 @@ type EngineState struct {
 	StoryDone map[string]string `json:"story_done,omitempty"`
 	// The story's sandbox (story workflows only).
 	Box *activities.BoxInfo `json:"box,omitempty"`
+	// Held is set while the run's plan changes under a running story: the story waits, then brings its code up to
+	// date with the new plan (story workflows only).
+	Held bool `json:"held,omitempty"`
+	// Sync: a person pushed to the story's branch, so its next stage starts the box from the branch's newest commit.
+	// Behind: a person's push changed the same files as Shipyard's change, so the story's next code stage starts
+	// from their commit (story workflows only).
+	Sync   bool `json:"sync,omitempty"`
+	Behind bool `json:"behind,omitempty"`
 }
 
 // State is what the `state` query returns.
@@ -247,11 +266,16 @@ type engine struct {
 	rejected bool
 	status   string
 	a        *activities.Activities
-	db       workflow.Context
-	agent    workflow.Context
-	long     workflow.Context // box stages: an agent's edit-and-test rounds take longer
-	boxes    workflow.Context // starting, saving and stopping sandboxes
-	code     *activities.Code
+	// While a story runs, the parent passes on the events for it (also while it re-plans, see replan in story.go).
+	child      workflow.ChildWorkflowFuture
+	childStory string
+	// noContinue holds off continuing as new while a story's workflow is running under this one.
+	noContinue bool
+	db         workflow.Context
+	agent      workflow.Context
+	long       workflow.Context // box stages: an agent's edit-and-test rounds take longer
+	boxes      workflow.Context // starting, saving and stopping sandboxes
+	code       *activities.Code
 }
 
 // RunWorkflow runs the stages in order: readiness check, agent, checkpoint. Change requests can rewind it.
@@ -271,6 +295,11 @@ func RunWorkflow(ctx workflow.Context, in RunInput) (string, error) {
 			return "", err
 		}
 	}
+	if in.State == nil && in.StartFrom == StartBug {
+		if status, err := e.triage(); err != nil || status != "" {
+			return status, err
+		}
+	}
 	status, err := e.loop(func(next RunInput) error { return workflow.NewContinueAsNewError(ctx, RunWorkflow, next) })
 	if err != nil || status != "" {
 		return status, err
@@ -288,12 +317,12 @@ func (e *engine) loop(continueAsNew func(RunInput) error) (string, error) {
 			e.jump(*e.rewind)
 			continue
 		}
-		if workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
+		if !e.noContinue && workflow.GetInfo(ctx).GetContinueAsNewSuggested() {
 			next := in
 			next.State = e.st
 			return "", continueAsNew(next)
 		}
-		if e.st.Paused {
+		if e.st.Paused || e.st.Held {
 			e.waitResume()
 			continue
 		}
@@ -348,12 +377,22 @@ func newEngine(ctx workflow.Context, in RunInput) *engine {
 	}
 	for _, d := range runStagesFor(in.Flow) {
 		if in.StartFrom == StartBug {
-			break // a bug run starts with stages 0 to 5 already done (platform-api copies them from the feature)
+			// A bug run has the feature's stages, already approved: they run again only for the fix. The repository
+			// (5) is the feature's and stays as it is; stages the feature didn't have (a full run's 0 to 2) are left out.
+			if d.Number != 5 && slices.Contains(in.Seeded, d.Number) {
+				e.stages = append(e.stages, d)
+			}
+			continue
 		}
 		if d.Number == 0 && in.StartFrom != "idea" {
 			continue
 		}
 		e.stages = append(e.stages, d)
+	}
+	if in.StartFrom == StartBug && in.State == nil {
+		for _, d := range e.stages {
+			e.st.Stages[d.Number] = &StageState{Status: "done", Version: 1, Approved: 1, Inputs: e.depVersions(d)}
+		}
 	}
 	e.db = workflow.WithActivityOptions(ctx, workflow.ActivityOptions{
 		StartToCloseTimeout: 30 * time.Second,
@@ -433,7 +472,14 @@ func (e *engine) pauses(n int) bool {
 	default:
 		// Review: every stage a person checks; automatic stages (gate "auto") move on unless they say stop.
 		d, _, _ := e.def(n)
-		return d.Gate != "auto"
+		gate := d.Gate
+		if e.in.Flow == Lean && e.story == "" && (n == 0 || n == 4) &&
+			workflow.GetVersion(e.ctx, "lean-gates-research-and-tech-plan", workflow.DefaultVersion, 1) == workflow.DefaultVersion {
+			// Lean runs started before: the brief (0) was approved and the technical stories (4) moved on by
+			// themselves. Their history recorded that, so replay keeps it.
+			gate = map[int]string{0: "", 4: "auto"}[n]
+		}
+		return gate != "auto"
 	}
 }
 
@@ -733,7 +779,11 @@ func (e *engine) checkpoint(def StageDef) (res outcome, again bool, err error) {
 			ss.Requests = append(ss.Requests, Request{Type: ev.Type, Text: ev.Text, Answers: ev.Answers, Parts: ev.Parts, Deviation: ev.Deviation, User: ev.User})
 			return 0, true, e.closeApproval(approvalID, "superseded")
 		case "edit":
-			if err := e.saveVersion(def, activities.SaveVersionInput{Source: "human", Output: ev.Output, CreatedBy: ev.User, Summary: "Edited by " + ev.User, Reason: ev.Text}); err != nil {
+			output := ev.Output
+			if e.in.Flow == Lean && def.Number == 1 && e.story == "" && workflow.GetVersion(e.ctx, "recheck-waiting-requirements", workflow.DefaultVersion, 1) == 1 {
+				output = e.recheck(def, output) // the Requirements' code checks run again on a hand edit
+			}
+			if err := e.saveVersion(def, activities.SaveVersionInput{Source: "human", Output: output, CreatedBy: ev.User, Summary: "Edited by " + ev.User, Reason: ev.Text}); err != nil {
 				return 0, false, err
 			}
 			if err := workflow.ExecuteActivity(e.db, e.a.SetApprovalVersion, activities.SetApprovalVersionInput{ApprovalID: approvalID, Version: ss.Version}).Get(e.ctx, nil); err != nil {
@@ -806,6 +856,17 @@ func (e *engine) waitFor(def StageDef, approvalID string, atCheckpoint bool) (Ev
 			case "closed":
 				return Event{Type: "reject", ApprovalID: approvalID, User: "github", Text: "The pull request was closed without merging"}, true
 			}
+			if b := e.st.Box; st.Head != "" && b != nil && b.Head != "" && st.Head != b.Head {
+				// A person pushed to the story's branch: sync the box to their commits, run the tests and checks
+				// again, and keep the same pull request.
+				e.st.Sync = true
+				push := Event{Type: "change", Stage: 9, StoryID: e.story, User: "github",
+					Text: "New commits were pushed to " + b.Branch + " (now at " + st.Head[:7] + "). The box now has them: " +
+						"check the tests still cover the story and pass, keeping the person's changes."}
+				if e.routeEarlier(push) {
+					return Event{}, false
+				}
+			}
 			continue
 		}
 		if timedOut {
@@ -813,9 +874,15 @@ func (e *engine) waitFor(def StageDef, approvalID string, atCheckpoint bool) (Ev
 			return Event{Type: "reject", User: "system", Text: "timed out"}, true
 		}
 		if e.global(ev) {
+			if e.rewind != nil {
+				return Event{}, false // the plan changed under this story: go back to its code
+			}
 			if atCheckpoint && !e.pauses(def.Number) && e.stage(def.Number).Stop == "" {
 				return Event{Type: "approve", ApprovalID: approvalID, User: Autopilot}, true
 			}
+			continue
+		}
+		if e.forward(ev) {
 			continue
 		}
 		if ev.Stage < def.Number && e.routeEarlier(ev) {
@@ -861,6 +928,12 @@ func (e *engine) global(ev Event) bool {
 		if e.st.Mode == "custom" && len(e.st.PauseAfter) == 0 {
 			e.st.PauseAfter = defaultPauses(e.in.Flow)
 		}
+	case "hold", "release", "replanned":
+		if e.story == "" {
+			return false
+		}
+		e.planChanged(ev)
+		return true // the story's own, not the run's controls
 	default:
 		return false
 	}
@@ -923,7 +996,7 @@ func (e *engine) drain() {
 		if !e.events.ReceiveAsync(&ev) {
 			return
 		}
-		if e.global(ev) {
+		if e.global(ev) || e.forward(ev) {
 			continue
 		}
 		cur := -1
@@ -947,10 +1020,10 @@ func (e *engine) drain() {
 }
 
 func (e *engine) waitResume() {
-	for e.st.Paused {
+	for e.st.Paused || e.st.Held {
 		var ev Event
 		e.events.Receive(e.ctx, &ev)
-		if e.global(ev) {
+		if e.global(ev) || e.forward(ev) {
 			continue
 		}
 		if ev.Type == "change" || ev.Type == "answer" || ev.Type == "edit" {

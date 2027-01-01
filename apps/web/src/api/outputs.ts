@@ -102,6 +102,7 @@ export interface DesignPack {
     heuristics: { id: number; name: string; score: number; note?: string }[];
     laws: { law: string; ok: boolean; note?: string }[];
     walkthroughs: { task: string; passes: boolean; breaks_at?: string }[];
+    fast_path?: { task: string; steps_now: number; quicker?: string; why: string }[];
     issues: { screen: string; rule: string; severity: "high" | "medium" | "low"; problem: string; fix: string }[];
   } | null;
   handoff?: {
@@ -111,8 +112,20 @@ export interface DesignPack {
     ds_gaps: { need: string; why: string }[];
     test_plan: { task: string; persona?: string; success: string; measure?: string }[];
     analytics: { event: string; when: string; measure: string }[];
+    meets_nfrs?: NfrStatement[];
   } | null;
   trace: { id: string; priority: string; text: string; screens: string[]; journeys: string[]; tests: string[] }[];
+  /** Lean: each key journey's steps to the job and what slows it, worked out in code. */
+  fast_path?: { task: string; persona?: string; steps: number; ok: boolean; notes: string[] }[];
+  /** Lean: plain statements of how the design meets the NFRs that show on screen. */
+  meets_nfrs?: NfrStatement[];
+  nfr?: Record<string, unknown>;
+}
+
+export interface NfrStatement {
+  nfr: "response_ms_p95" | "answer_seconds" | "data_sensitivity" | "concurrent_users" | "hosting_regions" | "other";
+  statement: string;
+  screens?: string[];
 }
 
 export interface DesignOutput {
@@ -185,8 +198,63 @@ export interface BreakdownOutput {
   /** Build order: a story comes after the ones it depends on. */
   order?: string[];
   /** Lean flow: how many of the spec's acceptance criteria the stories cover (all, once the checks pass). */
-  coverage?: { criteria: number; covered: number };
+  coverage?: { criteria: number; covered: number } | null;
+  /** Lean flow, Tech plan: what people approve. The stories are the agents' to split; people see them under details. */
+  flow?: "lean";
+  milestones?: Milestone[];
+  risks?: string[];
+  plan?: TechPlanSummary;
+  /** A bug run: where the fix belongs, and who said so. */
+  triage?: BugTriage | null;
 }
+
+export interface Milestone {
+  id: string;
+  title: string;
+  goal: string;
+  stories: string[];
+}
+
+export interface TechPlanSummary {
+  runtime?: string;
+  parts?: { label: string; kind: string; note?: string }[];
+  links?: { from: string; to: string; label?: string }[];
+  choices?: { title: string; decision: string; why?: string }[];
+  apis?: string[];
+  tables?: string[];
+  additions?: { part: string; nfr: string; why: string }[];
+  cost?: { monthly_usd: number; note: string } | null;
+  /** Lean: how the architecture meets each NFR, and where that's tested. */
+  nfr_plan?: NfrPlanRow[];
+  /** Lean: diagrams drawn by code from the plan. */
+  diagrams?: TechDiagrams | null;
+}
+
+export interface NfrPlanRow {
+  nfr: string;
+  target: string;
+  how: string;
+  tested_at: "build" | "security" | "preview" | "after_production";
+}
+
+export interface TechDiagrams {
+  architecture: { nodes: { id: string; label: string; kind: string }[]; edges: { from: string; to: string; label?: string }[] };
+  journeys: { journey: string; persona: string; requirement: string; steps: { from: string; to: string; label?: string }[] }[];
+  data_model: { table: string; columns: string[]; refs: string[] }[];
+  deployment: { regions: string[]; units: { part: string; label: string; runs_on: string; copies: number }[] };
+  sensitive: { kind: string; hops: { from: string; to: string; protection: string }[]; parts: { part: string; protection: string }[] } | null;
+}
+
+export type BugKind = "code" | "design" | "architecture" | "spec";
+export interface BugTriage {
+  kind: BugKind;
+  why: string;
+  /** reporter: the person who reported it said; agent: the triage agent's guess, which a person confirms. */
+  by: "reporter" | "agent" | "person";
+  confirmed?: boolean;
+}
+
+export const isTechPlan = (o: unknown): o is BreakdownOutput => !!o && typeof o === "object" && Array.isArray((o as BreakdownOutput).milestones);
 
 // ---------- 4 Service discovery ----------
 export interface ServiceCard {
@@ -257,8 +325,20 @@ export interface BuildOutput {
   reproduction?: { test_path: string; expected_failure: string } | null;
 }
 
+/** One NFR tested in the sandbox: passed, missed, not measured (and why), or only checkable after production. */
+export interface NfrCheck {
+  nfr: string;
+  target: string;
+  endpoint?: string;
+  check?: string;
+  result?: string;
+  status: "passed" | "missed" | "not_measured" | "after_production";
+  detail: string;
+}
+
 // ---------- 8 Unit tests ----------
 export interface TestsOutput {
+  nfr_checks?: NfrCheck[];
   story: StoryRef;
   pr: PR;
   added: { file: string; name: string; status: "passed" | "failed" | "skipped" }[];
@@ -278,6 +358,7 @@ export interface QAOutput {
 
 // ---------- 10 Security and review ----------
 export interface SecurityOutput {
+  nfr_checks?: NfrCheck[];
   story: StoryRef;
   pr: PR;
   scanners: { name: string; what: string; status: "clean" | "findings"; findings: { severity: "high" | "medium" | "low"; rule: string; file: string; line: number; message: string }[] }[];
@@ -300,6 +381,8 @@ export interface CIOutput {
 
 // ---------- 12 Deploy ----------
 export interface DeployOutput {
+  nfr_checks?: NfrCheck[];
+  nfr_note?: string;
   story: StoryRef;
   release: { name: string; chart: string; image: string; version: string };
   envs: { name: "staging" | "preview" | "production"; status: "deployed" | "awaiting_approval" | "deploying" | "failed" | "not_started"; revision?: number; at?: string; url: string; replicas: { ready: number; total: number }; where?: string; why?: string }[];
@@ -371,13 +454,55 @@ export interface Settings {
   people: { name: string; email: string; roles: string[] }[];
 }
 
-/** Lean flow, Idea: the one-page brief (docs/plans/lean-flow.md). */
+/** Lean flow, Research: the problem and the market (older runs: a one-page brief). docs/plans/lean-flow.md */
 export interface LeanBriefOutput {
   title: string;
   fields: { title: string; problem: string; who: string; why_now: string; alternatives: string[]; success: string; riskiest_assumption: string; guesses: string[] };
   brief: string; // Markdown
   slides: string; // Markdown slides, --- between them
   guesses: string[];
+  // Research (stage 0 of the Requirements flow): the market and its web sources. Absent on older one-page briefs.
+  market?: LeanMarket | null;
+  sources?: { id: string; title: string; url: string }[];
+  web_research?: boolean;
+}
+
+export interface SizeFigure { value: string; how: string; basis: "sourced" | "estimate"; sources: string[] }
+export interface LeanMarket {
+  kind: "market" | "internal";
+  industry: string;
+  regions: string[];
+  later_regions?: string[];
+  size?: { currency_region: string; tam: SizeFigure; sam: SizeFigure; som: SizeFigure } | null;
+  internal?: { teams: string[]; people: number; today: string } | null;
+  competitors?: { name: string; does_well: string; falls_short: string }[];
+}
+
+export type ReqPriority = "must" | "should" | "could";
+export interface Requirement { id: string; text: string; priority: ReqPriority; release: "first" | "later"; persona: string; goals: string[]; done_when: string[] }
+export interface ReqPersona { name: string; who: string; job: string; pain: string; device: "web" | "mobile" | "both" }
+export interface ReqJourney { persona: string; job: string; steps: string[]; uses: string[]; answer?: boolean }
+
+/** Lean stage 1: the Requirements doc (Why, What, How well). NFRs start from the product's; defaults need confirming. */
+export interface LeanRequirementsOutput {
+  flow: "lean";
+  kind: "requirements";
+  title: string;
+  research: { fields?: LeanBriefOutput["fields"]; market?: LeanMarket | null; sources?: { id: string; title: string; url: string }[] };
+  goals: { id: string; text: string; measure: string; target: string }[];
+  personas: ReqPersona[];
+  areas: { name: string; requirements: Requirement[] }[];
+  journeys: ReqJourney[];
+  not_in_journey: { id: string; why: string }[];
+  nfr: import("../standards/nfr").NFRs;
+  nfr_sources: Partial<Record<import("../standards/nfr").NfrKey, "product" | "run" | "default">>;
+  nfr_changes: { field: string; from: unknown; to: unknown; reason: string }[];
+  scope: { out_of_scope: string[]; open_questions: string[]; risks: string[] };
+  requirements: { id: string; priority: string; text: string; release: string; persona: string; area: string; done_when: string[] }[];
+  prd: string;
+  words: number;
+  steps?: Record<string, unknown>;
+  problems?: { blocking: string[]; warnings: string[] };
 }
 
 export interface UserStory {
@@ -407,4 +532,5 @@ export interface LeanSpecOutput {
 }
 
 export const isLeanBrief = (o: unknown): o is LeanBriefOutput => !!o && typeof o === "object" && "fields" in o && "brief" in o;
-export const isLeanSpec = (o: unknown): o is LeanSpecOutput => !!o && typeof o === "object" && (o as { flow?: string }).flow === "lean";
+export const isLeanSpec = (o: unknown): o is LeanSpecOutput => !!o && typeof o === "object" && (o as { flow?: string }).flow === "lean" && (o as { kind?: string }).kind !== "requirements";
+export const isRequirements = (o: unknown): o is LeanRequirementsOutput => !!o && typeof o === "object" && (o as { kind?: string }).kind === "requirements";

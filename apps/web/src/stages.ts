@@ -107,12 +107,13 @@ export function doneLabel(number: number, approved: boolean, out: unknown): stri
 
 export type Flow = "lean" | "full";
 
-/** How the lean flow names and gates the same stages. People see them as 5: Idea, Spec, Design, Build and Ship. */
+/** How the lean flow names and gates the same stages. People see them as 6: Research, Requirements, Design, Tech plan,
+ * Build and Ship. Research moves on by itself; the PM approves the Requirements. */
 const LEAN: Partial<Record<number, Partial<StageDef>>> = {
-  0: { name: "Idea", short: "Idea", agent: "brief-writer" },
-  1: { name: "Spec", short: "Spec", agent: "spec-writer" },
+  0: { name: "Research", short: "Research", agent: "brief-writer", gate: "auto" },
+  1: { name: "Requirements", short: "Reqs", agent: "spec-writer" },
   3: { gate: "auto" },
-  4: { name: "Technical stories", short: "Stories", gate: "auto" },
+  4: { name: "Tech plan", short: "Tech plan", role: "tech-lead" },
   5: { name: "Repository", short: "Repo" },
   7: { name: "Starting point and fixes", short: "Start", gate: "auto" },
   12: { name: "Pull request and merge", short: "PR + merge" },
@@ -121,13 +122,13 @@ const LEAN: Partial<Record<number, Partial<StageDef>>> = {
 };
 
 const LEAN_INFO: Record<number, string> = {
-  0: "Turns your idea into a one-page brief: the problem, who has it, why now, alternatives, a success measure with a number and the riskiest assumption. Guesses are marked. You approve it.",
-  1: "Writes a one-page spec from the brief, step by step: users and goals with numbers, user stories with Given/When/Then criteria, the NFRs as numbers, and the scope. The PM approves it.",
+  0: "Researches your idea: the problem, who has it, why now and the riskiest assumption, then the market (industry, regions, TAM, SAM and SOM with sources) and the competitors. An internal tool gets who uses it instead. It moves on by itself: it becomes page 1 of the Requirements.",
+  1: "Writes the Requirements doc, up to three pages. Why: problem, market and goals. What: personas, feature areas with one-line requirements, and the key journeys. How well: the NFRs, starting from the product's, with any guessed number for you to confirm. The PM approves it.",
   3: "Designs how it's built, starting from the simplest shape and adding parts only when an NFR number needs them.",
-  4: "Splits each user story into pieces small enough for one pull request, each knowing which pieces it depends on.",
+  4: "The tech plan you approve: the parts, key choices, stack, APIs, milestones and risks. The agents split the milestones into pieces of work, one pull request each.",
   5: "Picks the product's repository, or creates a private one for a new product.",
   7: "Gives a new repository a fixed starting point for its stack, or fixes what an existing one is missing.",
-  12: "Opens one pull request per story with a full description of what was done and how it was tested. A person merges it on GitHub.",
+  12: "Opens one pull request per piece of work with a full description of what was done and how it was tested. A person merges it on GitHub.",
   13: "Deploys a preview to check, then production after a person approves (once a production cluster is connected).",
   14: "Checks the preview works.",
 };
@@ -142,22 +143,26 @@ export function stagesFor(flow?: string | null): StageDef[] {
 export const stageNameIn = (flow: string | null | undefined, n: number) => stagesFor(flow)[n]?.name ?? `Stage ${n}`;
 export const stageInfoIn = (flow: string | null | undefined, n: number) => (flow === "lean" ? LEAN_INFO[n] : undefined) ?? STAGE_INFO[n];
 
-/** The groups above the stage strip: lean shows the 5 stages people see. */
+/** The groups above the stage strip: lean shows the 6 stages people see. */
 export function groupsFor(flow?: string | null): { label: string; from: number; span: number }[] {
   if (flow !== "lean") return [{ label: "Discover", from: 0, span: 2 }, { label: "Plan", from: 2, span: 4 }, { label: "Build · per story", from: 6, span: 7 }, { label: "Ship", from: 13, span: 2 }];
-  return [{ label: "Idea", from: 0, span: 1 }, { label: "Spec", from: 1, span: 1 }, { label: "Design", from: 2, span: 1 }, { label: "Build", from: 3, span: 9 }, { label: "Ship", from: 12, span: 3 }];
+  return [{ label: "Research", from: 0, span: 1 }, { label: "Requirements", from: 1, span: 1 }, { label: "Design", from: 2, span: 1 }, { label: "Tech plan", from: 3, span: 3 }, { label: "Build", from: 6, span: 6 }, { label: "Ship", from: 12, span: 3 }];
 }
 
-/** Where a run is, as people count it: stage 3 of 15 in full, step 2 of 5 (Spec) in lean. */
+/** Where a run is, as people count it: stage 3 of 15 in full, step 2 of 6 (Requirements) in lean. */
 export function progressIn(flow: string | null | undefined, n: number): { at: number; of: number } {
   if (flow !== "lean") return { at: n + 1, of: LAST_LIVE + 1 };
   const g = groupsFor("lean");
   return { at: Math.max(1, g.findIndex((x) => n >= x.from && n < x.from + x.span) + 1), of: g.length };
 }
 
+/** What a run's unit of building is called on screen: full-flow teams know stories; in lean it's a piece of work
+ * (a feature being built, one pull request). */
+export const workWord = (flow: string | null | undefined, n = 2) => (flow === "lean" ? (n === 1 ? "piece of work" : "pieces of work") : n === 1 ? "story" : "stories");
+
 export const stageGroupIn = (flow: string | null | undefined, n: number) => (flow === "lean" ? groupsFor("lean").find((g) => n >= g.from && n < g.from + g.span)?.label ?? "" : stageGroup(n));
 
-/** doneLabel for a flow: lean asks only at the brief, spec, design, merge and production. */
+/** doneLabel for a flow: lean asks only at the brief, spec, design, tech plan, merge and production. */
 export function doneLabelIn(flow: string | null | undefined, number: number, approved: boolean, out: unknown): string | undefined {
   if (flow !== "lean") return doneLabel(number, approved, out);
   const gate = stagesFor("lean")[number].gate;

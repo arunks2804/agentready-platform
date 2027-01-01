@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -201,4 +202,117 @@ func TestTheGeneralChatIsEachPersonsOwnAndKnowsWhatExists(t *testing.T) {
 	rec = do(h, "GET", "/v1/chat/general", "dl", nil)
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &th))
 	require.Empty(t, th.Messages, "another person's general chat is their own")
+}
+
+// storyRun is a lean run building its stories: S-1 is merged, S-2 is being built and S-3 hasn't started.
+func storyRun(st *fakeStore) {
+	chatRun(st)
+	r := st.runs[runID]
+	r.Flow = "lean"
+	r.Stages = append(r.Stages,
+		db.Stage{Number: 3, ApprovedVersion: 1, CurrentVersion: 1, Output: json.RawMessage(`{"runtime":"node"}`)},
+		db.Stage{Number: 4, ApprovedVersion: 1, CurrentVersion: 1, Output: json.RawMessage(`{"stories":[{"id":"S-1","title":"Log"},{"id":"S-2","title":"Streak"},{"id":"S-3","title":"Nudge"}]}`)},
+		db.Stage{Number: 5, ApprovedVersion: 1, CurrentVersion: 1, Output: json.RawMessage(`{"repo":"arun/fitness"}`)},
+		db.Stage{Number: 12, StoryID: "S-1", ApprovedVersion: 1, CurrentVersion: 1, Output: json.RawMessage(`{"pr":{"number":7}}`)},
+		db.Stage{Number: 8, StoryID: "S-2", CurrentVersion: 1, Output: json.RawMessage(`{"files":["src/streak.js"]}`)},
+	)
+	st.runs[runID] = r
+}
+
+func codeChange(story string) json.RawMessage {
+	return json.RawMessage(`{"kind":"change","answer":"I'll rename it.","changes":[{"stage":8,"story":"` + story + `","parts":[],"summary":"Rename streak to run","request":"Rename the streak field to run"}]}`)
+}
+
+func sendOn(t *testing.T, h http.Handler, stage int, story string) chatEntry {
+	rec := do(h, "POST", runThread, "tl", map[string]any{"message": "rename streak to run", "stage": stage, "story": story})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var e chatEntry
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &e))
+	return e
+}
+
+func TestTheChatOnAStorysCodeChangesThatStory(t *testing.T) {
+	st, or, h := setup()
+	storyRun(st)
+	or.taskOut = codeChange("")
+	e := sendOn(t, h, 8, "S-2")
+	var in map[string]json.RawMessage
+	require.NoError(t, json.Unmarshal(or.tasks[0].Input, &in))
+	require.Contains(t, string(in["story"]), `src/streak.js`, "the agent reads the story's own stages")
+	require.Contains(t, string(in["stories"]), `"state":"merged"`)
+	require.Contains(t, string(in["stages"]), `"stories"`, "and the tech plan")
+
+	rec := do(h, "POST", runThread+"/"+e.ID+"/apply", "tl", map[string]any{})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Len(t, or.signals, 1)
+	require.Equal(t, 8, or.signals[0].Stage)
+	require.Equal(t, "S-2", or.signals[0].StoryID, "a change to this code is for the story the person is on")
+	require.Equal(t, http.StatusConflict, do(h, "POST", runThread+"/"+e.ID+"/undo", "tl", map[string]any{}).Code,
+		"code is changed again by asking, not undone")
+}
+
+func TestAChangeToAMergedStoryBecomesAFixRun(t *testing.T) {
+	st, or, h := setup()
+	storyRun(st)
+	or.taskOut = codeChange("S-1")
+	e := sendOn(t, h, 8, "S-1")
+	rec := do(h, "POST", runThread+"/"+e.ID+"/apply", "tl", map[string]any{})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	require.Empty(t, or.signals, "S-1's merged pull request isn't touched")
+	require.Len(t, or.started, 1)
+	require.Equal(t, "bug", or.started[0].StartFrom)
+	require.Equal(t, "code", or.started[0].BugKind)
+	var out chatEntry
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	require.Equal(t, []string{or.started[0].RunID}, out.Applied.FixRuns)
+}
+
+func TestAStoryThatHasntStartedCantBeChangedYet(t *testing.T) {
+	st, or, h := setup()
+	storyRun(st)
+	or.taskOut = codeChange("S-3")
+	e := sendOn(t, h, 8, "S-2")
+	rec := do(h, "POST", runThread+"/"+e.ID+"/apply", "tl", map[string]any{})
+	require.Equal(t, http.StatusConflict, rec.Code)
+	require.Contains(t, rec.Body.String(), "S-3 hasn't started yet")
+	require.Equal(t, http.StatusBadRequest, do(h, "POST", runThread, "tl", map[string]any{"message": "x", "stage": 8}).Code,
+		"a story stage needs its story")
+}
+
+func TestOnlyAPMOrTechLeadStartsAFixRunFromTheChat(t *testing.T) {
+	st, or, h := setup()
+	storyRun(st)
+	or.taskOut = json.RawMessage(`{"kind":"change","answer":"ok","changes":[{"stage":13,"story":"S-1","parts":[],"summary":"Change the preview","request":"Change the preview"}]}`)
+	rec := do(h, "POST", runThread, "sre", map[string]any{"message": "change the preview", "stage": 13, "story": "S-1"})
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var e chatEntry
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &e))
+	require.Equal(t, http.StatusForbidden, do(h, "POST", runThread+"/"+e.ID+"/apply", "sre", map[string]any{}).Code)
+	require.Empty(t, or.started, "no fix run")
+}
+
+func TestAPartlyMadeChangeIsNotMadeTwice(t *testing.T) {
+	st, or, h := setup()
+	storyRun(st)
+	or.taskOut = json.RawMessage(`{"kind":"change","answer":"ok","changes":[
+	 {"stage":8,"story":"S-1","parts":[],"summary":"Rename it in S-1","request":"Rename it"},
+	 {"stage":8,"story":"S-2","parts":[],"summary":"Rename it in S-2","request":"Rename it"}]}`)
+	e := sendOn(t, h, 8, "S-2")
+	or.sigErr = errors.New("temporal down")
+	rec := do(h, "POST", runThread+"/"+e.ID+"/apply", "tl", map[string]any{})
+	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+	require.Contains(t, rec.Body.String(), "Part of the change was made")
+	require.Len(t, or.started, 1, "S-1's fix run started")
+	or.sigErr = nil
+	require.Equal(t, http.StatusConflict, do(h, "POST", runThread+"/"+e.ID+"/apply", "tl", map[string]any{}).Code,
+		"a retry doesn't start S-1's fix run again")
+	require.Len(t, or.started, 1)
+}
+
+func TestTheRunPageGetsItsStoriesStages(t *testing.T) {
+	st, _, h := setup()
+	storyRun(st)
+	rec := do(h, "GET", "/v1/runs/"+runID, "viewer", nil)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Contains(t, rec.Body.String(), `"story_id":"S-2"`)
 }

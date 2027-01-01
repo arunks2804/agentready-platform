@@ -80,6 +80,9 @@ func CheckProduct(p Product, get Getter) error {
 			return ErrBadRequest("a persona needs a name (up to 60 characters), a segment (120) and a summary (300)")
 		}
 	}
+	if err := CheckNFRs(p.NFRs); err != nil {
+		return err
+	}
 	if len(p.Addons) > 0 && p.DesignSystem == nil {
 		return ErrBadRequest("pick the product's main design system before adding parts of others")
 	}

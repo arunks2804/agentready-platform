@@ -5,11 +5,24 @@
 import json
 
 from test_activities import Gw, acts
-from test_lean_steps import NFR, STORIES, run_all
+from test_lean_steps import run_all
 
-from agent_runtime.stages.plan_steps import check_architecture, check_contracts, check_tech_stories, find_cycle
+from agent_runtime.stages.plan_steps import (
+    check_architecture,
+    check_contracts,
+    check_milestones,
+    check_tech_stories,
+    find_cycle,
+)
 
-US = STORIES["stories"]  # US-1 and US-2, one criterion each
+# A lean spec from before the Requirements doc (user stories); the plan still reads it. Requirements docs are tested
+# with the NFR plan below.
+_STORY = {"epic": None, "as_a": "gym-goer", "so_that": "I keep my habit going", "priority": "must",
+          "criteria": [{"given": "I trained today", "when": "I log it", "then": "it is saved"}]}  # fmt: skip
+US = [{**_STORY, "id": "US-1", "i_can": "log a workout in a few taps", "goals": ["G-2"]},
+      {**_STORY, "id": "US-2", "i_can": "see my current streak", "goals": ["G-1"], "priority": "should"}]  # fmt: skip
+NFR = {"users_at_launch": 500, "users_in_a_year": 5000, "peak_requests_per_second": 5, "data_sensitivity": "health",
+       "uptime_percent": 99, "hosting_regions": ["UK"], "response_ms_p95": 800, "concurrent_users": 20, "other": []}  # fmt: skip
 SPEC = {"flow": "lean", "stories": US, "nfr": NFR, "prd": "# Spec"}
 DESIGN = {"built": {"plan": {"screens": [{"id": "log", "covers": ["US-1", "US-2"]}], "not_on_screen": []},
                     "database": {"schema_sql": "CREATE TABLE workouts (id uuid PRIMARY KEY);"}}}  # fmt: skip
@@ -49,7 +62,11 @@ CONTRACTS = {"schema_sql": SQL, "openapi_yaml": OPENAPI,
 TECH = {"stories": [
     {"id": "S-1", "title": "Log a workout", "kind": "full", "user_stories": ["US-1"], "criteria": ["US-1.1"], "endpoints": ["POST /workouts"], "tables": ["users", "workouts"], "depends_on": [], "size": "M"},
     {"id": "S-2", "title": "Show the streak", "kind": "full", "user_stories": ["US-2"], "criteria": ["US-2.1"], "endpoints": ["GET /streak"], "tables": [], "depends_on": ["S-1"], "size": "S"},
-], "notes": ""}  # fmt: skip
+], "milestones": [
+    {"id": "M-1", "title": "Logging", "goal": "People can log a workout", "stories": ["S-1"]},
+    {"id": "M-2", "title": "Streaks", "goal": "People see their streak", "stories": ["S-2"]},
+], "risks": ["Streaks across time zones can be off by a day"], "notes": ""}  # fmt: skip
+MS = TECH["milestones"]
 
 PLAN_BASE = {"run_id": "r1", "stage": 3, "agent": "architect", "template": "build-plan"}
 TECH_BASE = {"run_id": "r1", "stage": 4, "agent": "planning-agent", "template": "tech-stories"}
@@ -149,18 +166,52 @@ async def test_technical_stories_cover_every_criterion_and_keep_the_breakdown_sh
     assert s1["acceptance"] == ["US-1.1: Given I trained today, when I log it, then it is saved"]
     assert s1["requirement_refs"] == ["US-1"] and s1["endpoints"] == ["POST /workouts"]
     assert "<openapi_yaml>" in g.sent["tech-stories"][0]
-    assert fin["summary"] == "2 technical stories covering all 2 acceptance criteria, each one pull request"
+    assert fin["summary"] == "Tech plan: 2 milestones, 2 stories covering all 2 acceptance criteria"
+    assert [m["id"] for m in out["milestones"]] == ["M-1", "M-2"] and out["risks"] == TECH["risks"]
+    assert out["plan"]["parts"] == [] and out["plan"]["apis"] == []
+
+
+async def test_the_tech_plan_shows_the_architecture_people_approve():
+    arch = {"contracts": CONTRACTS, "runtime": "node", "architecture": {"nodes": [{"id": "api", "label": "API", "kind": "service", "note": ""}], "edges": []},
+            "decisions": [{"title": "Postgres", "decision": "One database", "context": "The data is relational"}],
+            "api_changes": [{"method": "POST", "path": "/workouts", "summary": "Log one"}], "data_model": [{"name": "workouts"}],
+            "cost": {"monthly_usd": 20, "note": "one small box"}}  # fmt: skip
+    fin, _ = await run_all(acts(gw()), {**TECH_BASE, "inputs": {"stages": stages(**{"3": json.dumps(arch)})}})
+    plan = fin["output"]["plan"]
+    assert plan["runtime"] == "node" and plan["parts"] == [{"label": "API", "kind": "service", "note": ""}]
+    assert plan["choices"] == [{"title": "Postgres", "decision": "One database", "why": "The data is relational"}]
+    assert plan["apis"] == ["POST /workouts: Log one"] and plan["tables"] == ["workouts"]
+
+
+def test_milestones_hold_every_story_once_in_build_order():
+    assert check_milestones(TECH) == []
+    late = {**TECH, "milestones": [{**MS[0], "stories": ["S-2"]}, {**MS[1], "stories": ["S-1"]}]}
+    assert "S-2 depends on S-1, which is in a later milestone: move one of them." in check_milestones(late)
+    lost = {**TECH, "milestones": [MS[0]]}
+    assert "S-2 isn't in any milestone." in check_milestones(lost)
+    twice = {**TECH, "milestones": [{**MS[0], "stories": ["S-1", "S-2"]}, MS[1]]}
+    assert "S-2 is in more than one milestone." in check_milestones(twice)
+
+
+def test_a_bug_run_plans_only_the_fix():
+    bug = {
+        "stories": [{**TECH["stories"][0], "id": "B-1", "criteria": []}],
+        "milestones": [{**MS[0], "stories": ["B-1"]}],
+    }
+    assert check_tech_stories(bug, US, CONTRACTS, bug=True) == []  # no need to cover the whole feature again
+    assert "Story id S-1 must start with B- in this run." in check_tech_stories(TECH, US, CONTRACTS, bug=True)
 
 
 def test_technical_story_checks():
     assert check_tech_stories(TECH, US, CONTRACTS) == []
-    loop = {"stories": [{**TECH["stories"][0], "depends_on": ["S-2"]}, TECH["stories"][1]]}
+    loop = {"stories": [{**TECH["stories"][0], "depends_on": ["S-2"]}, TECH["stories"][1]], "milestones": MS}
     assert "The stories depend on each other in a loop: S-1 -> S-2 -> S-1." in check_tech_stories(loop, US, CONTRACTS)
     gaps = {
         "stories": [
             {**TECH["stories"][0], "tables": ["workouts"]},
             {**TECH["stories"][1], "criteria": [], "endpoints": []},
-        ]
+        ],
+        "milestones": MS,
     }
     probs = check_tech_stories(gaps, US, CONTRACTS)
     assert "Acceptance criterion US-2.1 isn't covered by any story." in probs

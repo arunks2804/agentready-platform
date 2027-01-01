@@ -3,6 +3,8 @@ import type { MRDOutput, PRDOutput, ReadinessItem } from "../api/client";
 import { receiptsPrototype } from "./prototypes/receipts";
 import { TEMPLATED_SOURCES_EXTRA, templatedMrd } from "./mrdTemplated";
 import { templatedPrd } from "./prdTemplated";
+import type { NFRs, NfrKey } from "../standards/nfr";
+import { recheckRequirements } from "../standards/requirements";
 import type {
   AgentInfo,
   BreakdownOutput,
@@ -12,7 +14,13 @@ import type {
   DesignOutput,
   DesignPack,
   LeanBriefOutput,
+  LeanMarket,
+  LeanRequirementsOutput,
   LeanSpecOutput,
+  ReqJourney,
+  ReqPersona,
+  ReqPriority,
+  Requirement,
   DiscoveryOutput,
   FixOutput,
   Insights,
@@ -926,6 +934,90 @@ export function leanBriefFor(title: string, idea: string): LeanBriefOutput {
   return { title, fields, brief, slides, guesses: fields.guesses };
 }
 
+/** Lean stage 0 as the Research steps write it: the problem, then the market with sources and the competitors. */
+export function leanResearchFor(title: string, idea: string): LeanBriefOutput {
+  const b = leanBriefFor(title, idea);
+  const sources = [
+    { id: "S1", title: "UK gym membership report 2026", url: "https://example.org/uk-gyms-2026" },
+    { id: "S2", title: "Fitness app market overview", url: "https://example.org/fitness-apps" },
+  ];
+  const market: LeanMarket = {
+    kind: "market",
+    industry: "Consumer fitness apps",
+    regions: ["UK"],
+    later_regions: ["Ireland", "Netherlands"],
+    size: {
+      currency_region: "UK, GBP",
+      tam: { value: "10.7M gym members", how: "Members of UK gyms and leisure centres (S1).", basis: "sourced", sources: ["S1"] },
+      sam: { value: "4.3M people", how: "Members who train 2 to 4 times a week with a smartphone: about 40% of TAM (S1).", basis: "sourced", sources: ["S1"] },
+      som: { value: "43k people", how: "1% of SAM in 3 years, in line with new habit apps (S2).", basis: "estimate", sources: ["S2"] },
+    },
+    competitors: [
+      { name: "Strong", does_well: "Detailed set and rep logging", falls_short: "Slow to log between sets; no nudges after a missed day" },
+      { name: "Gym chain apps", does_well: "Class booking and check-in", falls_short: "No streaks; only work at one chain" },
+      { name: "Notes app", does_well: "Free and always there", falls_short: "Nothing shows progress or brings people back" },
+    ],
+  };
+  const md = `${b.brief}\n## Market\n\n- **Industry:** ${market.industry}\n- **Launch regions:** UK\n- **Later:** Ireland, Netherlands\n\nMarket size (UK, GBP):\n- **TAM, everyone who could use it:** 10.7M gym members [S1]\n- **SAM, who we can reach:** 4.3M people [S1]\n- **SOM, what we can win in 1 to 3 years:** 43k people _(estimate)_ [S2]\n`;
+  return { ...b, brief: md, market, sources, web_research: true };
+}
+
+/** Lean stage 1 as the Requirements steps write it: goals, personas, feature areas, journeys and the NFRs, which
+ * start from the product's (`product`), with the agent's own defaults marked for the PM to confirm. */
+export function leanRequirementsFor(title: string, v: number, product: NFRs = {}, research?: LeanBriefOutput): LeanRequirementsOutput {
+  const must = (id: string, text: string, persona: string, goals: string[], done_when: string[], priority: ReqPriority = "must"): Requirement => ({ id, text, priority, release: "first", persona, goals, done_when });
+  const later = (id: string, text: string, persona: string, goals: string[], priority: ReqPriority = "could"): Requirement => ({ id, text, priority, release: "later", persona, goals, done_when: [] });
+  const areas = [
+    { name: "Logging", requirements: [
+      must("R-1", "Log a workout in a few taps", "Jess", ["G-2"], ["Logging takes 3 taps or fewer from the home screen", "A workout logged with no signal is saved and syncs later"]),
+      later("R-2", "Log sets and weights", "Jess", ["G-2"]),
+    ] },
+    { name: "Streaks", requirements: [
+      must("R-3", "See my current streak", "Jess", ["G-1"], ["The home screen shows the streak in days as soon as it opens"]),
+      must("R-4", "Get one nudge after missing my usual day", "Jess", ["G-1"], ["One reminder the morning after a missed usual day, and no more that week"], "should"),
+      later("R-5", "Share a streak with friends", "Jess", ["G-1"]),
+    ] },
+    { name: "Gym insights", requirements: [
+      later("R-6", "See which members are slipping", "Marco", ["G-1"], "should"),
+    ] },
+  ];
+  const personas: ReqPersona[] = [
+    { name: "Jess", who: "Trains at a gym 3 times a week before work", job: "Keep the habit going past the first month", pain: "Nothing shows her progress, so a missed week becomes a missed month", device: "mobile" },
+    { name: "Marco", who: "Runs a small independent gym", job: "Keep members coming back", pain: "He only notices someone has stopped when they cancel", device: "web" },
+  ];
+  const goals = [
+    { id: "G-1", text: "New members build a habit", measure: "Users who log 8+ workouts in their first month", target: "40% of sign-ups" },
+    { id: "G-2", text: "Logging is quick", measure: "Median time to log a workout", target: "under 20 seconds" },
+  ];
+  const journeys: ReqJourney[] = [
+    { persona: "Jess", job: "Log today's workout between sets", steps: ["Opens the app", "Taps Log", "Sees the streak go up"], uses: ["R-1", "R-3"] },
+    { persona: "Jess", job: "Know if her habit is on track", steps: ["Opens the app", "Sees the streak and this week's days"], uses: ["R-3"], answer: true },
+    { persona: "Jess", job: "Come back after a missed day", steps: ["Gets one nudge", "Taps it", "Logs a workout"], uses: ["R-4", "R-1"] },
+  ];
+  const agent: NFRs = { response_ms_p95: 800, answer_seconds: 2, concurrent_users: v > 1 ? 500 : 50, peak_requests_per_second: v > 1 ? 50 : 5, users_at_launch: 500, users_in_a_year: v > 1 ? 50000 : 5000, data_sensitivity: "health", uptime_percent: 99, hosting_regions: ["UK (London)"] };
+  const guesses: NfrKey[] = v > 1 ? ["uptime_percent"] : ["concurrent_users", "peak_requests_per_second", "users_in_a_year", "uptime_percent"];
+  const nfr: NFRs = { other: ["Logging works without signal and syncs later"] };
+  const sources: LeanRequirementsOutput["nfr_sources"] = {};
+  for (const k of Object.keys(agent) as NfrKey[]) {
+    const fromProduct = product[k] !== undefined && !(Array.isArray(product[k]) && !(product[k] as string[]).length);
+    (nfr as Record<string, unknown>)[k] = fromProduct ? product[k] : agent[k];
+    sources[k] = fromProduct ? "product" : guesses.includes(k) ? "default" : "run";
+  }
+  if (product.monthly_cost_limit_usd !== undefined) {
+    nfr.monthly_cost_limit_usd = product.monthly_cost_limit_usd;
+    sources.monthly_cost_limit_usd = "product";
+  }
+  const scope = { out_of_scope: ["Workout plans and coaching", "Wearable integrations"], open_questions: ["Should a rest day break the streak?"], risks: ["People forget to log at the gym, so streaks feel unfair"] };
+  const out: LeanRequirementsOutput = {
+    flow: "lean", kind: "requirements", title,
+    research: research ? { fields: research.fields, market: research.market, sources: research.sources } : {},
+    goals, personas, areas, journeys, not_in_journey: [], nfr, nfr_sources: sources, nfr_changes: [], scope,
+    requirements: [], prd: "", words: 0,
+  };
+  return recheckRequirements(out);
+}
+
+/** An older lean run's one-page spec with user stories (before the Requirements doc); its view still works. */
 export function leanSpecFor(title: string, v: number): LeanSpecOutput {
   const crit = (given: string, when: string, then: string) => ({ given, when, then });
   const stories: LeanSpecOutput["stories"] = [
@@ -1044,5 +1136,145 @@ export function leanStoriesFor(): BreakdownOutput {
     ],
     order: ["S-1", "S-2", "S-3"],
     coverage: { criteria: 4, covered: 4 },
+    flow: "lean",
+    milestones: [
+      { id: "M-1", title: "Logging", goal: "Gym-goers can log a workout in a few taps, even with no signal", stories: ["S-1"] },
+      { id: "M-2", title: "Streaks and nudges", goal: "They see their streak and get a nudge after a missed usual day", stories: ["S-2", "S-3"] },
+    ],
+    risks: ["A streak can be off by a day across time zones: it's worked out in the person's own time zone", "Push notifications need each person's permission first"],
+    plan: techPlanOf(leanArchitectureFor("")),
   };
+}
+
+/** What people approve in the Tech plan, from the architecture (like agent-runtime plan_steps.tech_plan). */
+export function techPlanOf(a: ArchitectureOutput): NonNullable<BreakdownOutput["plan"]> {
+  return {
+    runtime: a.runtime,
+    parts: a.architecture.nodes.map((n) => ({ label: n.label, kind: n.kind, note: n.note ?? "" })),
+    links: a.architecture.edges.map((e) => ({ from: e.from, to: e.to, label: e.label ?? "" })),
+    choices: a.decisions.map((d) => ({ title: d.title, decision: d.decision, why: d.context })),
+    apis: a.api_changes.map((x) => `${x.method} ${x.path}: ${x.summary}`),
+    tables: a.data_model.map((d) => d.name),
+    additions: a.additions ?? [],
+    cost: a.cost ?? null,
+  };
+}
+
+/** Lean Design: fast-to-the-answer per key journey and the NFR statements, from the Requirements. */
+export function leanDesignNfrs(reqs: LeanRequirementsOutput): Pick<DesignPack, "fast_path" | "meets_nfrs" | "nfr"> {
+  const fast_path = reqs.journeys.map((j, i) => ({
+    task: j.job,
+    persona: j.persona,
+    steps: Math.min(j.steps.length, 3),
+    ok: i !== 1,
+    notes: i === 1 ? ["The streak shows behind the Stats tab: 2 taps. Put it on Home so it's the answer at once."] : [],
+  }));
+  const meets_nfrs: NonNullable<DesignPack["meets_nfrs"]> = [
+    { nfr: "response_ms_p95", statement: `Home shows the streak and the last workout at once; the charts load after (the NFR is ${reqs.nfr.response_ms_p95} ms).`, screens: ["home"] },
+  ];
+  const sens = reqs.nfr.data_sensitivity;
+  if (sens === "health") meets_nfrs.push({ nfr: "data_sensitivity", statement: "Heart rate and weight show on the owner's own screens only, never in shared streak cards.", screens: ["home", "stats"] });
+  if (sens === "financial") meets_nfrs.push({ nfr: "data_sensitivity", statement: "Card numbers are masked except the last 4 on every screen.", screens: ["billing"] });
+  if (sens === "personal") meets_nfrs.push({ nfr: "data_sensitivity", statement: "Email addresses are hidden in lists and shown only on the person's own profile.", screens: ["profile"] });
+  if (reqs.nfr.answer_seconds) meets_nfrs.push({ nfr: "answer_seconds", statement: `Insights stream in line by line instead of a spinner, first words within ${reqs.nfr.answer_seconds} s.`, screens: ["insights"] });
+  return { fast_path, meets_nfrs, nfr: reqs.nfr as unknown as Record<string, unknown> };
+}
+
+/** Lean Tech plan: how each NFR is met, and the diagrams, as the worker draws them from the plan. */
+export function leanTechExtrasFor(reqs: LeanRequirementsOutput | undefined): Pick<NonNullable<BreakdownOutput["plan"]>, "nfr_plan" | "diagrams"> {
+  const a = leanArchitectureFor("");
+  const n = reqs?.nfr ?? ({} as Partial<LeanRequirementsOutput["nfr"]>);
+  const rows: NonNullable<BreakdownOutput["plan"]>["nfr_plan"] = [];
+  const add = (nfr: string, target: unknown, how: string, tested_at: "build" | "security" | "preview" | "after_production") => {
+    if (target !== undefined && target !== null && !(Array.isArray(target) && !target.length)) rows.push({ nfr, target: Array.isArray(target) ? target.join(", ") : String(target), how, tested_at });
+  };
+  add("response_ms_p95", n.response_ms_p95 && `${n.response_ms_p95} ms`, "An index on workouts by person and day; one query per screen.", "build");
+  add("answer_seconds", n.answer_seconds && `${n.answer_seconds} s`, "Insights stream back as they're written instead of waiting for the whole answer.", "build");
+  add("concurrent_users", n.concurrent_users, "One small container holds this many open sessions with room to spare.", "preview");
+  add("peak_requests_per_second", n.peak_requests_per_second && `${n.peak_requests_per_second} a second`, "Well within one container; checked with a short load test.", "preview");
+  add("users_at_launch", n.users_at_launch, "One PostgreSQL on a starter plan.", "preview");
+  add("users_in_a_year", n.users_in_a_year, "The same database with a bigger plan; no change to the code.", "after_production");
+  add("data_sensitivity", n.data_sensitivity, n.data_sensitivity === "none" ? "Nothing sensitive is kept." : "Sign-in on every endpoint; health fields never written to logs; the database is encrypted at rest.", "security");
+  add("uptime_percent", n.uptime_percent && `${n.uptime_percent}%`, "The host restarts the container if it stops; daily database backups.", "after_production");
+  add("hosting_regions", n.hosting_regions, "Hosted in that region only; backups stay there too.", "after_production");
+  add("monthly_cost_limit_usd", n.monthly_cost_limit_usd && `$${n.monthly_cost_limit_usd} a month`, `About $${a.cost!.monthly_usd} a month, within the limit.`, "after_production");
+  const label = new Map(a.architecture.nodes.map((x) => [x.id, x.label]));
+  const calls = ["POST /workouts", "GET /streak", "POST /nudges/run"];
+  const journeys = (reqs?.journeys ?? []).map((j, i) => {
+    const path = i === 2 ? ["api", "db", "push"] : ["app", "api", "db"];
+    return {
+      journey: j.job,
+      persona: j.persona,
+      requirement: j.uses[0],
+      steps: [
+        { from: j.persona, to: label.get(path[0])!, label: j.steps[0] },
+        ...path.slice(1).map((p, k) => ({ from: label.get(path[k])!, to: label.get(p)!, label: k === 0 ? calls[i] ?? "" : "" })),
+      ],
+    };
+  });
+  const data_model = [...LEAN_SQL.matchAll(/CREATE TABLE (\w+) \(([\s\S]*?)\);/g)].map(([, table, body]) => ({
+    table,
+    columns: body.split(",\n").map((l) => l.trim().split(/\s+/)[0]).filter((c) => c && !/^(PRIMARY|FOREIGN|UNIQUE|CONSTRAINT|CHECK)$/i.test(c)),
+    refs: [...body.matchAll(/REFERENCES (\w+)/g)].map((m) => m[1]),
+  }));
+  const copies = (n.uptime_percent ?? 0) >= 99.9 ? 2 : 1;
+  const runsOn: Record<string, string> = { client: "Static hosting with a CDN", service: "A container", store: "Managed PostgreSQL", external: "Outside service", queue: "A managed queue" };
+  const sensitive = ["personal", "financial", "health"].includes(n.data_sensitivity ?? "")
+    ? {
+        kind: n.data_sensitivity!,
+        hops: a.architecture.edges.map((e) => ({ from: label.get(e.from)!, to: label.get(e.to)!, protection: `TLS in transit${e.to === "push" ? "; only what it needs is sent" : ""}` })),
+        parts: [
+          { part: "Mobile web app", protection: "Sign-in token; no sensitive data kept on the device" },
+          { part: "API service", protection: "Checks who is signed in on every call; sensitive fields never logged" },
+          { part: "PostgreSQL", protection: "Encrypted at rest; backups encrypted" },
+          { part: "Push notifications", protection: "Only what the outside service needs is sent" },
+        ],
+      }
+    : null;
+  return {
+    nfr_plan: rows,
+    diagrams: {
+      architecture: { nodes: a.architecture.nodes.map((x) => ({ id: x.id, label: x.label, kind: x.kind })), edges: a.architecture.edges.map((e) => ({ from: e.from, to: e.to, label: e.label })) },
+      journeys,
+      data_model,
+      deployment: { regions: n.hosting_regions ?? [], units: a.architecture.nodes.map((x) => ({ part: x.id, label: x.label, runs_on: runsOn[x.kind] ?? x.kind, copies: x.kind === "service" || x.kind === "store" ? copies : 1 })) },
+      sensitive,
+    },
+  };
+}
+
+type NfrRow = import("../api/outputs").NfrCheck;
+type NfrNums = Partial<import("../standards/nfr").NFRs>;
+
+/** Stage 9: the story's endpoints timed in the sandbox against the p95 NFR. */
+export function leanTimingChecks(n: NfrNums): NfrRow[] {
+  const t = n.response_ms_p95!;
+  return [
+    { nfr: "response_ms_p95", endpoint: "GET /streak", target: `${t} ms`, result: `${Math.round(t * 0.24)} ms`, status: "passed", detail: "p95 of 20 calls" },
+    { nfr: "response_ms_p95", endpoint: "POST /workouts", target: `${t} ms`, result: `${Math.round(t * 0.38)} ms`, status: "passed", detail: "p95 of 20 calls, with the contract's example body" },
+    { nfr: "response_ms_p95", endpoint: "GET /workouts/{id}", target: `${t} ms`, status: "not_measured", detail: "Not called: needs an id in the path." },
+  ];
+}
+
+/** Stage 11: data protection, when the data is personal or more. */
+export function leanDataChecks(n: NfrNums): NfrRow[] {
+  const k = n.data_sensitivity;
+  if (!k || !["personal", "financial", "health"].includes(k)) return [];
+  return [
+    { nfr: "data_sensitivity", target: k, check: "Sign-in on every endpoint", status: "passed", detail: "All 3 endpoints need sign-in." },
+    { nfr: "data_sensitivity", target: k, check: "No personal fields in logs", status: "passed", detail: "Checked 9 changed files." },
+  ];
+}
+
+/** Stage 13: a short load test at peak (capped in the sandbox), and what only production can show. */
+export function leanLoadChecks(n: NfrNums): NfrRow[] {
+  const rows: NfrRow[] = [];
+  if (n.peak_requests_per_second) {
+    const rps = Math.min(n.peak_requests_per_second, 20);
+    const capped = rps < n.peak_requests_per_second ? " (capped at 20 in the sandbox)" : "";
+    rows.push({ nfr: "peak_requests_per_second", target: `${n.peak_requests_per_second} a second`, result: `${rps} a second${capped}: p95 ${Math.round((n.response_ms_p95 ?? 500) * 0.3)} ms, 0 errors`, status: "passed", detail: `${rps * 30} requests to GET /streak over 30 s.` });
+  }
+  if (n.uptime_percent) rows.push({ nfr: "uptime_percent", target: `${n.uptime_percent}%`, status: "after_production", detail: "Checked after production: needs a connected cluster and time." });
+  if (n.hosting_regions?.length) rows.push({ nfr: "hosting_regions", target: n.hosting_regions.join(", "), status: "after_production", detail: "Checked after production: where it's deployed." });
+  return rows;
 }

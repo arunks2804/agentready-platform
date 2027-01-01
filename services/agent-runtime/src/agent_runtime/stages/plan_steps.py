@@ -22,20 +22,26 @@ from ..schemas import LeanArchitecture, LeanContracts, TechStories
 from . import Deps, StageInput, StageResult, data, product_block, requested_parts, requests_block
 from .lean_steps import _ask, _stage
 from .plan import build_order
+from .tech_diagrams import diagrams
 
 # The simplest shape needs no reason: people use it through a client, one service, one database, outside services.
 FREE = {"client": 99, "external": 99, "service": 1, "store": 1}
 METHODS = ("get", "post", "put", "patch", "delete")
-MAX_TECH_STORIES = 12
+# A whole app can need many stories: milestones keep them readable, so the cap is only a guard against runaway output.
+MAX_TECH_STORIES = 40
 
 # An addition must name an NFR whose number is big enough to need it. Below these, one service and one database do.
 NEEDS = {
-    "users_at_launch": lambda n: n["users_at_launch"] >= 100_000,
-    "users_in_a_year": lambda n: n["users_in_a_year"] >= 100_000,
-    "peak_requests_per_second": lambda n: n["peak_requests_per_second"] >= 200,
-    "uptime_percent": lambda n: n["uptime_percent"] >= 99.9,
-    "regions": lambda n: len(n["regions"]) > 1,
-    "data_sensitivity": lambda n: n["data_sensitivity"] in ("financial", "health"),
+    "users_at_launch": lambda n: n.get("users_at_launch", 0) >= 100_000,
+    "users_in_a_year": lambda n: n.get("users_in_a_year", 0) >= 100_000,
+    "peak_requests_per_second": lambda n: n.get("peak_requests_per_second", 0) >= 200,
+    "uptime_percent": lambda n: n.get("uptime_percent", 0) >= 99.9,
+    "hosting_regions": lambda n: len(n.get("hosting_regions") or []) > 1,
+    "concurrent_users": lambda n: n.get("concurrent_users", 0) >= 1000,
+    # A cache is worth it when answers must feel instant.
+    "response_ms_p95": lambda n: 0 < n.get("response_ms_p95", 10**9) < 300,
+    "answer_seconds": lambda n: 0 < (n.get("answer_seconds") or 10**9) <= 2,
+    "data_sensitivity": lambda n: n.get("data_sensitivity") in ("financial", "health"),
 }
 
 _TABLE = re.compile(r"create\s+table\s+(?:if\s+not\s+exists\s+)?\"?([a-z_][a-z0-9_]*)\"?\s*\(", re.I)
@@ -47,16 +53,30 @@ _DANGER = re.compile(r"\b(drop|truncate|grant|revoke|alter\s+system|copy)\b|\bcr
 
 
 def user_stories(inp: StageInput) -> list[dict]:
-    """The spec's user stories; for a spec from before the lean flow, its requirements without criteria."""
+    """What the tech plan must cover, one entry per requirement with its checks as `criteria`: a Requirements doc's
+    first-release requirements (done-when checks), or an older lean spec's user stories (Given/When/Then)."""
     spec = _stage(inp, 1)
-    if spec.get("flow") == "lean":
-        return [s for s in spec.get("stories") or [] if isinstance(s, dict) and s.get("id")]
-    return []
+    if spec.get("flow") != "lean":
+        return []
+    if spec.get("kind") == "requirements":
+        return [
+            {"id": r["id"], "priority": r.get("priority", ""), "as_a": r.get("persona", ""), "i_can": r.get("text", ""),
+             "criteria": list(r.get("done_when") or [])}
+            for r in spec.get("requirements") or []
+            if isinstance(r, dict) and r.get("id") and r.get("release", "first") == "first"
+        ]  # fmt: skip
+    return [s for s in spec.get("stories") or [] if isinstance(s, dict) and s.get("id")]
 
 
 def nfr_of(inp: StageInput) -> dict:
+    """The run's NFRs. An older spec's `regions` is read as `hosting_regions`."""
     n = _stage(inp, 1).get("nfr")
-    return n if isinstance(n, dict) else {}
+    if not isinstance(n, dict):
+        return {}
+    n = dict(n)
+    if "regions" in n and "hosting_regions" not in n:
+        n["hosting_regions"] = n.pop("regions")
+    return n
 
 
 def criteria_ids(stories: list[dict]) -> list[str]:
@@ -75,15 +95,45 @@ def _story_lines(stories: list[dict]) -> str:
     for s in stories:
         out.append(f"{s['id']} [{s.get('priority', '')}] As {s.get('as_a')}, I can {s.get('i_can')}")
         for k, c in enumerate(s.get("criteria") or [], 1):
-            out.append(f"  {s['id']}.{k} Given {c.get('given')}, when {c.get('when')}, then {c.get('then')}")
+            text = c if isinstance(c, str) else f"Given {c.get('given')}, when {c.get('when')}, then {c.get('then')}"
+            out.append(f"  {s['id']}.{k} {text}")
     return "\n".join(out)
 
 
 # ---------- checks ----------
 
 
-def check_architecture(a: dict, stories: list[dict], nfr: dict) -> list[str]:
+NFR_KEYS = (
+    "response_ms_p95", "answer_seconds", "concurrent_users", "peak_requests_per_second", "users_at_launch",
+    "users_in_a_year", "data_sensitivity", "uptime_percent", "hosting_regions", "monthly_cost_limit_usd",
+)  # fmt: skip
+
+
+def nfrs_set(nfr: dict) -> list[str]:
+    """The NFRs a run has numbers for (an empty list of regions or a missing number doesn't count)."""
+    return [k for k in NFR_KEYS if nfr.get(k) not in (None, "", [])]
+
+
+def check_nfr_plan(a: dict, nfr: dict) -> list[str]:
+    """Every NFR gets one row saying how it's met and where it's tested; the cost stays within the limit."""
     problems: list[str] = []
+    rows = [r["nfr"] for r in a.get("nfr_plan") or []]
+    problems += [f"nfr_plan has {k} twice: one row each." for k in sorted({k for k in rows if rows.count(k) > 1})]
+    if missing := [k for k in nfrs_set(nfr) if k not in rows]:
+        problems.append(f"Say how each NFR is met: add nfr_plan rows for {', '.join(missing)}.")
+    if extra := [k for k in rows if k not in nfrs_set(nfr)]:
+        problems.append(f"nfr_plan has rows for NFRs this run doesn't set: {', '.join(sorted(set(extra)))}.")
+    limit = nfr.get("monthly_cost_limit_usd")
+    if limit is not None and a["monthly_cost_usd"] > limit:
+        problems.append(
+            f"About ${a['monthly_cost_usd']:,.0f} a month is over the ${limit:,.0f} limit: choose a lighter shape, "
+            "or say in cost_note which NFR to relax."
+        )
+    return problems
+
+
+def check_architecture(a: dict, stories: list[dict], nfr: dict, need_plan: bool = False) -> list[str]:
+    problems: list[str] = check_nfr_plan(a, nfr) if need_plan else []
     ids = [p["id"] for p in a["parts"]]
     problems += [f"Part id {i!r} is used twice." for i in sorted({i for i in ids if ids.count(i) > 1})]
     for e in a["links"]:
@@ -243,11 +293,41 @@ def find_cycle(stories: list[dict]) -> list[str]:
     return []
 
 
-def check_tech_stories(t: dict, stories: list[dict], contracts: dict) -> list[str]:
+def is_bug(inp: StageInput) -> bool:
+    return inp.inputs.get("start_from") == "bug"
+
+
+def check_milestones(t: dict) -> list[str]:
+    """Every story is in exactly one milestone, and nothing depends on a story in a later milestone."""
+    problems: list[str] = []
+    ids = {s["id"] for s in t["stories"]}
+    where: dict[str, int] = {}
+    mids = [m["id"] for m in t.get("milestones") or []]
+    problems += [f"Milestone id {i} is used twice." for i in sorted({i for i in mids if mids.count(i) > 1})]
+    for k, m in enumerate(t.get("milestones") or []):
+        for sid in m["stories"]:
+            if sid not in ids:
+                problems.append(f"{m['id']} lists {sid}, which isn't a story.")
+            elif sid in where:
+                problems.append(f"{sid} is in more than one milestone.")
+            else:
+                where[sid] = k
+    problems += [f"{i} isn't in any milestone." for i in sorted(ids - set(where))]
+    for s in t["stories"]:
+        for d in s["depends_on"]:
+            if s["id"] in where and d in where and where[d] > where[s["id"]]:
+                problems.append(f"{s['id']} depends on {d}, which is in a later milestone: move one of them.")
+    return problems
+
+
+def check_tech_stories(t: dict, stories: list[dict], contracts: dict, bug: bool = False) -> list[str]:
     problems: list[str] = []
     techs = t["stories"]
     ids = [s["id"] for s in techs]
     problems += [f"Story id {i} is used twice." for i in sorted({i for i in ids if ids.count(i) > 1})]
+    want = "B-" if bug else "S-"
+    problems += [f"Story id {i} must start with {want} in this run." for i in ids if not i.startswith(want)]
+    problems += check_milestones(t)
     known_us = {s["id"] for s in stories}
     for s in techs:
         problems += [f"{s['id']} depends on {d}, which isn't a story." for d in s["depends_on"] if d not in ids]
@@ -258,6 +338,11 @@ def check_tech_stories(t: dict, stories: list[dict], contracts: dict) -> list[st
         ]
     if cycle := find_cycle(techs):
         problems.append(f"The stories depend on each other in a loop: {' -> '.join(cycle)}.")
+    if bug:
+        # A bug run fixes one thing: the fewest stories that fix it, not the whole feature again.
+        if len(techs) > 3:
+            problems.append(f"{len(techs)} stories for one bug; use at most 3 (ideally one).")
+        return problems
     covered = {c for s in techs for c in s["criteria"]}
     problems += [
         f"Acceptance criterion {c} isn't covered by any story." for c in criteria_ids(stories) if c not in covered
@@ -336,8 +421,10 @@ async def build_plan_section(inp: StageInput, deps: Deps, key: str, ctx: dict, d
         body += "\n\n" + ctx["requests"]
     if key == "shape":
         nfr = nfr_of(inp)
+        # The Requirements doc's NFRs each need a row in the plan; an older spec's didn't ask for one.
+        need = _stage(inp, 1).get("kind") == "requirements"
         return await _ask(inp, deps, key, "lean-architect", LeanArchitecture, body, problems,
-                          lambda o: check_architecture(o, stories, nfr))  # fmt: skip
+                          lambda o: check_architecture(o, stories, nfr, need))  # fmt: skip
     shape = done.get("shape") or {}
     body += "\n\n" + data("architecture", json.dumps(shape)[:8000])
     db = ((_stage(inp, 2).get("built") or {}).get("database")) or {}
@@ -380,8 +467,20 @@ def architecture_markdown(title: str, a: dict) -> str:
             "",
         ]
     lines += ["## Decisions", *[f"- **{d['title']}.** {d['decision']} _Why:_ {d['why']}" for d in a["decisions"]], ""]
-    lines += ["## How each user story flows", *[f"- {f['story']}: {' → '.join(f['parts'])}" for f in a["flows"]]]
+    if a.get("nfr_plan"):
+        lines += ["## How each NFR is met", "", "| NFR | Target | How | Tested at |", "|---|---|---|---|"]
+        lines += [f"| {r['nfr']} | {r['target']} | {r['how']} | {TESTED_AT[r['tested_at']]} |" for r in a["nfr_plan"]]
+        lines.append("")
+    lines += ["## How each requirement flows", *[f"- {f['story']}: {' → '.join(f['parts'])}" for f in a["flows"]]]
     return "\n".join(lines)
+
+
+TESTED_AT = {
+    "build": "Build: endpoint timings before the merge",
+    "security": "Security checks",
+    "preview": "Preview: a short load test",
+    "after_production": "Checked after production",
+}
 
 
 async def build_plan_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> StageResult:
@@ -444,6 +543,8 @@ async def build_plan_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) 
         },
         "additions": a["additions"],
         "flows": a["flows"],
+        "nfr_plan": a.get("nfr_plan") or [],
+        "diagrams": diagrams(a, c, nfr_of(inp), _stage(inp, 1).get("journeys") or []),
         "cost": {"monthly_usd": a["monthly_cost_usd"], "note": a["cost_note"]},
         "readiness": ctx.get("readiness"),
         "built": {"shape": a, "contracts": c},
@@ -470,7 +571,7 @@ async def tech_stories_prepare(inp: StageInput, deps: Deps) -> dict:
            "requests": requests_block(inp)}  # fmt: skip
     return {
         "context": ctx,
-        "sections": [{"key": "stories", "title": "Technical stories, one pull request each"}],
+        "sections": [{"key": "stories", "title": "Milestones and technical stories"}],
         "call": None,
     }
 
@@ -486,10 +587,17 @@ async def tech_stories_section(
         body += "\n\n" + data("openapi_yaml", str(contracts.get("openapi_yaml") or "")[:16000])
     if prev := (inp.previous or {}).get("stories"):
         body += "\n\n" + data("previous_version", json.dumps(prev)[:10000])
+    bug = is_bug(inp)
+    if bug:
+        body += "\n\n" + data("bug_report", str(inp.inputs.get("brief") or "")[:4000])
+        body += (
+            "\n\nThis run fixes the bug in bug_report: write the fewest stories that fix it (ideally one), with ids "
+            "B-1, B-2, … in one milestone. Don't plan the rest of the feature again."
+        )
     if ctx.get("requests"):
         body += "\n\n" + ctx["requests"]
     return await _ask(inp, deps, key, "tech-stories", TechStories, body, problems,
-                      lambda o: check_tech_stories(o, stories, contracts))  # fmt: skip
+                      lambda o: check_tech_stories(o, stories, contracts, bug))  # fmt: skip
 
 
 async def tech_stories_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict) -> StageResult:
@@ -525,16 +633,60 @@ async def tech_stories_finish(inp: StageInput, deps: Deps, ctx: dict, done: dict
         for s in t["stories"]
     ]
     total = criteria_ids(list(us.values()))
+    milestones = [
+        {"id": m["id"], "title": m["title"], "goal": m["goal"], "stories": m["stories"]} for m in t["milestones"]
+    ]
     out = {
         "flow": "lean",
         "stories": stories,
-        "order": build_order(stories),
+        "order": milestone_order(stories, milestones),
+        "milestones": milestones,
+        "risks": t.get("risks") or [],
+        "plan": tech_plan(_stage(inp, 3)),
         "notes": t.get("notes") or "",
         "coverage": {"criteria": len(total), "covered": len({c for s in stories for c in s["criteria"]} & set(total))},
         "readiness": ctx.get("readiness"),
     }
+    if is_bug(inp):
+        out["coverage"] = None
+        if triage := (inp.previous or {}).get("triage"):
+            out["triage"] = triage  # where the bug is fixed stays with the plan
+    m = len(milestones)
+    what = "the bug's fix" if is_bug(inp) else f"all {len(total)} acceptance criteria"
     return StageResult(
         out,
-        f"{len(stories)} technical stories covering all {len(total)} acceptance criteria, each one pull request",
+        f"Tech plan: {m} milestone{'s' * (m != 1)}, {len(stories)} stories covering {what}",
         [],
     )
+
+
+def milestone_order(stories: list[dict], milestones: list[dict]) -> list[str]:
+    """Build order: milestone by milestone, and within one, each story after the ones it depends on."""
+    order = build_order(stories)
+    rank = {sid: k for k, m in enumerate(milestones) for sid in m["stories"]}
+    return sorted(order, key=lambda sid: (rank.get(sid, len(milestones)), order.index(sid)))
+
+
+def tech_plan(arch: dict) -> dict:
+    """What people approve in the Tech plan, from the architecture: the parts, key choices, stack, APIs and cost.
+    The contract files, each story and its design stay with the agents (shown under details)."""
+    if not arch:
+        return {}
+    nodes = (arch.get("architecture") or {}).get("nodes") or []
+    return {
+        "runtime": arch.get("runtime") or "",
+        "parts": [{"label": n.get("label"), "kind": n.get("kind"), "note": n.get("note") or ""} for n in nodes][:20],
+        "links": ((arch.get("architecture") or {}).get("edges") or [])[:40],
+        "choices": [
+            {"title": d.get("title"), "decision": d.get("decision"), "why": d.get("context")}
+            for d in arch.get("decisions") or []
+        ][:8],
+        "apis": [
+            f"{a.get('method')} {a.get('path')}: {a.get('summary')}".rstrip(": ") for a in arch.get("api_changes") or []
+        ][:60],
+        "tables": [d.get("name") for d in arch.get("data_model") or []][:40],
+        "additions": arch.get("additions") or [],
+        "cost": arch.get("cost"),
+        "nfr_plan": arch.get("nfr_plan") or [],
+        "diagrams": arch.get("diagrams") or None,
+    }
